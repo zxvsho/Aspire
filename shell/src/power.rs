@@ -10,13 +10,13 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 pub const SIZE: (i32, i32) = (306, 272);
 
 pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
-    ("power", "выключить", "P", "poweroff"),
-    ("reboot", "перезагрузка", "R", "reboot"),
-    ("exit", "выйти", "E", "logout"),
-    ("moon", "сон", "S", "sleep"),
     ("lock", "заблокировать", "L", "lock"),
+    ("moon", "сон", "S", "sleep"),
+    ("exit", "выйти", "E", "logout"),
+    ("reboot", "перезагрузка", "R", "reboot"),
+    ("power", "выключить", "P", "poweroff"),
 ];
-pub const DEFAULT_SELECTION: usize = ACTIONS.len() - 1;
+pub const DEFAULT_SELECTION: usize = 0;
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
@@ -29,9 +29,20 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         let cur = st.power_cur == i;
         ui.button(r, text, icon, if danger { Tone::Danger } else { Tone::Plain }, false, true, Act::PowerDo(i));
         if cur {
-            ui.cv.outline(r, t.ember, 1);
+            ui.cv.outline(r, t.red, 1);
         }
         ui.text_right(PX, R::new(r.x, r.y, r.w - 10, r.h), key, t.text_faint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_menu_keeps_original_order_and_starts_on_lock() {
+        assert_eq!(ACTIONS.iter().map(|action| action.3).collect::<Vec<_>>(), ["lock", "sleep", "logout", "reboot", "poweroff"]);
+        assert_eq!(DEFAULT_SELECTION, 0);
     }
 }
 

@@ -438,7 +438,7 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
                 let pts = ser.tail(24);
                 for (i, p) in pts.iter().enumerate() {
                     let hh = ((p / full).clamp(0.0, 1.0) * 14.0).round() as i32;
-                    ui.cv.fill(R::new(gx + i as i32 * 2, cy + 7 - hh.max(1), 2, hh.max(1)), if i == pts.len() - 1 { t.ember } else { col.fade(0.8) });
+                    ui.cv.fill(R::new(gx + i as i32 * 2, cy + 7 - hh.max(1), 2, hh.max(1)), if i == pts.len() - 1 { col } else { col.fade(0.8) });
                 }
                 ui.cv.fill(R::new(gx, cy + 8, 48, 1), t.border);
             } else if style == "gauge" {
@@ -965,7 +965,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                     let pts = ser.tail(12);
                     for (i, p) in pts.iter().enumerate() {
                         let hh = ((p / full).clamp(0.0, 1.0) * 8.0).round() as i32;
-                        ui.cv.fill(R::new(gx + i as i32 * 2, ty + 9 - hh.max(1), 2, hh.max(1)), if i == pts.len() - 1 { t.ember } else { col.fade(0.8) });
+                        ui.cv.fill(R::new(gx + i as i32 * 2, ty + 9 - hh.max(1), 2, hh.max(1)), if i == pts.len() - 1 { col } else { col.fade(0.8) });
                     }
                 } else if style == "gauge" {
                     ui.cv.gauge(R::new(gx, ty + 2, 24, 6), 4, v, col, t.surface_hi.lerp(t.border, 0.45), 2);

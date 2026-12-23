@@ -1,0 +1,30 @@
+system: "base24"
+name: "Retro 82"
+author: "OldJobobo (https://github.com/OldJobobo/omarchy-retro-82-theme)"
+description: "Retro Teal and Amber Sci-Fi Theme for Omarchy, ported to Aspire"
+variant: "dark"
+palette:
+  base00: "#00172e"  # Background
+  base01: "#001123"  # Dark background
+  base02: "#000c17"  # Darker background
+  base03: "#57898a"  # Muted / comments
+  base04: "#8cbfb8"  # Dark foreground
+  base05: "#f6dcac"  # Foreground
+  base06: "#f6dcac"  # Light foreground
+  base07: "#ffffff"  # Bright white
+  base08: "#f85525"  # Red
+  base09: "#e97b3c"  # Orange
+  base0A: "#e97b3c"  # Yellow
+  base0B: "#028391"  # Green
+  base0C: "#8cbfb8"  # Cyan
+  base0D: "#faa968"  # Blue (amber accent)
+  base0E: "#3f8f8a"  # Magenta (teal)
+  base0F: "#753e1e"  # Brown
+  base10: "#001123"  # Darker black
+  base11: "#000c17"  # Darkest black
+  base12: "#f97751"  # Bright red
+  base13: "#ed9563"  # Bright yellow
+  base14: "#35a2a7"  # Bright green
+  base15: "#a3ccc6"  # Bright cyan
+  base16: "#fbb986"  # Bright blue
+  base17: "#65a5a1"  # Bright magenta

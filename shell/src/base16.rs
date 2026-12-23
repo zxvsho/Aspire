@@ -316,4 +316,22 @@ base10: "fb4934"
         std::fs::remove_file(&path).ok();
     }
 
+    #[test]
+    fn bundled_base16_themes_load_with_separate_accent_and_danger_colors() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/themes/base16");
+        let schemes = [
+            ("dracula.yaml", "Dracula", "#bd93f9", "#ff5555"),
+            ("everforest-dark.yaml", "Everforest Dark Hard", "#7fbbb3", "#e67e80"),
+            ("gruvbox-dark.yaml", "Gruvbox Material Dark, Medium", "#7daea3", "#ea6962"),
+            ("retro-82.yaml", "Retro 82", "#faa968", "#f85525"),
+        ];
+
+        for (file, name, accent, danger) in schemes {
+            let (loaded_name, colors) = load_base16_named(&dir.join(file)).unwrap();
+            assert_eq!(loaded_name.as_deref(), Some(name));
+            assert_eq!(colors.get("accent"), Some(&accent.to_string()));
+            assert_eq!(colors.get("danger"), Some(&danger.to_string()));
+        }
+    }
+
 }

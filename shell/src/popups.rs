@@ -595,7 +595,7 @@ fn profile(ui: &mut Ui, st: &State, b: R) {
         let on = p.active == *k;
         ui.button(r, text, icon, Tone::Ghost, on, have, Act::Prof(k.to_string()));
         if on {
-            ui.cv.icon("check", r.right() - 22, r.cy() - 7, 2, t.ember);
+            ui.cv.icon("check", r.right() - 22, r.cy() - 7, 2, t.red);
         }
         y += 36;
     }

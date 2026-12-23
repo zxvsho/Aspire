@@ -42,6 +42,8 @@ if want aspire-shell; then
   install -Dm644 -t "$D/share/aspire-shell/mango" \
     "$HERE/config/mango/aspire-shell.toml" \
     "$HERE/config/mango/aspire-rule.toml"
+  install -Dm644 -t "$D/share/aspire-shell/themes/base16" "$HERE"/assets/themes/base16/*.yaml "$HERE/assets/themes/base16/NOTICE"
+  install -Dm644 -t "$D/share/aspire-shell/themes/base16/LICENSES" "$HERE"/assets/themes/base16/LICENSES/*.txt
   install -Dm644 "$HERE/config/fontconfig/50-aspire-pixel.conf" "$D/share/fontconfig/conf.avail/50-aspire-pixel.conf"
   ((MANAGED)) && install -Dm644 /dev/null "$D/share/aspire-shell/package-managed"
   licence aspire-shell

@@ -12,11 +12,13 @@ plan_services() {
 plan_desktop() {
   if ((UPDATE || REPAIR)); then
     add "$(t "шрифты" "fonts" "fontes")" do_fonts
+    add "$(t "темы Base16/Base24" "Base16/Base24 themes" "temas Base16/Base24")" do_base16_themes
     add "$(t "{}: конфиг" "{}: config" "{}: configuração" "$(wm_name)")" do_wm_config
     add "$(t "палитра: всё, что из неё выводится" "palette: everything derived from it" "paleta: tudo deriva dela")" do_refresh
     return 0
   fi
   add "$(t "шрифты: Tiny5, DotGothic16, Terminess" "fonts: Tiny5, DotGothic16, Terminess" "fontes: Tiny5, DotGothic16 e Terminess")" do_fonts
+  add "$(t "темы Base16/Base24" "Base16/Base24 themes" "temas Base16/Base24")" do_base16_themes
   add "$(t "{}: конфиг" "{}: config" "{}: configuração" "$(wm_name)")" do_wm_config
   add "$(t "палитра «{}»: шелл, обои и выбранные программы" "palette «{}»: the shell, wallpaper and the chosen programs" "paleta «{}»: o shell, o papel de parede e os programas escolhidos" "$(pal_name "$pal")")" do_dotfiles
   on look && add "$(t "тема программ: Qt, KDE, GTK" "app theme: Qt, KDE, GTK" "tema dos aplicativos: Qt, KDE e GTK")" do_look
@@ -25,6 +27,7 @@ plan_desktop() {
 # the first-run setup chose what to restyle: do_refresh writes it into the settings and repaints
 plan_apply_look() {
   add "$(t "шрифты" "fonts" "fontes")" do_fonts
+  add "$(t "темы Base16/Base24" "Base16/Base24 themes" "temas Base16/Base24")" do_base16_themes
   add "$(t "палитра: всё, что из неё выводится" "palette: everything derived from it" "paleta: tudo deriva dela")" do_refresh
   on look && add "$(t "тема программ: Qt, KDE, GTK" "app theme: Qt, KDE, GTK" "tema dos aplicativos: Qt, KDE e GTK")" do_look
   return 0
@@ -42,6 +45,14 @@ plan_record() {
 }
 
 # ── fonts ───────────────────────────────────────────────────────────────────
+do_base16_themes() {
+  local src="$ROOT/assets/themes/base16" dir="${XDG_DATA_HOME:-$HOME/.local/share}/aspire-shell/themes/base16"
+  [[ -d $src ]] || { echo "bundled Base16/Base24 themes are missing: $src" >&2; return 1; }
+  mkdir -p "$dir" || return 1
+  cp -an -- "$src/." "$dir/" || return 1
+  install -Dm644 "$src/NOTICE" "$dir/NOTICE" || return 1
+}
+
 do_fonts() {
   local dir="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/aspire-shell"
   install -Dm644 -t "$dir" "$ROOT"/fonts/*.ttf "$ROOT"/fonts/*.otf "$ROOT"/fonts/OFL-*.txt || return 1

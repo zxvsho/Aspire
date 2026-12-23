@@ -20,6 +20,7 @@ Aspire Shell is an independent project built by adapting the existing Yami Shell
 - **MangoWM only.** The shell talks to Mango through its `mmsg` IPC and maps monitors, tags, windows and actions into its Wayland widgets.
 - **One native binary.** No Electron, no WebView, no JavaScript runtime: everything is drawn by Aspire's own pixel graphics library (`aspire-px`) into shared-memory Wayland buffers.
 - **Everything in one palette.** The shell, its bar, its menus and the apps you choose read the same colours: GTK, Qt/KDE, kitty, foot, cava, btop, fastfetch, Firefox/Zen, Favnyr…
+- **Bundled YAML schemes.** Base16/Base24 themes are installed with the shell and can be imported from Settings → Color → Themes; importing a scheme does not change the wallpaper.
 - **iwd networking.** Wi-Fi controls use iwd; NetworkManager is not the Wi-Fi backend.
 
 ### ▚ Built for MangoWM

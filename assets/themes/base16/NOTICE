@@ -1,0 +1,16 @@
+Bundled Base16/Base24 themes
+
+Dracula and Gruvbox Material are derived from tinted-theming/schemes, Copyright (c) 2022
+Tinted Theming. Everforest Dark Hard is derived from sainnhe/everforest, Copyright (c) 2019
+sainnhe. Their MIT license texts are included in LICENSES/.
+
+Theme authors:
+- Dracula: clach04, https://github.com/clach04
+- Everforest Dark Hard: Sainnhe Park, https://github.com/sainnhe
+- Gruvbox Material Dark, Medium: Mayush Kumar and Sainnhe
+- Retro 82: OldJobobo, https://github.com/OldJobobo/omarchy-retro-82-theme
+
+Retro 82 is included with permission; its upstream repository does not provide a license file.
+
+The Aspire Shell theme YAML files in this directory retain the upstream palette data and
+author attribution. See each file for its source metadata.

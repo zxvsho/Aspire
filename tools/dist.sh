@@ -156,6 +156,8 @@ for b in "$T"/bin/*; do
   ver_gt "$g" "$GLIBC_MAX" && { echo "dist: ${b##*/} asks for glibc $g, newer than $GLIBC_MAX" >&2; exit 1; }
 done
 cp -a "$ROOT/config" "$ROOT/fonts" "$T/"
+mkdir -p "$T/assets/themes"
+cp -a "$ROOT/assets/themes/base16" "$T/assets/themes/"
 install -m644 "$ROOT/LICENSE" "$ROOT/VERSION" "$T/"
 install -m755 "$ROOT/packaging/stage.sh" "$T/stage.sh"
 # what each module keeps next to its binary: .desktop files, portals, D-Bus services

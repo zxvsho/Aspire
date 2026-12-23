@@ -74,7 +74,16 @@ impl App {
     pub fn theme_base16_pick(&mut self) {
         self.close_modal();
         let tx = self.tx.clone();
-        let from = aspire_px::paths::home();
+        let user_themes = aspire_px::paths::data_dir().join("aspire-shell/themes/base16");
+        let from = if user_themes.is_dir() {
+            user_themes
+        } else {
+            aspire_px::paths::data_dirs()
+                .into_iter()
+                .map(|dir| dir.join("aspire-shell/themes/base16"))
+                .find(|dir| dir.is_dir())
+                .unwrap_or_else(aspire_px::paths::home)
+        };
         let title = crate::tf!("Выбрать тему Base16/Base24 YAML", "Choose a Base16/Base24 YAML theme", "Escolher um tema Base16/Base24 YAML");
         std::thread::spawn(move || {
             let filter = "Temas Base16/Base24 YAML|*.yaml;*.yml";
