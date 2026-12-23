@@ -44,9 +44,8 @@ bindkey '^[[1;5C' forward-word
 bindkey '^[[1;5D' backward-word
 bindkey '^H' backward-kill-word
 
-# Prompt sencillo: nombre del host.
-PROMPT="%m > "
-RPROMPT=''
+# Prompt: oh-my-posh con tema aspire-dinamico
+eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/aspire-dinamico.omp.json)"
 
 # Sugerencias y resaltado (resaltado siempre al final)
 for plugin in \

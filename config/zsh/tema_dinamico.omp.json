@@ -1,0 +1,56 @@
+{
+  "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
+  "version": 2,
+  "final_space": true,
+  "console_title_template": "{{ .Shell }} - {{ .PWD }}",
+  "blocks": [
+    {
+      "type": "prompt",
+      "alignment": "left",
+      "newline": false,
+      "segments": [
+        {
+          "type": "path",
+          "style": "diamond",
+          "leading_diamond": "\ue0b6",
+          "trailing_diamond": "",
+          "background": "magenta",
+          "foreground": "#2B2D3E",
+          "template": " \ue795 {{ .Path }} ",
+          "properties": {
+            "style": "folder",
+            "home_icon": "~"
+          }
+        },
+        {
+          "type": "time",
+          "style": "diamond",
+          "leading_diamond": "<magenta,#FFB08D>\ue0b0</><#FFB08D,#F5E27A>\ue0b0</><#F5E27A,#A8E08A>\ue0b0</><#A8E08A,cyan>\ue0b0</><cyan,#9ED8F0>\ue0b0</><#9ED8F0,blue>\ue0b0</>",
+          "trailing_diamond": "\ue0b4",
+          "background": "blue",
+          "foreground": "#2B2D3E",
+          "template": " \uf017{{ .CurrentDate | date .Format }} ",
+          "properties": {
+            "time_format": "15:04"
+          }
+        },
+        {
+          "type": "exit",
+          "style": "plain",
+          "background": "transparent",
+          "foreground": "#A8C8A0",
+          "template": " \u276f",
+          "properties": {
+            "always_enabled": true,
+            "error_color": "#FF6B6B"
+          }
+        }
+      ]
+    }
+  ],
+  "transient_prompt": {
+    "background": "transparent",
+    "foreground": "#A8C8A0",
+    "template": "\u276f "
+  }
+}

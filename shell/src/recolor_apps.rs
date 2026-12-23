@@ -1864,9 +1864,8 @@ pub fn fastfetch(cx: &Cx, p: &P) -> Res {
     }
     let icon = dir.join("aspire-retro-icon.txt");
     let sea = dir.join("sea.gif");
-    // el perfil compacto (config.jsonc) lleva siempre el icono retro de aspire;
-    // el perfil hardware (aspire.jsonc) lleva siempre el logo sea.gif.
-    let compact = fastfetch_config(p, &icon, false);
+    // el perfil compacto (config.jsonc) y el hardware (aspire.jsonc) llevan ambos sea.gif como logo.
+    let compact = fastfetch_config(p, &sea, false);
     let full_body = fastfetch_config(p, &sea, true);
     crate::config::write_atomic(&icon, &crate::recolor_art::aspire_retro_icon(p))?;
     crate::config::write_atomic(&target, &full_body)?;
@@ -2143,22 +2142,22 @@ mod terminal_tests {
     fn default_fastfetch_config_uses_retro_icon() {
         let config: serde_json::Value = serde_json::from_str(include_str!("../../config/fastfetch/config.jsonc")).unwrap();
         assert_eq!(config["logo"]["type"], "file-raw");
-        assert!(config["logo"]["source"].as_str().unwrap().contains("aspire-retro-icon.txt"));
+        assert!(config["logo"]["source"].as_str().unwrap().contains("sea.gif"));
         assert!(config.to_string().contains("ASPIRE // MangoWM"));
     }
 
     #[test]
     fn fastfetch_compact_and_hardware_profiles_use_the_requested_layouts() {
         let p = crate::recolor_math::derive("#b35072", 1.0, false);
-        let icon = Path::new("/tmp/aspire-retro-icon.txt");
+        let sea = Path::new("/tmp/sea.gif");
         let parse = |text: String| serde_json::from_str::<serde_json::Value>(text.lines().skip(1).collect::<Vec<_>>().join("\n").as_str()).unwrap();
-        let compact = parse(fastfetch_config(&p, icon, false));
+        let compact = parse(fastfetch_config(&p, sea, false));
         assert_eq!(compact["logo"]["type"], "file-raw");
-        assert!(compact["logo"]["source"].as_str().unwrap().contains("aspire-retro-icon.txt"));
+        assert!(compact["logo"]["source"].as_str().unwrap().contains("sea.gif"));
         assert!(!compact.to_string().contains("aspire-logo.txt"));
         assert!(compact.to_string().contains("ASPIRE"));
         assert!(!compact.to_string().contains("HARDWARE"));
-        let full = parse(fastfetch_config(&p, icon, true));
+        let full = parse(fastfetch_config(&p, sea, true));
         assert_eq!(full["logo"]["type"], "auto");
         for module in ["board", "bios", "cpu", "cpuCache", "gpu", "physicalMemory", "physicalDisk", "display", "battery", "keyboard", "tpm", "vulkan"] {
             assert!(full["modules"].as_array().unwrap().iter().any(|entry| entry["type"] == module), "missing {module}");
