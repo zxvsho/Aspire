@@ -173,15 +173,7 @@ pub fn load_base16_named(path: &Path) -> Result<(Option<String>, BTreeMap<String
 
 /// aplica los colores base16 a los settings (sin persistir; el llamador guarda)
 pub fn apply_to_settings(set: &mut Settings, colors: &BTreeMap<String, String>) {
-    set.wall_accent = false;
-    for (k, v) in colors {
-        set.colors.insert(k.clone(), v.clone());
-    }
-    // el acento del YAML manda: la derivación del sistema (fondos, selección, módulos)
-    // parte de set.accent; si quedara el anterior, todo seguiría en su tonalidad
-    if let Some(ac) = colors.get("accent") {
-        set.accent = ac.clone();
-    }
+    set.apply_yaml_colors(colors);
 }
 
 #[cfg(test)]
@@ -265,6 +257,63 @@ palette:
         let mut settings = Settings { wall_accent: true, ..Settings::default() };
         super::apply_to_settings(&mut settings, &std::collections::BTreeMap::new());
         assert!(!settings.wall_accent);
+    }
+
+    #[test]
+    fn applying_another_yaml_theme_removes_only_stale_yaml_colors() {
+        let mut settings = Settings {
+            use_yaml: true,
+            yaml_colors: BTreeMap::from([
+                ("accent".into(), "#fb4934".into()),
+                ("bright".into(), "#fb4934".into()),
+            ]),
+            colors: BTreeMap::from([
+                ("accent".into(), "#fb4934".into()),
+                ("bright".into(), "#fb4934".into()),
+                ("custom".into(), "#123456".into()),
+            ]),
+            ..Settings::default()
+        };
+        let next = BTreeMap::from([
+            ("accent".into(), "#83a598".into()),
+            ("bg".into(), "#282828".into()),
+        ]);
+
+        super::apply_to_settings(&mut settings, &next);
+
+        assert_eq!(settings.accent, "#83a598");
+        assert_eq!(settings.colors.get("accent").map(String::as_str), Some("#83a598"));
+        assert!(!settings.colors.contains_key("bright"));
+        assert_eq!(settings.colors.get("custom").map(String::as_str), Some("#123456"));
+        assert_eq!(settings.yaml_colors, next);
+        assert!(settings.use_yaml);
+        assert!(!settings.wall_accent);
+    }
+
+    #[test]
+    fn gruvbox_active_indicators_use_the_scheme_accent_not_bright_red() {
+        let yaml = r##"
+name: "Gruvbox dark"
+base00: "282828"
+base01: "3c3836"
+base03: "665c54"
+base04: "928374"
+base05: "ebdbb2"
+base08: "fb4934"
+base0d: "83a598"
+base10: "fb4934"
+"##;
+        let path = std::env::temp_dir().join("test-gruvbox-base24.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        let colors = load_base16_named(&path).unwrap().1;
+        let mut settings = Settings::default();
+        apply_to_settings(&mut settings, &colors);
+        let theme = aspire_px::look::Look::from_json(&settings.style_value(), Some(false)).theme;
+
+        assert_eq!(theme.red, aspire_px::gfx::C::hex(0x83a598));
+        assert_eq!(theme.ember, aspire_px::gfx::C::hex(0xfb4934));
+        assert_eq!(theme.active_indicator_on(theme.bg), theme.red);
+        std::fs::remove_file(&path).ok();
     }
 
 }

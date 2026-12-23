@@ -129,7 +129,7 @@ fn bundle(theme: bool, with_wall: bool) -> Value {
 }
 
 pub fn export(y: &Sty, file: &str, theme: bool) -> i32 {
-    let b = bundle(theme, true);
+    let b = bundle(theme, !theme);
     let text = serde_json::to_string_pretty(&b).unwrap_or_default() + "\n";
     if write_atomic(Path::new(file), &text).is_err() {
         eprintln!(" {} {}", y.bad("✕"), crate::tf!("не могу записать {}", "cannot write {}", "não foi possível gravar {}", file));
@@ -262,11 +262,37 @@ struct Plan {
     warn: Vec<String>,
 }
 
+fn remove_stale_yaml_colors(set: &mut Map<String, Value>, incoming: &Map<String, Value>) {
+    if incoming.get("useYaml").and_then(Value::as_bool) != Some(true) {
+        return;
+    }
+    let Some(previous_yaml) = set.get("yamlColors").and_then(Value::as_object).cloned() else {
+        return;
+    };
+    let Some(next_yaml) = incoming.get("yamlColors").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(colors) = set.get_mut("colors").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (key, previous) in previous_yaml {
+        let matches_previous = colors
+            .get(&key)
+            .and_then(Value::as_str)
+            .zip(previous.as_str())
+            .is_some_and(|(current, old)| current.eq_ignore_ascii_case(old));
+        if !next_yaml.contains_key(&key) && matches_previous {
+            colors.remove(&key);
+        }
+    }
+}
+
 fn plan(b: &Value, theme_only: bool, yes: bool) -> Plan {
     let theme = theme_only || b["kind"] == "theme";
     let incoming = b["settings"].as_object().cloned().unwrap_or_default();
     let mut set = settings_value();
     let mut changed = vec![];
+    remove_stale_yaml_colors(&mut set, &incoming);
     for (k, v) in &incoming {
         // Los temas cambian solo la apariencia; las copias completas importan todo salvo la política de actualizaciones.
         if is_policy(k) || k == "wallpaper" || (theme && (!is_look(k) || k == "wallAccent")) || (!yes && RUNS.contains(&k.as_str())) {
@@ -295,23 +321,7 @@ fn commit(b: &Value, p: Plan, yes: bool, y: Option<&Sty>) -> Result<PathBuf, Str
     let Plan { theme, mut set, .. } = p;
     // Guarda el estado actual en el mismo formato; `aspire-shell import BACKUP --yes` lo restaura.
     let backup = backup().ok_or_else(|| crate::tf!("не могу сохранить копию текущих настроек — ничего не меняю", "cannot save a copy of the current settings: nothing changed", "não foi possível copiar as configurações atuais: nada foi alterado"))?;
-    if let Some(w) = b.get("wallpaper").filter(|w| w.is_object()) {
-        if let (Some(name), Some(data)) = (w["name"].as_str(), w["data"].as_str().and_then(unb64)) {
-            if let Some(p) = wall_file(name, &data) {
-                set.insert("wallpaper".into(), Value::String(p.to_string_lossy().to_string()));
-            }
-        }
-    } else if theme {
-        // Un tema sin imagen propia usa un fondo pixelado derivado de su paleta.
-        set.insert("wallpaper".into(), Value::String(String::new()));
-    } else if yes {
-        if let Some(p) = b["restore"]["wallpaper"].as_str() {
-            // Copia anterior a la importación (solo con --yes): restaura la ruta local del fondo si el archivo aún existe.
-            if p.is_empty() || Path::new(p).is_file() {
-                set.insert("wallpaper".into(), Value::String(p.to_string()));
-            }
-        }
-    }
+    apply_wallpaper(b, theme, yes, &mut set);
     if !theme {
         if let Some(files) = b["files"].as_object() {
             for (rel, v) in files {
@@ -378,6 +388,26 @@ fn commit(b: &Value, p: Plan, yes: bool, y: Option<&Sty>) -> Result<PathBuf, Str
     merged.sanitize();
     write_atomic(&settings_path(), &merged.to_json()).map_err(|_| crate::tf!("не могу записать настройки", "cannot write the settings", "não foi possível salvar as configurações"))?;
     Ok(backup)
+}
+
+fn apply_wallpaper(b: &Value, theme: bool, yes: bool, set: &mut Map<String, Value>) {
+    if theme {
+        return;
+    }
+    if let Some(w) = b.get("wallpaper").filter(|w| w.is_object()) {
+        if let (Some(name), Some(data)) = (w["name"].as_str(), w["data"].as_str().and_then(unb64)) {
+            if let Some(p) = wall_file(name, &data) {
+                set.insert("wallpaper".into(), Value::String(p.to_string_lossy().to_string()));
+            }
+        }
+    } else if yes {
+        if let Some(p) = b["restore"]["wallpaper"].as_str() {
+            // Copia anterior a la importación (solo con --yes): restaura la ruta local del fondo si el archivo aún existe.
+            if p.is_empty() || Path::new(p).is_file() {
+                set.insert("wallpaper".into(), Value::String(p.to_string()));
+            }
+        }
+    }
 }
 
 pub fn import(y: &Sty, file: &str, theme_only: bool, yes: bool, dry: bool) -> i32 {
@@ -484,8 +514,6 @@ struct Head {
     kind: Value,
     #[serde(default)]
     settings: Value,
-    #[serde(default)]
-    wallpaper: Option<serde::de::IgnoredAny>,
 }
 
 /// Devuelve los temas guardados en orden natural por nombre (máximo 48). Los archivos con imagen pueden ocupar varios megabytes;
@@ -504,7 +532,7 @@ pub fn cards() -> Vec<Card> {
             let b: Head = serde_json::from_reader(std::io::BufReader::new(f.take(MAX_FILE))).ok()?;
             (is_bundle(&b.format) && b.kind == "theme").then_some(())?;
             let s = &b.settings;
-            Some(Card { name, accent: accent_of(s), light: s["light"].as_bool().unwrap_or(false), wall: b.wallpaper.is_some(), active: same_look(s, &active) })
+            Some(Card { name, accent: accent_of(s), light: s["light"].as_bool().unwrap_or(false), wall: false, active: same_look(s, &active) })
         })
         .collect();
     v.sort_by(|a, b| aspire_px::paths::natural(&a.name.to_lowercase(), &b.name.to_lowercase()));
@@ -549,7 +577,7 @@ fn put(name: &str, b: &mut Value, overwrite: bool) -> Result<String, String> {
 /// Guarda la apariencia actual como tema en la biblioteca, incluyendo el fondo. Si se proporciona un nombre, lo reemplaza;
 /// si está vacío, genera uno desde la paleta (por ejemplo, «ash-dark») y añade sufijos si ya existe.
 pub fn save(name: &str) -> Result<String, String> {
-    let mut b = bundle(true, true);
+    let mut b = bundle(true, false);
     let s = &b["settings"];
     let auto = format!("{}-{}", if s["accent"].as_str().unwrap_or("").is_empty() { s["palette"].as_str().unwrap_or("theme") } else { "custom" }, if s["light"].as_bool() == Some(true) { "light" } else { "dark" });
     let given = !theme_name(name).is_empty();
@@ -617,7 +645,7 @@ fn theme_import(y: &Sty, src: &str, dry: bool) -> i32 {
             }
         }
         if let Some(o) = b.as_object_mut() {
-            o.retain(|k, _| matches!(k.as_str(), "format" | "version" | "kind" | "aspire" | "yami" | "settings" | "wallpaper" | "name"));
+            o.retain(|k, _| matches!(k.as_str(), "format" | "version" | "kind" | "aspire" | "yami" | "settings" | "name"));
         }
         match put(&name, &mut b, false) {
             Ok(n) => println!("   {} {}\n", y.dim(&crate::tf!("в темах:", "saved as:", "salvo como:")), n),
@@ -793,9 +821,9 @@ pub fn run(y: &Sty, cmd: &str, args: &[&str]) -> i32 {
         ("import", Some(f)) => import(y, f, false, flags("--yes"), flags("--dry-run")),
         _ => {
             y.section("aspire-shell theme / export / import");
-            y.row("theme export FILE", &crate::tf!("вид в один файл: палитра, эффекты, шрифты, бар, виджеты, обои", "the look in one file: palette, effects, fonts, bar, widgets, wallpaper", "o visual num arquivo: paleta, efeitos, fontes, barra, widgets e papel de parede"));
-            y.row("theme import FILE|URL [--dry-run]", &crate::tf!("применить чужую тему (файл или https-ссылка): только вид, без команд; остаётся в темах", "apply someone's theme (a file or an https link): the look only, no commands; kept in your themes", "aplicar um tema de outra pessoa (arquivo ou link https): só a aparência, sem comandos; salvo nos seus temas"));
-            y.row("theme save [NAME]", &crate::tf!("текущий вид — в свои темы (~/.config/aspire-shell/themes)", "keep the current look in your themes (~/.config/aspire-shell/themes)", "salvar a aparência atual nos seus temas (~/.config/aspire-shell/themes)"));
+            y.row("theme export FILE", &crate::tf!("вид в один файл: палитра, эффекты, шрифты, бар и виджеты; без обоев", "the look in one file: palette, effects, fonts, bar and widgets; no wallpaper", "o visual num arquivo: paleta, efeitos, fontes, barra e widgets; sem papel de parede"));
+            y.row("theme import FILE|URL [--dry-run]", &crate::tf!("применить чужую тему: только вид, без фона и команд; остаётся в темах", "apply a theme: appearance only, no wallpaper or commands; kept in your themes", "aplicar um tema: só a aparência, sem papel de parede ou comandos; salvo nos seus temas"));
+            y.row("theme save [NAME]", &crate::tf!("текущий вид — в свои темы (~/.config/aspire-shell/themes), без обоев", "save the current look to your themes (~/.config/aspire-shell/themes), without wallpaper", "salvar a aparência atual nos seus temas (~/.config/aspire-shell/themes), sem papel de parede"));
             y.row("theme list | apply NAME | remove NAME", &crate::tf!("свои темы: список, применить, удалить", "your themes: list, apply, remove", "seus temas: list, apply, remove"));
             y.row("export FILE", &crate::tf!("все настройки, скрипты бара, обои", "every setting, bar scripts, wallpaper", "todas as configurações, scripts da barra e papel de parede"));
             y.row("import FILE [--yes] [--dry-run]", &crate::tf!("вернуть всё; команды и скрипты — только с --yes", "restore it all; commands and scripts only with --yes", "restaurar tudo; comandos e scripts somente com --yes"));
@@ -873,22 +901,56 @@ mod tests {
     }
 
     #[test]
+    fn applying_theme_ignores_embedded_wallpaper_and_preserves_current_path() {
+        let current = serde_json::json!("/home/user/Pictures/current.png");
+        let bundle = serde_json::json!({
+            "kind": "theme",
+            "settings": {"accent": "#3788b3"},
+            "wallpaper": {"name": "theme.png", "data": "ZmFrZQ=="}
+        });
+        let mut settings = serde_json::Map::from_iter([("wallpaper".into(), current.clone())]);
+
+        super::apply_wallpaper(&bundle, true, false, &mut settings);
+
+        assert_eq!(settings.get("wallpaper"), Some(&current));
+    }
+
+    #[test]
+    fn saved_theme_bundle_does_not_include_wallpaper_image() {
+        let theme = super::bundle(true, false);
+        assert!(theme.get("wallpaper").is_none());
+    }
+
+    #[test]
     fn applying_another_yaml_theme_replaces_the_active_yaml_colors() {
+        let mut existing = serde_json::Map::from_iter([
+            ("yamlColors".into(), serde_json::json!({"accent": "#fb4934", "bright": "#fb4934"})),
+            ("colors".into(), serde_json::json!({"accent": "#fb4934", "bright": "#fb4934", "custom": "#123456"})),
+        ]);
+        let incoming_settings = serde_json::Map::from_iter([
+            ("useYaml".into(), serde_json::json!(true)),
+            ("yamlColors".into(), serde_json::json!({"bg": "#282828", "accent": "#83a598"})),
+            ("colors".into(), serde_json::json!({"bg": "#282828", "accent": "#83a598"})),
+        ]);
+        super::remove_stale_yaml_colors(&mut existing, &incoming_settings);
+        assert_eq!(existing["colors"]["custom"], "#123456");
+        assert!(!existing["colors"].as_object().unwrap().contains_key("bright"));
+
         let next = serde_json::json!({
             "kind": "theme",
             "settings": {
                 "useYaml": true,
-                "yamlColors": {"bg": "#202020", "accent": "#aabbcc"},
-                "colors": {"bg": "#202020", "accent": "#aabbcc"}
+                "yamlColors": {"bg": "#282828", "accent": "#83a598"},
+                "colors": {"bg": "#282828", "accent": "#83a598"}
             }
         });
         let plan = super::plan(&next, false, false);
 
         assert_eq!(plan.set["useYaml"], true);
-        assert_eq!(plan.set["yamlColors"]["bg"], "#202020");
-        assert_eq!(plan.set["yamlColors"]["accent"], "#aabbcc");
-        assert_eq!(plan.set["colors"]["bg"], "#202020");
-        assert_eq!(plan.set["colors"]["accent"], "#aabbcc");
+        assert_eq!(plan.set["yamlColors"]["bg"], "#282828");
+        assert_eq!(plan.set["yamlColors"]["accent"], "#83a598");
+        assert_eq!(plan.set["colors"]["bg"], "#282828");
+        assert_eq!(plan.set["colors"]["accent"], "#83a598");
     }
 
     #[test]

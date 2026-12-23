@@ -384,8 +384,6 @@ impl App {
                             Ok((yaml_name, colors)) => {
                                 crate::base16::apply_to_settings(&mut self.st.set, &colors);
                                 // queda asociado al control YAML/sistema de la pestaña de color
-                                self.st.set.yaml_colors = colors.clone();
-                                self.st.set.use_yaml = true;
                                 self.save_now();
                                 // nombre: el del campo; si está vacío, el declarado en el YAML; si no hay, automático
                                 let given = self.st.yaml_name_field.text.trim().to_string();

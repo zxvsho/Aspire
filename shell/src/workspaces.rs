@@ -206,9 +206,9 @@ fn look(st: &State, s: &Slot) -> Look {
     }
 }
 
-fn accent(ui: &Ui, _c: &WsCfg) -> (C, C) {
+fn accent(ui: &Ui) -> (C, C) {
     let t = ui.t;
-    (t.ember, t.bg)
+    (t.red, t.bg)
 }
 
 /// один кубик в прямоугольнике r (общий для полосы и столбца)
@@ -216,7 +216,7 @@ fn cube(ui: &mut Ui, st: &State, c: &WsCfg, s: &Slot, r: R, vert: bool, live: bo
     let t = ui.t;
     let lk = look(st, s);
     let hov = live && ui.hover(r);
-    let (acc, on_acc) = accent(ui, c);
+    let (acc, on_acc) = accent(ui);
     // срочный стол мигает
     let blink = c.blink && lk.urgent && !lk.active && (st.started.elapsed().as_millis() / 400) % 2 == 1;
     if c.blink && lk.urgent && !lk.active {
@@ -267,7 +267,7 @@ fn cube(ui: &mut Ui, st: &State, c: &WsCfg, s: &Slot, r: R, vert: bool, live: bo
             }
             _ => {
                 let fill = if lk.active { acc } else if hov { t.surface_hi } else if lk.busy { t.surface } else { CLEAR };
-                let edge = if lk.urgent || lk.active { t.ember } else if lk.busy { t.border } else { t.border.fade(0.5) };
+                let edge = if lk.urgent { t.ember } else if lk.active { acc } else if lk.busy { t.border } else { t.border.fade(0.5) };
                 ui.cv.pxbox(r, &BoxStyle::new(fill, edge).bevel(lk.active || lk.busy).shadow(if lk.active { 2 } else { 0 }));
             }
         }

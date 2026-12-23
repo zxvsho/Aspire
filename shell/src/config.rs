@@ -952,6 +952,24 @@ impl Settings {
         self.colors.retain(|key, color| yaml.get(key).is_none_or(|value| !color.eq_ignore_ascii_case(value)));
     }
 
+    /// Aplica un tema YAML y quita los colores que solo existían en el YAML anterior.
+    pub fn apply_yaml_colors(&mut self, colors: &std::collections::BTreeMap<String, String>) {
+        for (key, previous) in &self.yaml_colors {
+            if !colors.contains_key(key)
+                && self.colors.get(key).is_some_and(|current| current.eq_ignore_ascii_case(previous))
+            {
+                self.colors.remove(key);
+            }
+        }
+        self.colors.extend(colors.iter().map(|(key, value)| (key.clone(), value.clone())));
+        self.yaml_colors = colors.clone();
+        self.use_yaml = true;
+        self.wall_accent = false;
+        if let Some(accent) = colors.get("accent") {
+            self.accent = accent.clone();
+        }
+    }
+
     /// Devuelve la animación del grupo, propia o la predeterminada.
     pub fn anim_of(&self, g: &str) -> Anim {
         self.anims.get(g).cloned().unwrap_or_default()

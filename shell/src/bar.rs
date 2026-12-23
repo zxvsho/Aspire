@@ -1135,7 +1135,7 @@ fn vtasks(ui: &mut Ui, st: &State, out: &str, area: R) {
         let outline = if w.focused || hov { t.red } else if hidden { t.border.fade(0.6) } else { t.border };
         ui.cv.pxbox(r, &BoxStyle::new(fill, outline).bevel(!hidden).shadow(if w.focused { 2 } else { 0 }));
         if w.focused {
-            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.ember);
+            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.red);
         }
         if w.urgent && !w.focused {
             ui.cv.outline(r, t.ember, 1);
@@ -1200,7 +1200,7 @@ fn tasks(ui: &mut Ui, st: &State, out: &str, area: R) {
         let outline = if w.focused || hov { t.red } else if hidden { t.border.fade(0.6) } else { t.border };
         ui.cv.pxbox(r, &BoxStyle::new(fill, outline).bevel(!hidden).shadow(if w.focused { 2 } else { 0 }));
         if w.focused {
-            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.ember);
+            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.red);
         }
         if w.urgent && !w.focused {
             ui.cv.outline(r, t.ember, 1);

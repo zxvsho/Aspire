@@ -299,15 +299,12 @@ impl Theme {
     }
 
 
-    /// Fondo para una fila seleccionada: acento saturado con contraste suficiente respecto a la superficie.
+    /// Fondo para una fila seleccionada: respeta selección/acento y garantiza contraste suficiente.
     pub fn selected_fill_on(&self, background: C) -> C {
-        let vivid = [self.selection.lerp(self.red, 0.65), self.red, self.glow, self.ember];
-        if let Some(fill) = vivid
-            .into_iter()
-            .filter(|fill| contrast(*fill, background) >= 3.0)
-            .max_by(|a, b| hsv(*a).1.total_cmp(&hsv(*b).1))
-        {
-            return fill;
+        for fill in [self.selection, self.red, self.glow] {
+            if contrast(fill, background) >= 3.0 && hsv(fill).1 >= 0.45 {
+                return fill;
+            }
         }
         let target = [WHITE, C::hex(0x000000)]
             .into_iter()
@@ -433,6 +430,21 @@ mod tests {
             assert!(super::hsv(fill).1 >= 0.45);
             assert_eq!(luminance(fill) > luminance(theme.surface), !light);
         }
+    }
+
+    #[test]
+    fn selected_rows_do_not_choose_the_base24_bright_red_role() {
+        let mut theme = Theme::new(0x337bb4, 1.0, 0.55, 0.0, 1.0, false);
+        theme.surface = C::hex(0x101010);
+        theme.selection = C::hex(0x263e50);
+        theme.red = C::hex(0x337bb4);
+        theme.glow = C::hex(0x2a6591);
+        theme.ember = C::hex(0xfb4934);
+
+        let fill = theme.selected_fill_on(theme.surface);
+
+        assert_ne!(fill, theme.ember);
+        assert!(contrast(fill, theme.surface) >= 3.0);
     }
 
     #[test]
