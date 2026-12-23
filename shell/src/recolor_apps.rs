@@ -1,5 +1,5 @@
 // Перекраска чужих программ по палитре (recolor.rs): Qt и KDE, GTK, шрифты, kitty, foot, cava, starship,
-// btop, Firefox и его родня, fastfetch, MangoHud. Каждая — только если отмечена в themeApps; свои
+// btop, Firefox и его родня, fastfetch, MangoHud, редакторы VS Code. Каждая — только если отмечена в themeApps; свои
 // файлы человека не перезаписываем: чужое в конфиге остаётся, прежнее лежит рядом как *.bak-aspire.
 
 use crate::recolor::*;
@@ -529,6 +529,8 @@ fn a_get<'a>(a: &'a [(String, String)], k: &str) -> &'a str {
 
 const KITTY_MARK: &str = "# ASPIRE: settings → color → apps → kitty off takes this line out";
 const KITTY_INCLUDE: &str = "include aspire.conf";
+const KITTY_COLORS_MARK: &str = "# ASPIRE: managed terminal palette";
+const KITTY_COLORS_INCLUDE: &str = "include aspire-colors.conf";
 const KITTY_HEADER: &str = "# ASPIRE // kitty";
 const LEGACY_KITTY_MARK: &str = "# YAMI: settings → color → apps → kitty off takes this line out";
 const LEGACY_KITTY_INCLUDE: &str = "include yami.conf";
@@ -621,6 +623,15 @@ fn rewrite_kitty_includes(original: &str, attach: bool, owned_profile: bool) -> 
     text
 }
 
+fn rewrite_kitty_colors_include(original: &str, attach: bool) -> String {
+    let mut text = strip_managed_kitty_include(original, KITTY_COLORS_MARK, KITTY_COLORS_INCLUDE);
+    if attach && !text.lines().any(|line| line.trim() == KITTY_COLORS_INCLUDE) {
+        let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+        text = format!("{text}{sep}{KITTY_COLORS_MARK}\n{KITTY_COLORS_INCLUDE}\n");
+    }
+    text
+}
+
 fn kitty_config(cx: &Cx) -> Option<String> {
     let conf = cx.cfg.join("kitty/kitty.conf");
     let meta = std::fs::symlink_metadata(&conf).ok()?;
@@ -641,12 +652,26 @@ fn kitty_has_include(cx: &Cx, include: &str) -> bool {
     kitty_config(cx).is_some_and(|text| text.lines().any(|line| line.trim() == include))
 }
 
+fn kitty_profile_loads_palette(config: &str, profile: &str) -> bool {
+    config.lines().any(|line| line.trim() == KITTY_INCLUDE)
+        && profile.lines().any(|line| line.trim() == KITTY_COLORS_INCLUDE)
+}
+
+fn kitty_profile_palette_loaded(cx: &Cx) -> bool {
+    let config = kitty_config(cx).unwrap_or_default();
+    let path = cx.cfg.join("kitty/aspire.conf");
+    let profile = aspire_px::paths::read_capped_nofollow(&path, MAX_APP_CONFIG)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default();
+    kitty_profile_loads_palette(&config, &profile)
+}
+
 fn kitty_should_attach(requested: bool, profile_owned: bool, profile_missing: bool, include_present: bool) -> bool {
     requested || profile_missing || (profile_owned && !include_present)
 }
 
-/// Строка include в kitty.conf; при stow правим обычный файл за ссылкой атомарно.
-fn kitty_include(cx: &Cx, attach: bool, owned_profile: bool) -> std::io::Result<bool> {
+/// Обновляет kitty.conf, правя обычный файл за ссылкой stow атомарно.
+fn kitty_config_update(cx: &Cx, rewrite: impl FnOnce(&str) -> String) -> std::io::Result<bool> {
     let conf = cx.cfg.join("kitty/kitty.conf");
     let (path, original) = match std::fs::symlink_metadata(&conf) {
         Ok(m) => {
@@ -658,7 +683,7 @@ fn kitty_include(cx: &Cx, attach: bool, owned_profile: bool) -> std::io::Result<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (conf, String::new()),
         Err(e) => return Err(e),
     };
-    let text = rewrite_kitty_includes(&original, attach, owned_profile);
+    let text = rewrite(&original);
     if original == text {
         return Ok(false);
     }
@@ -666,8 +691,18 @@ fn kitty_include(cx: &Cx, attach: bool, owned_profile: bool) -> std::io::Result<
     Ok(true)
 }
 
+fn kitty_include(cx: &Cx, attach: bool, owned_profile: bool) -> std::io::Result<bool> {
+    kitty_config_update(cx, |original| rewrite_kitty_includes(original, attach, owned_profile))
+}
+
+fn kitty_colors_include(cx: &Cx, attach: bool) -> std::io::Result<bool> {
+    kitty_config_update(cx, |original| rewrite_kitty_colors_include(original, attach))
+}
+
 fn kitty_detach(cx: &Cx) -> Res {
-    if kitty_include(cx, false, kitty_managed(&cx.cfg.join("kitty/aspire.conf"), KITTY_HEADER))? {
+    let profile = kitty_include(cx, false, kitty_managed(&cx.cfg.join("kitty/aspire.conf"), KITTY_HEADER))?;
+    let colors = kitty_colors_include(cx, false)?;
+    if profile || colors {
         signal("USR1", "kitty");
     }
     Ok(())
@@ -707,6 +742,8 @@ pub fn kitty_theme(cx: &Cx, p: &P, attach: bool) -> Res {
     if attach || migrate {
         kitty_include(cx, true, true)?;
     }
+    let profile_loads_palette = kitty_profile_palette_loaded(cx);
+    kitty_colors_include(cx, !profile_loads_palette)?;
     signal("USR1", "kitty");
     Ok(())
 }
@@ -832,8 +869,8 @@ fn nvim_colorscheme(p: &P) -> String {
             "red" => colors.iter().find(|(name, _)| name == "color1").map(|(_, color)| color.clone()).unwrap_or_else(|| p.g("accent").to_string()),
             "green" => colors.iter().find(|(name, _)| name == "color2").map(|(_, color)| color.clone()).unwrap_or_else(|| p.g("ok").to_string()),
             "yellow" => colors.iter().find(|(name, _)| name == "color3").map(|(_, color)| color.clone()).unwrap_or_else(|| p.g("warn").to_string()),
-            "blue" => p.g("accent").to_string(),
-            "magenta" => p.g("bright").to_string(),
+            "blue" => colors.iter().find(|(name, _)| name == "color4").map(|(_, color)| color.clone()).unwrap_or_else(|| p.g("accent").to_string()),
+            "magenta" => colors.iter().find(|(name, _)| name == "color5").map(|(_, color)| color.clone()).unwrap_or_else(|| p.g("bright").to_string()),
             "cyan" => colors.iter().find(|(name, _)| name == "color6").map(|(_, color)| color.clone()).unwrap_or_else(|| p.g("bright").to_string()),
             _ => p.g(key).to_string(),
         };
@@ -1158,7 +1195,7 @@ fn key_word(line: &str) -> Option<&str> {
 
 /// Degradado de ocho pasos desde la paleta activa de Aspire, no un tema Cava estático.
 fn cava_colors(p: &P) -> [(&'static str, String); 11] {
-    let low = |amount| mix(p.g("deep"), p.g("accent"), amount);
+    let low = |amount| mix(p.g("dim"), p.g("accent"), amount);
     let high = |amount| mix(p.g("accent"), p.g("bright"), amount);
     let gradient = [low(0.25), low(0.5), low(0.75), p.g("accent").to_string(), high(0.25), high(0.5), high(0.75), p.g("bright").to_string()];
     [
@@ -1179,15 +1216,206 @@ fn cava_colors(p: &P) -> [(&'static str, String); 11] {
 /// Cava relee los colores con SIGUSR2 si ya está abierta.
 pub fn cava(cx: &Cx, p: &P) -> Res {
     let conf = cx.cfg.join("cava/config");
-    if !cx.on("cava") || !conf.exists() {
+    if !cx.on("cava") {
         return Ok(());
     }
+    let text = match std::fs::read_to_string(&conf) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !which("cava") => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
     let ours = cava_colors(p);
-    let text = std::fs::read_to_string(&conf)?;
     let new = cava_merge(&text, &ours);
     if new != text {
         write(&conf, &new)?;
         signal("USR2", "cava");
+    }
+    Ok(())
+}
+
+// ── editores VS Code ─────────────────────────────────────────────────────────
+const VSCODE_EXTENSION: &str = "aspire-shell.aspire-shell-theme-1.0.0";
+const VSCODE_MARKER: &str = ".aspire-shell-managed";
+const VSCODE_EXTENSION_ROOTS: &[(&str, &[&str])] = &[
+    (".vscode/extensions", &["code"]),
+    (".vscode-insiders/extensions", &["code-insiders"]),
+    (".vscode-oss/extensions", &["code-oss", "codium"]),
+    (".cursor/extensions", &["cursor"]),
+    (".codeium/windsurf/extensions", &["windsurf"]),
+];
+
+fn vscode_extension_roots(home: &Path) -> Vec<PathBuf> {
+    VSCODE_EXTENSION_ROOTS
+        .iter()
+        .filter_map(|(relative, programs)| {
+            let root = home.join(relative);
+            (root.is_dir() || programs.iter().any(|name| which(name))).then_some(root)
+        })
+        .collect()
+}
+
+pub fn vscode_installed() -> bool {
+    !vscode_extension_roots(&aspire_px::paths::home()).is_empty()
+}
+
+fn vscode_theme(p: &P) -> serde_json::Value {
+    let terminal = ansi(p);
+    let ansi_color = |name: &str| terminal.iter().find(|(key, _)| key == name).map_or(p.g("text"), |(_, value)| value.as_str());
+    let mut colors = serde_json::Map::new();
+    for (key, value) in [
+        ("focusBorder", p.g("accent")),
+        ("foreground", p.g("text")),
+        ("descriptionForeground", p.g("textDim")),
+        ("disabledForeground", p.g("textFaint")),
+        ("errorForeground", ansi_color("color1")),
+        ("widget.shadow", "#00000066"),
+        ("selection.background", p.g("selection")),
+        ("icon.foreground", p.g("text")),
+        ("activityBar.background", p.g("bg")),
+        ("activityBar.foreground", p.g("text")),
+        ("activityBar.inactiveForeground", p.g("textDim")),
+        ("activityBar.activeBorder", p.g("accent")),
+        ("activityBarBadge.background", p.g("accent")),
+        ("activityBarBadge.foreground", p.g("onAccent")),
+        ("sideBar.background", p.g("bg")),
+        ("sideBar.foreground", p.g("text")),
+        ("sideBarTitle.foreground", p.g("textDim")),
+        ("sideBarSectionHeader.background", p.g("panel")),
+        ("sideBarSectionHeader.foreground", p.g("text")),
+        ("titleBar.activeBackground", p.g("bg")),
+        ("titleBar.activeForeground", p.g("text")),
+        ("titleBar.inactiveBackground", p.g("panel")),
+        ("titleBar.inactiveForeground", p.g("textDim")),
+        ("statusBar.background", p.g("panel")),
+        ("statusBar.foreground", p.g("text")),
+        ("statusBar.debuggingBackground", p.g("accent")),
+        ("statusBar.debuggingForeground", p.g("onAccent")),
+        ("tab.activeBackground", p.g("bg")),
+        ("tab.activeForeground", p.g("textHi")),
+        ("tab.activeBorderTop", p.g("accent")),
+        ("tab.inactiveBackground", p.g("panel")),
+        ("tab.inactiveForeground", p.g("textDim")),
+        ("editor.background", p.g("bg")),
+        ("editor.foreground", p.g("text")),
+        ("editorLineNumber.foreground", p.g("textFaint")),
+        ("editorLineNumber.activeForeground", p.g("accent")),
+        ("editor.selectionBackground", p.g("selection")),
+        ("editor.lineHighlightBackground", p.g("panel")),
+        ("editorCursor.foreground", p.g("accent")),
+        ("editorIndentGuide.background", p.g("border")),
+        ("editorIndentGuide.activeBackground", p.g("textDim")),
+        ("editorWhitespace.foreground", p.g("textFaint")),
+        ("editorWidget.background", p.g("surface")),
+        ("editorWidget.border", p.g("border")),
+        ("input.background", p.g("surface")),
+        ("input.foreground", p.g("text")),
+        ("input.border", p.g("border")),
+        ("inputOption.activeBorder", p.g("accent")),
+        ("list.activeSelectionBackground", p.g("selection")),
+        ("list.activeSelectionForeground", p.g("textHi")),
+        ("list.hoverBackground", p.g("panel")),
+        ("button.background", p.g("accent")),
+        ("button.foreground", p.g("onAccent")),
+        ("badge.background", p.g("accent")),
+        ("badge.foreground", p.g("onAccent")),
+        ("panel.background", p.g("panel")),
+        ("panel.border", p.g("border")),
+        ("terminal.background", p.g("bg")),
+        ("terminal.foreground", p.g("text")),
+        ("terminalCursor.foreground", p.g("accent")),
+        ("terminal.selectionBackground", p.g("selection")),
+        ("terminal.ansiBlack", ansi_color("color0")),
+        ("terminal.ansiRed", ansi_color("color1")),
+        ("terminal.ansiGreen", ansi_color("color2")),
+        ("terminal.ansiYellow", ansi_color("color3")),
+        ("terminal.ansiBlue", ansi_color("color4")),
+        ("terminal.ansiMagenta", ansi_color("color5")),
+        ("terminal.ansiCyan", ansi_color("color6")),
+        ("terminal.ansiWhite", ansi_color("color7")),
+        ("terminal.ansiBrightBlack", ansi_color("color8")),
+        ("terminal.ansiBrightRed", ansi_color("color9")),
+        ("terminal.ansiBrightGreen", ansi_color("color10")),
+        ("terminal.ansiBrightYellow", ansi_color("color11")),
+        ("terminal.ansiBrightBlue", ansi_color("color12")),
+        ("terminal.ansiBrightMagenta", ansi_color("color13")),
+        ("terminal.ansiBrightCyan", ansi_color("color14")),
+        ("terminal.ansiBrightWhite", ansi_color("color15")),
+        ("editorError.foreground", ansi_color("color1")),
+        ("editorWarning.foreground", ansi_color("color3")),
+        ("editorInfo.foreground", ansi_color("color4")),
+        ("editorHint.foreground", p.g("textFaint")),
+        ("gitDecoration.addedResourceForeground", ansi_color("color2")),
+        ("gitDecoration.modifiedResourceForeground", ansi_color("color3")),
+        ("gitDecoration.deletedResourceForeground", ansi_color("color1")),
+        ("progressBar.background", p.g("accent")),
+        ("scrollbarSlider.background", p.g("border")),
+        ("scrollbarSlider.hoverBackground", p.g("textDim")),
+        ("breadcrumb.foreground", p.g("textDim")),
+        ("breadcrumb.activeSelectionForeground", ansi_color("color4")),
+    ] {
+        colors.insert(key.into(), value.into());
+    }
+    let token_colors = serde_json::json!([
+            {"scope": ["comment", "punctuation.definition.comment"], "settings": {"foreground": p.g("textDim"), "fontStyle": "italic"}},
+            {"scope": ["string", "string.quoted"], "settings": {"foreground": ansi_color("color2")}},
+            {"scope": ["constant.numeric", "constant.language"], "settings": {"foreground": ansi_color("color3")}},
+            {"scope": ["keyword", "storage", "keyword.operator"], "settings": {"foreground": ansi_color("color5")}},
+            {"scope": ["entity.name.function", "support.function"], "settings": {"foreground": ansi_color("color4")}},
+            {"scope": ["entity.name.type", "entity.name.class", "support.type"], "settings": {"foreground": ansi_color("color6")}},
+            {"scope": ["variable", "meta.definition.variable"], "settings": {"foreground": p.g("text")}},
+            {"scope": ["entity.name.tag", "punctuation.definition.tag"], "settings": {"foreground": ansi_color("color5")}},
+            {"scope": ["invalid", "invalid.illegal"], "settings": {"foreground": ansi_color("color1")}}
+        ]);
+    serde_json::json!({
+        "type": if p.light() { "light" } else { "dark" },
+        "colors": colors,
+        "tokenColors": token_colors
+    })
+}
+
+fn vscode_manifest(p: &P) -> serde_json::Value {
+    serde_json::json!({
+        "name": "aspire-shell-theme",
+        "displayName": "Aspire Shell Theme",
+        "description": "Color theme generated from the active Aspire Shell palette",
+        "publisher": "aspire-shell",
+        "version": "1.0.0",
+        "engines": {"vscode": "^1.70.0"},
+        "categories": ["Themes"],
+        "contributes": {
+            "themes": [{
+                "label": "Aspire Shell",
+                "uiTheme": if p.light() { "vs" } else { "vs-dark" },
+                "path": "./themes/aspire-shell-color-theme.json"
+            }]
+        }
+    })
+}
+
+fn write_json(path: &Path, value: &serde_json::Value) -> Res {
+    let text = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
+    write(path, &(text + "\n"))
+}
+
+pub fn vscode(cx: &Cx, p: &P) -> Res {
+    let enabled = cx.on("vscode");
+    for root in vscode_extension_roots(&cx.home) {
+        let extension = root.join(VSCODE_EXTENSION);
+        let marker = extension.join(VSCODE_MARKER);
+        if !enabled {
+            if marker.is_file() {
+                std::fs::remove_dir_all(&extension)?;
+            }
+            continue;
+        }
+        if extension.exists() && !marker.is_file() {
+            return Err(std::io::Error::other(format!("{} exists and is not Aspire-managed", extension.display())));
+        }
+        std::fs::create_dir_all(extension.join("themes"))?;
+        write(&marker, "Generated by aspire-shell; safe to remove when the VS Code palette integration is disabled.\n")?;
+        write_json(&extension.join("package.json"), &vscode_manifest(p))?;
+        write_json(&extension.join("themes/aspire-shell-color-theme.json"), &vscode_theme(p))?;
     }
     Ok(())
 }
@@ -1315,7 +1543,11 @@ fn cava_merge(text: &str, ours: &[(&str, String)]) -> String {
         out.push(line.to_string());
     }
     if !done {
-        out.push(String::new());
+        if out.iter().all(|line| line.is_empty()) {
+            out.clear();
+        } else if out.last().is_some_and(|line| !line.is_empty()) {
+            out.push(String::new());
+        }
         out.push("[color]".to_string());
         out.extend(rows());
     }
@@ -1839,6 +2071,28 @@ mod terminal_tests {
     }
 
     #[test]
+    fn kitty_loads_colors_without_overwriting_a_custom_aspire_profile() {
+        let original = format!("{KITTY_MARK}\n{KITTY_INCLUDE}\n");
+        let active = rewrite_kitty_colors_include(&original, true);
+        assert!(active.contains(&format!("{KITTY_INCLUDE}\n")));
+        assert!(active.contains(&format!("{KITTY_COLORS_MARK}\n{KITTY_COLORS_INCLUDE}\n")));
+        assert_eq!(rewrite_kitty_colors_include(&active, false), original);
+    }
+
+    #[test]
+    fn kitty_colors_include_preserves_a_user_owned_import() {
+        let original = format!("{KITTY_COLORS_INCLUDE}\n");
+        assert_eq!(rewrite_kitty_colors_include(&original, true), original);
+        assert_eq!(rewrite_kitty_colors_include(&original, false), original);
+    }
+
+    #[test]
+    fn kitty_detects_a_user_profile_that_does_not_import_the_palette() {
+        assert!(!kitty_profile_loads_palette("include aspire.conf\n", "background_opacity 0.9\n"));
+        assert!(kitty_profile_loads_palette("include aspire.conf\n", "include aspire-colors.conf\n"));
+    }
+
+    #[test]
     fn kitty_selected_by_default_attaches_a_missing_profile() {
         assert!(kitty_should_attach(false, false, true, false));
         assert!(kitty_should_attach(false, true, false, false));
@@ -2331,8 +2585,8 @@ mod tests {
         assert!(lua.contains("vim.g.colors_name = \"aspire-shell\""));
         assert!(lua.contains("vim.g[\"terminal_color_\" .. (i - 1)] = v"));
         let colors = ansi(&p);
-        assert!(lua.contains(&format!("blue = \"{}\"", p.g("accent"))));
-        assert!(lua.contains(&format!("magenta = \"{}\"", p.g("bright"))));
+        assert!(lua.contains(&format!("blue = \"{}\"", a_get(&colors, "color4"))));
+        assert!(lua.contains(&format!("magenta = \"{}\"", a_get(&colors, "color5"))));
         assert!(lua.contains(&format!("cyan = \"{}\"", a_get(&colors, "color6"))));
         assert_eq!(nvim_color_marker(), "-- ASPIRE: palette generated by aspire-shell recolor");
     }
@@ -2409,6 +2663,9 @@ mod tests {
         assert_eq!(once, "[general]\nbars = 0\n\n[color]\ngradient = 1\ngradient_color_1 = '#000000'\n; theme = 'tricolor'  ; aspire: off, the palette gradient of this section wins\nbackground = default\n");
         assert_eq!(cava_merge(&once, &ours), once, "a second run changes nothing");
         assert!(cava_merge("[general]\n", &ours).ends_with("[color]\ngradient = 1\ngradient_color_1 = '#000000'\n"));
+        let fresh = cava_merge("", &ours);
+        assert!(fresh.starts_with("[color]\ngradient = 1\n"));
+        assert_eq!(cava_merge(&fresh, &ours), fresh, "a fresh partial config remains stable");
         let rev = revert_cava(&once);
         assert!(rev.contains("theme = 'tricolor'\n") && !rev.contains("gradient_color_1"));
     }
@@ -2421,10 +2678,44 @@ mod tests {
         let cool_colors = cava_colors(&cool);
         assert_eq!(warm_colors[1], ("gradient", "1".into()));
         assert_eq!(warm_colors[2], ("gradient_count", "8".into()));
-        assert_eq!(warm_colors[3].1, format!("'{}'", mix(warm.g("deep"), warm.g("accent"), 0.25)));
+        assert_eq!(warm_colors[3].1, format!("'{}'", mix(warm.g("dim"), warm.g("accent"), 0.25)));
         assert_eq!(warm_colors[6].1, format!("'{}'", warm.g("accent")));
         assert_eq!(warm_colors[10].1, format!("'{}'", warm.g("bright")));
         assert_ne!(warm_colors, cool_colors, "the gradient follows the selected shell accent");
+    }
+
+    #[test]
+    fn cava_gradient_keeps_eight_distinct_steps_when_yaml_deep_matches_accent() {
+        let p = P::of(vec![
+            ("bg", "#292828".into()),
+            ("dim", "#435a54".into()),
+            ("accent", "#7daea3".into()),
+            ("deep", "#7daea3".into()),
+            ("bright", "#ea6962".into()),
+        ]);
+        let gradient = cava_colors(&p);
+        let colors: std::collections::HashSet<&str> = gradient[3..].iter().map(|(_, c)| c.as_str()).collect();
+        assert_eq!(colors.len(), 8, "all gradient stops should remain distinct");
+    }
+
+    #[test]
+    fn vscode_theme_uses_the_same_ansi_palette_and_shell_appearance() {
+        let p = derive("#6c6299", 1.0, false);
+        let theme = vscode_theme(&p);
+        let colors = &theme["colors"];
+        let terminal = ansi(&p);
+        assert_eq!(theme["type"], "dark");
+        assert_eq!(colors["editor.background"], p.g("bg"));
+        assert_eq!(colors["terminal.ansiBlue"], a_get(&terminal, "color4"));
+        assert_eq!(colors["terminal.ansiBrightBlue"], a_get(&terminal, "color12"));
+        assert_eq!(colors["terminal.ansiRed"], a_get(&terminal, "color1"));
+    }
+
+    #[test]
+    fn vscode_extension_manifest_contributes_a_theme_with_supported_ui_mode() {
+        let manifest = vscode_manifest(&derive("#6c6299", 1.0, false));
+        assert_eq!(manifest["contributes"]["themes"][0]["label"], "Aspire Shell");
+        assert_eq!(manifest["contributes"]["themes"][0]["path"], "./themes/aspire-shell-color-theme.json");
     }
 
     #[test]

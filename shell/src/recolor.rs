@@ -203,7 +203,7 @@ pub struct Cx {
 
 /// programas que se pueden recolorear; hasta 2.7 la clave se llamaba appThemes y elegía solo tres super
 /// permanentes
-const APPS: [&str; 13] = ["gtk", "qt", "kitty", "nvim", "fastfetch", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship"];
+const APPS: [&str; 14] = ["gtk", "qt", "kitty", "nvim", "vscode", "fastfetch", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship"];
 const OPT_IN_OLD: [&str; 3] = ["foot", "cava", "starship"];
 
 fn env_dir(k: &str, fallback: PathBuf) -> PathBuf {
@@ -432,7 +432,7 @@ pub fn run(args: &[String]) -> i32 {
              // hasta 3.0 la recoloración vivía en el script junto al estado
             let _ = std::fs::remove_file(cx.state.join("theme.py"));
             type Step = fn(&Cx, &P) -> Res;
-            let steps: [(&str, Step); 22] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("nvim", a::neovim), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("btop", a::btop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("firefox", a::firefox), ("favnyr", a::favnyr), ("fastfetch", a::fastfetch), ("cursor", cursor_recolor)];
+            let steps: [(&str, Step); 23] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("nvim", a::neovim), ("vscode", a::vscode), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("btop", a::btop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("firefox", a::firefox), ("favnyr", a::favnyr), ("fastfetch", a::fastfetch), ("cursor", cursor_recolor)];
              // una programa no debe romper las demás
             for (name, step) in steps {
                 report(name, step(&cx, &p));
@@ -474,5 +474,6 @@ mod tests {
     #[test]
     fn neovim_is_in_the_recolor_app_catalog() {
         assert!(APPS.contains(&"nvim"));
+        assert!(APPS.contains(&"vscode"));
     }
 }

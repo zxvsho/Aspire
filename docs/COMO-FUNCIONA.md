@@ -39,7 +39,7 @@ When the bar moves to another edge, Aspire recreates its Wayland surface so Mang
 
 ## Colors, Lite Mode, and Animations
 
-The Aspire palette generates ANSI colors for Kitty and Foot, GTK 3/4 themes, a Neovim colorscheme (`colors/aspire-shell.lua`), and MangoWM focus colors. Mango fragments are written at the root and under `[global]`, and Aspire asks Mango to reload them. Neovim can apply the theme in LazyVim with `:colorscheme aspire-shell`.
+The Aspire palette generates ANSI colors for Kitty and Foot, GTK 3/4 themes, a Neovim colorscheme (`colors/aspire-shell.lua`), and MangoWM focus colors. Mango fragments are written at the root and under `[global]`, and Aspire asks Mango to reload them. Neovim can apply the theme in LazyVim with `:colorscheme aspire-shell`; its semantic ANSI hues and Yazi's accents use the same slots as the terminal.
 
 Aspire Shell surfaces use their own entrance animation, independent of MangoWM's regular window animations. Lite mode (`lite`) disables blur and animations to save resources, so the new transition is not shown when `lite=true`. Turn lite mode off in Settings → Appearance to try it.
 

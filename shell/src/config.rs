@@ -501,6 +501,7 @@ pub const THEME_APPS: &[(&str, &str, &str)] = &[
     ("qt", "Qt и KDE", "qt6ct, kdeglobals"),
     ("kitty", "kitty", "строка include в kitty.conf"),
     ("nvim", "Neovim", "colorscheme aspire-shell"),
+    ("vscode", "VS Code", "theme extension for Code, VSCodium, Cursor and Windsurf"),
     ("fastfetch", "fastfetch", "свой конфиг с логотипом"),
     ("btop", "btop", "тема aspire"),
     ("firefox", "Firefox", "меню: userChrome.css"),
@@ -1145,9 +1146,10 @@ impl Settings {
     fn migrate_theme_apps(&mut self, raw: &str) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else { return };
         if let Some(old) = v.get("themeApps").and_then(|x| x.as_array()) {
-            let had_all_previous = THEME_APPS.iter().filter(|(id, _, _)| !matches!(*id, "nvim" | "favnyr")).all(|(id, _, _)| old.iter().any(|x| x.as_str() == Some(id)));
+            let had_all_previous = THEME_APPS.iter().filter(|(id, _, _)| !matches!(*id, "nvim" | "favnyr" | "vscode")).all(|(id, _, _)| old.iter().any(|x| x.as_str() == Some(id)));
             if had_all_previous {
                 self.theme_apps.push("nvim".into());
+                self.theme_apps.push("vscode".into());
             }
             self.theme_apps.retain(|app| app != "rio");
             return;
@@ -1445,9 +1447,11 @@ mod tests {
         let old = r#"{"themeApps":["gtk","qt","kitty","fastfetch","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
         let migrated = Settings::from_text(old);
         assert!(migrated.theme_enabled("nvim"));
+        assert!(migrated.theme_enabled("vscode"));
         let opted_out = r#"{"themeApps":["qt","kitty","fastfetch","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
         let opted_out = Settings::from_text(opted_out);
         assert!(!opted_out.theme_enabled("nvim"));
+        assert!(!opted_out.theme_enabled("vscode"));
     }
 
 

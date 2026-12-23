@@ -17,6 +17,7 @@ pub const ALL: &[(&str, &str, &str, &str)] = &[
     ("vesktop", "Vesktop", "themes → aspire.theme.css", include_str!("../../config/templates/vesktop")),
     ("equibop", "Equibop", "themes → aspire.theme.css", include_str!("../../config/templates/equibop")),
     ("yazi", "Yazi", "theme.toml", include_str!("../../config/templates/yazi")),
+    ("zed", "Zed", "settings.json: \"theme\": \"Aspire Shell\"", include_str!("../../config/templates/zed")),
 ];
 
 pub fn dir() -> std::path::PathBuf {
@@ -39,7 +40,7 @@ mod tests {
     /// Comprueba que cada plantilla indique dónde escribir, use una ruta bajo ~/.config y obtenga los colores solo de la paleta.
     #[test]
     fn every_template_is_complete() {
-        let known = ["accent", "bg", "border", "bright", "codeBg", "deep", "dim", "glow", "ok", "onAccent", "panel", "selection", "surface", "surfaceHi", "text", "textDim", "textFaint", "textHi", "warn"];
+        let known = ["accent", "appearance", "bg", "border", "bright", "codeBg", "deep", "dim", "glow", "ok", "onAccent", "panel", "selection", "surface", "surfaceHi", "text", "textDim", "textFaint", "textHi", "warn"];
         for (file, _, hint, body) in super::ALL {
             assert!(!hint.is_empty(), "{file}");
             let out = body.lines().find_map(|l| l.split_once("aspire-output:").map(|(_, r)| r.trim())).unwrap_or("");
@@ -61,5 +62,28 @@ mod tests {
         let body = super::ALL.iter().find(|t| t.0 == "yazi").unwrap().3;
         assert!(body.contains("overall = { bg = \"{{bg}}\" }"));
         assert!(body.contains("current = { fg = \"{{textHi}}\", bg = \"{{selection}}\", bold = true }"));
+    }
+
+    #[test]
+    fn neovim_semantic_hues_use_the_terminal_ansi_slots() {
+        let body = super::ALL.iter().find(|t| t.0 == "neovim").unwrap().3;
+        assert!(body.contains("blue = \"{{color4}}\", magenta = \"{{color5}}\", cyan = \"{{color6}}\""));
+    }
+
+    #[test]
+    fn zed_theme_renders_as_valid_json_with_shell_ansi_colors() {
+        let body = super::ALL.iter().find(|t| t.0 == "zed").unwrap().3;
+        let mut rendered = body.lines().filter(|line| !line.contains("aspire-output:")).collect::<Vec<_>>().join("\n");
+        for key in ["appearance", "bg", "border", "accent", "selection", "surface", "panel", "text", "textDim", "textFaint", "textHi", "surfaceHi"] {
+            rendered = rendered.replace(&format!("{{{{{key}}}}}"), if key == "appearance" { "dark" } else { "#123456" });
+        }
+        for i in 0..16 {
+            rendered = rendered.replace(&format!("{{{{color{i}}}}}"), &format!("#{:06x}", i + 1));
+        }
+        let theme: serde_json::Value = serde_json::from_str(&rendered).expect("rendered Zed theme must be valid JSON");
+        assert_eq!(theme["themes"][0]["appearance"], "dark");
+        assert_eq!(theme["themes"][0]["style"]["terminal.ansi.blue"], "#000005");
+        assert_eq!(theme["themes"][0]["style"]["terminal.ansi.bright_blue"], "#00000d");
+        assert_eq!(theme["themes"][0]["style"]["syntax"]["function"]["color"], "#000005");
     }
 }

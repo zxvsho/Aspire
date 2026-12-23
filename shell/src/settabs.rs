@@ -136,6 +136,7 @@ fn app_installed(id: &str) -> bool {
     match id {
         "gtk" => cfg.join("gtk-3.0").is_dir() || cfg.join("gtk-4.0").is_dir(),
         "qt" => cfg.join("qt6ct").is_dir() || cfg.join("kdeglobals").exists(),
+        "vscode" => crate::recolor_apps::vscode_installed(),
         "firefox" => cfg.join("zen").is_dir() || cfg.join("mozilla/firefox").is_dir() || [".mozilla/firefox", ".librewolf", ".zen", ".floorp"].iter().any(|p| home.join(p).is_dir()),
         _ => crate::proc::have(id) || cfg.join(id).is_dir() || aspire_px::paths::data_dir().join(id).is_dir(),
     }
@@ -155,10 +156,10 @@ fn template_installed(file: &str) -> bool {
 fn app_category(id: &str) -> &'static str {
     match id {
         "kitty" | "foot" | "alacritty" | "ghostty" | "wezterm" | "tmux" => "терминалы",
-        "nvim" | "helix" => "редакторы",
+        "nvim" | "helix" | "zed" | "vscode" => "редакторы",
         "firefox" => "браузеры",
         "vesktop" | "equibop" => "мессенджеры",
-        "favnyr" | "zathura" => "файлы и документы",
+        "favnyr" | "yazi" | "zathura" => "файлы и документы",
         "btop" | "fastfetch" | "starship" | "cava" | "mangohud" => "система",
         "gtk" | "qt" => "интерфейс",
         "fuzzel" => "запуск программ",

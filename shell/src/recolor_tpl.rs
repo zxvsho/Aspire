@@ -165,6 +165,7 @@ pub fn templates(cx: &Cx, p: &P, force: Option<&str>) -> Res {
     }
     let mut cols: HashMap<String, String> = p.0.iter().filter(|(_, v)| v.starts_with('#')).map(|(k, v)| (k.clone(), v.clone())).collect();
     cols.extend(ansi(p));
+    cols.insert("appearance".into(), if p.light() { "light" } else { "dark" }.into());
     let state = cx.state.join("templates.json");
     let mut sums: Map<String, Value> = Map::new();
     if let Some(o) = std::fs::read_to_string(&state).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned()) {
@@ -304,11 +305,13 @@ mod tests {
     }
 
     #[test]
-    fn yazi_theme_uses_active_palette_roles_instead_of_fixed_ansi_hues() {
+    fn yazi_theme_uses_the_terminal_ansi_palette_for_accent_colors() {
         let yazi = include_str!("../../config/templates/yazi");
-        assert!(yazi.contains("cwd = { fg = \"{{accent}}\", bold = true }"));
-        assert!(yazi.contains("hovered = { fg = \"{{onAccent}}\", bg = \"{{accent}}\", bold = true }"));
-        assert!(!yazi.contains("{{color"));
+        assert!(yazi.contains("cwd = { fg = \"{{color4}}\", bold = true }"));
+        assert!(yazi.contains("hovered = { fg = \"{{onAccent}}\", bg = \"{{color4}}\", bold = true }"));
+        assert!(yazi.contains("find_keyword = { fg = \"{{bg}}\", bg = \"{{color3}}\", bold = true }"));
+        assert!(yazi.contains("{{color5}}"));
+        assert!(!yazi.contains("{{accent}}"));
     }
 
 }

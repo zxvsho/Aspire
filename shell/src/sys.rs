@@ -200,20 +200,20 @@ pub fn kv_num(text: &str, key: &str) -> Option<f64> {
     text.lines().find(|l| l.starts_with(key))?.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// видеокарты: папки device у /sys/class/drm/cardN (разъёмы cardN-… — не карты)
+/// видеокарты: папки cardN в /sys/class/drm (разъёмы cardN-… — не карты)
 pub fn drm_cards() -> Vec<std::path::PathBuf> {
     let Ok(rd) = fs::read_dir("/sys/class/drm") else { return vec![] };
     rd.flatten()
         .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("card") && !n.contains('-')))
-        .map(|e| e.path().join("device"))
+        .map(|e| e.path())
         .collect()
 }
 
 /// Intel: frecuencia actual y máxima (i915 y xe). No hay gpu_busy_percent; la frecuencia
 /// relativa es la señal de actividad que sí se puede leer sin privilegios.
-fn find_intel_freq() -> Option<(String, String)> {
-    for d in drm_cards() {
-        let cands = [d.join("gt/gt0").join("rps_cur_freq_mhz"), d.join("device/tile0/gt0/freq0/cur_freq")];
+fn find_intel_freq_in(cards: impl IntoIterator<Item = std::path::PathBuf>) -> Option<(String, String)> {
+    for card in cards {
+        let cands = [card.join("gt/gt0/rps_cur_freq_mhz"), card.join("device/tile0/gt0/freq0/cur_freq")];
         for cur in cands {
             let max = if cur.ends_with("rps_cur_freq_mhz") { cur.with_file_name("rps_max_freq_mhz") } else { cur.with_file_name("max_freq") };
             if cur.exists() && max.exists() {
@@ -224,9 +224,14 @@ fn find_intel_freq() -> Option<(String, String)> {
     None
 }
 
+fn find_intel_freq() -> Option<(String, String)> {
+    find_intel_freq_in(drm_cards())
+}
+
 /// карта NVIDIA: файл её состояния питания
 fn find_nv_pm() -> Option<String> {
-    for d in drm_cards() {
+    for card in drm_cards() {
+        let d = card.join("device");
         if fs::read_to_string(d.join("vendor")).unwrap_or_default().trim() == "0x10de" {
             let p = d.join("power/runtime_status");
             return p.exists().then(|| p.to_string_lossy().to_string());
@@ -493,4 +498,25 @@ pub fn rate(b: f64) -> String {
 pub fn self_mem_mb() -> f32 {
     let get = |f: &str, k: &str| fs::read_to_string(f).ok().and_then(|t| kv_num(&t, k));
     get("/proc/self/smaps_rollup", "Pss:").or_else(|| get("/proc/self/status", "VmRSS:")).map(|kb| kb as f32 / 1024.0).unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    #[test]
+    fn intel_frequency_is_found_under_drm_card_gt() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let card = std::env::temp_dir().join(format!("aspire-intel-gpu-{unique}"));
+        let gt = card.join("gt/gt0");
+        fs::create_dir_all(&gt).unwrap();
+        fs::write(gt.join("rps_cur_freq_mhz"), "600\n").unwrap();
+        fs::write(gt.join("rps_max_freq_mhz"), "1200\n").unwrap();
+
+        let found = super::find_intel_freq_in([card.clone()]).unwrap();
+        assert_eq!(found.0, gt.join("rps_cur_freq_mhz").to_string_lossy().into_owned());
+        assert_eq!(found.1, gt.join("rps_max_freq_mhz").to_string_lossy().into_owned());
+
+        fs::remove_dir_all(card).unwrap();
+    }
 }

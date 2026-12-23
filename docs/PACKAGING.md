@@ -4,7 +4,7 @@ Notes for Nix users and distribution packagers: the ready binaries and the packa
 
 ## Ready binaries
 
-Every release carries `aspire-X.Y.Z-x86_64-linux.tar.gz`: the shell and the modules linked against an old glibc, so they run on any x86_64 system with glibc 2.34 or newer, whatever the distribution. Next to it are a `.deb` per program and `SHA256SUMS`, signed by the release key (`SHA256SUMS.sig`, namespace `aspire-release`, keys in `keys/allowed_signers`). The installer takes them by itself; `tools/dist.sh` makes them (with no container: against the packages of Debian 12 unpacked into `~/.cache/aspire-shell/sysroot`; in a Debian 12 container with `--no-sysroot`).
+Every release carries `aspire-X.Y.Z-x86_64-linux.tar.gz`: the shell and the modules linked against an old glibc, so they run on any x86_64 system with glibc 2.34 or newer, whatever the distribution. Next to it are a `.deb` per program and `SHA256SUMS`. The GitHub distribution workflow publishes these files as release assets for a `vX.Y.Z` tag matching `VERSION`; manual runs also keep them as downloadable workflow artifacts. The installer takes them by itself; `tools/dist.sh` makes them (with no container: against the packages of Debian 12 unpacked into `~/.cache/aspire-shell/sysroot`; in a Debian 12 container with `--no-sysroot`). Builds can optionally sign checksums with `--sign KEY` (`SHA256SUMS.sig`, namespace `aspire-release`, keys in `keys/allowed_signers`).
 
 Inside the archive `stage.sh` puts the programs where a package wants them:
 

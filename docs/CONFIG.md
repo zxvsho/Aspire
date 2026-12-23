@@ -151,7 +151,7 @@ file for one run. The files are reread when they change.
 | `iconTint` | `false` | pixel icons in four tones of the palette instead of their own colours |
 | `fetchFull` | `false` | fastfetch with the hardware (kernel, packages, CPU, GPU, memory, disk, display); off: who, OS, wm, shell, terminal, uptime |
 | `lang` | `""` | `ru`, `en`, `pt-BR`, `es`, `de`, `fr`, `uk`, `pl`, or empty to follow `LC_ALL`, `LC_MESSAGES`, then `$LANG`; locale names such as `pt_BR.UTF-8`, `pt` or `de_AT` are also accepted; a line not translated yet shows in English |
-| `themeApps` | all of them | the other programs `aspire recolor` recolours (settings → color → apps, the installer's `--restyle`): `gtk` (gtk.css, settings.ini, gsettings), `qt` (qt6ct, the KDE colour scheme, kdeglobals), `kitty` (its colours and font; off takes the `include aspire.conf` line out of `kitty.conf`), `fastfetch` (its `config.jsonc` while that is aspire's; your own one is kept and aspire's look goes to `aspire.jsonc` next to it), `btop`, `firefox` (menus), `mangohud` (only a config aspire wrote), `foot` (`foot/aspire-colors.ini` and an `include=~/…` line at the end of `foot.ini` under its own `[main]`, so it wins over colours set above; new windows), `cava` (a gradient in the `[color]` section of its config, open cava reloads at once), `starship` (a `[palettes.aspire]` table that also retints `red`, `green` and the other names, and `palette = "aspire"` unless you chose another palette). A program left out is not touched. Up to 2.6 it was `appThemes` (foot, cava and starship only), read once and carried over |
+| `themeApps` | all of them | the other programs `aspire recolor` recolours (settings → color → apps, the installer's `--restyle`): `gtk` (gtk.css, settings.ini, gsettings), `qt` (qt6ct, the KDE colour scheme, kdeglobals), `kitty` (its colours and font; if an existing `aspire.conf` is user-owned, its palette is imported separately without overwriting it; off removes Aspire's managed imports), `fastfetch` (its `config.jsonc` while that is aspire's; your own one is kept and aspire's look goes to `aspire.jsonc` next to it), `btop`, `firefox` (menus), `mangohud` (only a config aspire wrote), `foot` (`foot/aspire-colors.ini` and an `include=~/…` line at the end of `foot.ini` under its own `[main]`, so it wins over colours set above; new windows), `cava` (an eight-step gradient in `[color]`, open cava reloads at once), `starship` (a `[palettes.aspire]` table and `palette = "aspire"` unless you chose another palette), `vscode` (a local theme extension for Code, VSCodium, Cursor, and Windsurf; settings are left unchanged). A program left out is not touched. Up to 2.6 it was `appThemes` (foot, cava and starship only), read once and carried over |
 | `defaultTerminal` | `""` | the terminal the shell opens (launcher terminal entries, installs, updates): `""` uses `$TERMINAL` from the compositor or the first one installed (settings → system → defaults) |
 | `defaultBrowser` | `""` | the browser made the system default when you pick one there; `""` leaves the system one |
 | `defaultFiles` | `"aspire-files"` | what opens folders: `aspire-files`, `favnyr` or `system` (xdg-open) |
@@ -159,6 +159,8 @@ file for one run. The files are reread when they change.
 When `nvim` is selected, Aspire writes its generated scheme to `~/.config/nvim/colors/aspire-shell.lua`;
 Neovim and LazyVim should load it with `:colorscheme aspire-shell`. The file is separate from any
 existing `aspire.lua` colorscheme.
+Yazi's highlight colors and Neovim's semantic blue, magenta and cyan use the same ANSI slots
+(`color4`, `color5` and `color6`) as the terminal.
 
 ### Apps in the palette colours
 
@@ -174,10 +176,20 @@ templates folder (the shell looks every 5 s). It is written only under `~/.confi
 names a colour the palette does not have (a typo would break the app's config); files ending in
 `.md` are skipped.
 
-Ready templates come with the shell for Ghostty, Alacritty, WezTerm, Helix, Neovim, zathura, tmux,
-fuzzel, Vesktop and Equibop (settings → color → apps → «ready templates»): «add» puts a copy among
-your templates, and the app needs one line of its own config that the list shows (`theme = aspire`,
-`include aspire`…). Each writes only its own file next to the app's config.
+Ready templates come with the shell for Ghostty, Alacritty, WezTerm, Helix, Neovim, Zed, Yazi,
+zathura, tmux, fuzzel, Vesktop and Equibop (settings → color → apps → «ready templates»): «add»
+puts a copy among your templates, and the app needs one line of its own config that the list shows
+(`theme = aspire`, `include aspire`…). Each writes only its own file next to the app's config.
+The Zed theme follows the shell's light/dark palette and includes the same 16 ANSI colours; after
+reloading Zed, choose `Aspire Shell` in its theme selector or set `"theme": "Aspire Shell"` in
+`settings.json`. Code, VSCodium, Cursor and Windsurf get a generated theme extension with matching
+UI, syntax and terminal ANSI colours; choose `Aspire Shell` in the editor's color-theme selector.
+
+Yazi's included `theme.toml` maps its accents to the terminal's ANSI slots. htop uses the terminal's
+ANSI palette directly when its `color_scheme` is `0` (the default); Aspire does not replace its
+other settings. Nautilus follows the GTK 4 palette when both `gtk` and `themeGtk4` are enabled.
+Cava's eight-step gradient is generated from the active shell palette and reloaded when it is
+running.
 
 Settings → color → apps lists what came out of each template: written, changed by hand (an
 «overwrite» button renders it over your edit and keeps that as `*.bak-aspire`), an unknown colour, no

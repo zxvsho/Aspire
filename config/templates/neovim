@@ -9,7 +9,7 @@ local c = {
   selection = "{{selection}}", border = "{{border}}",
   text = "{{text}}", hi = "{{textHi}}", dim = "{{textDim}}", faint = "{{textFaint}}",
   accent = "{{accent}}", bright = "{{bright}}", on_accent = "{{onAccent}}", ok = "{{ok}}", warn = "{{warn}}",
-  red = "{{color1}}", green = "{{color2}}", yellow = "{{color3}}", blue = "{{accent}}", magenta = "{{bright}}", cyan = "{{bright}}",
+  red = "{{color1}}", green = "{{color2}}", yellow = "{{color3}}", blue = "{{color4}}", magenta = "{{color5}}", cyan = "{{color6}}",
 }
 local ansi = {
   "{{color0}}", "{{color1}}", "{{color2}}", "{{color3}}", "{{color4}}", "{{color5}}", "{{color6}}", "{{color7}}",
