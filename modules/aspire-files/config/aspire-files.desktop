@@ -1,0 +1,31 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[pt_BR]=Arquivos
+Name[ru]=Файлы
+GenericName=File Manager
+GenericName[pt_BR]=Gerenciador de arquivos
+GenericName[ru]=Файловый менеджер
+Comment=Pixel-art file manager of Aspire Shell
+Comment[pt_BR]=Gerenciador de arquivos em pixel art do Aspire Shell
+Comment[ru]=Пиксельный файловый менеджер Aspire Shell
+Exec=aspire-files %U
+Icon=aspire-files
+Terminal=false
+MimeType=inode/directory;
+Categories=System;FileTools;FileManager;Utility;
+Keywords=folder;files;explorer;dolphin;
+StartupWMClass=aspire-files
+Actions=new-window;trash;
+
+[Desktop Action new-window]
+Name=New window
+Name[pt_BR]=Nova janela
+Name[ru]=Новое окно
+Exec=aspire-files
+
+[Desktop Action trash]
+Name=Trash
+Name[pt_BR]=Lixeira
+Name[ru]=Корзина
+Exec=aspire-files trash:///

@@ -1,0 +1,24 @@
+import { FlatButton, LoomTokens, SectionHeader } from "../components.slint";
+
+export component AboutView inherits Rectangle {
+    in property <string> version;
+    callback back();
+    background: LoomTokens.window-bg;
+    VerticalLayout {
+        padding: 22px;
+        spacing: 12px;
+        Text { height: 34px; text: "LOOM  v" + root.version; color: LoomTokens.accent; font-family: LoomTokens.font-family; font-size: 24px; vertical-alignment: center; }
+        SectionHeader { height: 20px; label: "ACERCA DE LOOM"; }
+        Text {
+            height: 45px;
+            text: "Editor de paletas Base24 para Aspire. Extrae colores de una imagen, edita los 24 roles y publica el resultado en tu escritorio.";
+            color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 12px; wrap: word-wrap;
+        }
+        Text { height: 32px; text: "Rust · Slint · MangoWM/Wayland · MIT"; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 12px; }
+        SectionHeader { height: 20px; label: "DOCUMENTACIÓN"; }
+        Text { height: 24px; text: "~/.dots/Manual/loom.md"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 12px; }
+        Text { height: 24px; text: "~/.dots/aspire/loom/DESARROLLO.md"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 12px; }
+        FlatButton { height: 30px; label: "Volver al editor"; clicked => { root.back(); } }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

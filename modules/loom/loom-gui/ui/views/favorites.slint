@@ -1,0 +1,39 @@
+import { SectionHeader, FlatButton, ThemeCard, LoomTokens } from "../components.slint";
+
+export component FavoritesView inherits Rectangle {
+    in property <[string]> themes;
+    in property <[string]> wallpapers;
+    in property <bool> busy;
+    callback favorite(bool, int, bool);
+    out property <length> content-height: 166px + (root.themes.length + root.wallpapers.length) * 48px;
+    background: LoomTokens.window-bg;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text { height: 24px; text: "FAVORITOS"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 13px; font-weight: 600; }
+        SectionHeader { height: 18px; label: "TEMAS"; count: root.themes.length + ""; }
+        for item[index] in root.themes: HorizontalLayout {
+            height: 40px;
+            spacing: 6px;
+            ThemeCard { horizontal-stretch: 1; title: item; subtitle: "Tema"; clicked => { if !root.busy { root.favorite(true, index, false); } } }
+            FlatButton { width: 82px; label: "Abrir"; enabled: !root.busy; clicked => { root.favorite(true, index, false); } }
+            FlatButton { width: 72px; label: "Quitar"; enabled: !root.busy; clicked => { root.favorite(true, index, true); } }
+        }
+        SectionHeader { height: 18px; label: "FONDOS"; count: root.wallpapers.length + ""; }
+        for item[index] in root.wallpapers: HorizontalLayout {
+            height: 40px;
+            spacing: 6px;
+            ThemeCard { horizontal-stretch: 1; title: item; subtitle: "Imagen"; clicked => { if !root.busy { root.favorite(false, index, false); } } }
+            FlatButton { width: 82px; label: "Abrir"; enabled: !root.busy; clicked => { root.favorite(false, index, false); } }
+            FlatButton { width: 72px; label: "Quitar"; enabled: !root.busy; clicked => { root.favorite(false, index, true); } }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if root.themes.length + root.wallpapers.length == 0: Rectangle {
+            height: 72px;
+            background: LoomTokens.panel;
+            border-width: 1px;
+            border-color: LoomTokens.border;
+            Text { text: "Aún no hay favoritos guardados."; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+}

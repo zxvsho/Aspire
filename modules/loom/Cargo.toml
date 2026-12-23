@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["loom-core", "loom-cli", "loom-gui"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+authors = ["Miguel"]
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+toml = "0.8"
+toml_edit = "0.22"
+dirs = "5"
+clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
+image = "0.25"
+
+[profile.release]
+opt-level = 3
+lto = false
+strip = true
+codegen-units = 16
+
+# Keep image decoding and rendering optimized without spending most of the
+# build optimizing the generated Slint bindings.
+[profile.release.package.loom-gui]
+opt-level = 1

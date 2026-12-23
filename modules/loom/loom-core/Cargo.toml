@@ -1,0 +1,27 @@
+[package]
+name = "loom-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Núcleo de Loom: motor de color del rice Aspire (tinty)"
+
+[lib]
+name = "loom_core"
+path = "src/lib.rs"
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+dirs.workspace = true
+image.workspace = true
+moxcms = "0.8"
+ureq = { version = "=3.5.0", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = "3"

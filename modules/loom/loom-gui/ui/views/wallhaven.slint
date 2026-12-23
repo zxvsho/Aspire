@@ -1,0 +1,84 @@
+import { FlatButton, PrimaryButton, StateChip, ThumbnailCard, LoomTokens, GalleryPager } from "../components.slint";
+
+export component WallhavenView inherits Rectangle {
+    in property <[string]> items;
+    in property <[image]> images;
+    in property <string> query;
+    in property <string> error;
+    in property <bool> busy;
+    in property <bool> opening;
+    in property <int> page;
+    in property <int> pages;
+    in property <int> total;
+    in property <int> sort;
+    in property <int> resolution;
+    in property <bool> ascending;
+    in property <bool> general;
+    in property <bool> anime;
+    in property <bool> people;
+    private property <int> size-index: 1;
+    out property <length> content-height: max(220px, 202px + grid.height);
+    callback action(int);
+    background: LoomTokens.window-bg;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 24px;
+            Text { text: "WALLHAVEN"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 13px; font-weight: 600; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.busy ? "Buscando…" : root.total + " resultados · SFW"; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; }
+        }
+        HorizontalLayout {
+            height: 28px;
+            spacing: 4px;
+            StateChip { width: 66px; label: "General"; selected: root.general; clicked => { root.action(306); } }
+            StateChip { width: 52px; label: "Anime"; selected: root.anime; clicked => { root.action(307); } }
+            StateChip { width: 62px; label: "Personas"; selected: root.people; clicked => { root.action(308); } }
+            Rectangle { horizontal-stretch: 1; }
+            FlatButton { width: 92px; label: ["Recientes","Relevancia","Toplist","Aleatorio","Vistas","Favoritos"][root.sort]; clicked => { root.action(303); } }
+            FlatButton { width: 32px; label: root.ascending ? "↑" : "↓"; clicked => { root.action(304); } }
+            FlatButton { width: 108px; label: ["Resolución","1080p+","1440p+","4K+"][root.resolution]; clicked => { root.action(305); } }
+            PrimaryButton { width: 76px; label: "Buscar"; loading: root.busy; clicked => { root.action(300); } }
+        }
+        HorizontalLayout {
+            height: 28px;
+            spacing: 4px;
+            for label[i] in ["S","M","L"]: StateChip { width: 29px; label: label; selected: root.size-index == i; clicked => { root.size-index = i; } }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.items.length + " imágenes en esta página"; color: LoomTokens.muted; vertical-alignment: center; font-size: 11px; font-family: LoomTokens.font-family; }
+        }
+        Text {
+            height: 22px;
+            text: root.error != "" ? root.error : root.busy ? "Consultando el servicio…" : root.opening ? "Preparando imagen…" : root.items.length == 0 ? "No hay resultados con estos filtros." : "Selecciona una imagen para descargarla y abrirla en el editor.";
+            color: root.error == "" ? LoomTokens.muted : LoomTokens.urgent;
+            font-family: LoomTokens.font-family; font-size: 11px; overflow: elide;
+        }
+        GalleryPager {
+            page: root.pages == 0 ? 0 : root.page;
+            pages: root.pages;
+            busy: root.busy;
+            previous => { root.action(301); }
+            next => { root.action(302); }
+        }
+        grid := Rectangle {
+            private property <length> desired-width: [160px,224px,304px][root.size-index];
+            private property <int> columns: max(1, min(9, floor((self.width + 8px) / (self.desired-width + 8px))));
+            private property <length> tile-width: (self.width - (self.columns - 1) * 8px) / self.columns;
+            private property <length> tile-height: self.tile-width * 9 / 16 + 42px;
+            height: ceil(root.items.length * 1.0 / self.columns) * (self.tile-height + 8px);
+            for index in 24: ThumbnailCard {
+                visible: index < root.items.length;
+                x: Math.mod(index,grid.columns) * (grid.tile-width + 8px);
+                y: floor(index * 1.0 / grid.columns) * (grid.tile-height + 8px);
+                width: grid.tile-width; height: grid.tile-height;
+                title: root.items[index];
+                subtitle: "Abrir en el editor";
+                preview-image: root.images[index];
+                has-preview: self.preview-image.width > 0;
+                clicked => { if !root.busy && !root.opening { root.action(330+index); } }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

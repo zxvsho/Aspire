@@ -1,0 +1,31 @@
+[package]
+name = "aspire-greet"
+version = "1.0.0"
+edition = "2021"
+description = "MangoWM login screen for Aspire Shell"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "aspire-greet"
+path = "src/main.rs"
+
+[dependencies]
+aspire-px = { path = "../../shell/px", default-features = false }
+smithay-client-toolkit = "0.20"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+calloop-wayland-source = "0.4"
+calloop = "0.14"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+libc = "0.2"
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"

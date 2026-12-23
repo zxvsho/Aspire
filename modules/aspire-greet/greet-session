@@ -1,0 +1,139 @@
+#!/bin/sh
+# Aspire login screen: greetd starts this as its greeter user (/etc/greetd/config.toml). MangoWM draws,
+# aspire-greet asks for the password and hands it to greetd. It reports startup in
+# $XDG_RUNTIME_DIR/aspire-greet.status: «up» (first frame shown), «session» (greetd
+# took the session). A start that never showed a frame is tried again (a GPU driver still loading);
+# two such starts in a row, or a missing MangoWM / aspire-greet, and greetd's text greeter takes this one
+# login, so the machine always lets you in; the next start tries the pixel one again.
+# Log: /var/lib/aspire-greet/log/greet.log (the last result in .../last), one line per start in the
+# system log (journalctl -t aspire-greet, or syslog). Nothing is written to the terminal: text there
+# makes the console take the screen over between the login screen and the session.
+umask 077
+# aspire-greet next to this script's prefix: /usr/local/lib/aspire → /usr/local/bin (the installer).
+G=${ASPIRE_GREET:-$(dirname -- "$0")/../../bin/aspire-greet}
+ST=/var/lib/aspire-greet/state
+LG=/var/lib/aspire-greet/log
+LOG=$LG/greet.log
+
+# 3, 4, 5: the terminal, kept for the text login and MangoWM; everything else goes to the log
+exec 3>&1 4>&2 5<&0
+if [ -d "$LG" ] && [ -w "$LG" ] && [ ! -L "$LOG" ]; then
+    # one file for many starts, the older half moves aside past 256 KB
+    [ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 262144 ] && mv -f "$LOG" "$LOG.1"
+    exec >>"$LOG" 2>&1
+    chmod 644 "$LOG" 2>/dev/null
+    export ASPIRE_GREET_LOG="$LOG"
+else
+    exec >/dev/null 2>&1
+fi
+
+say() {
+    echo "$(date '+%F %T') $*"
+    command -v logger >/dev/null 2>&1 && logger -t aspire-greet -- "$*" 2>/dev/null
+    return 0
+}
+# the result of this start, for `aspire-shell login status` and settings (readable by all)
+result() {
+    [ -d "$LG" ] && [ -w "$LG" ] || return 0
+    printf '%s %s\n' "$(date '+%F %T')" "$*" >"$LG/.last" && chmod 644 "$LG/.last" && mv -f "$LG/.last" "$LG/last"
+}
+
+text() {
+    say "$1: the text login this time"
+    result "text $1"
+    rm -f "$ST/fails"
+    exec 1>&3 2>&4 0<&5 3>&- 4>&- 5<&-
+    if command -v agreety >/dev/null 2>&1; then
+        printf '\n  aspire: %s, the text login this time (%s)\n\n' "$1" "$LOG"
+        exec agreety --cmd /bin/sh
+    fi
+    # no text greeter either: greetd starts us again; a pause keeps its restarts from running out
+    sleep 10
+    exit 1
+}
+
+uptime_s() { cut -d. -f1 /proc/uptime 2>/dev/null || echo 0; }
+
+say "start (uptime $(uptime_s) s)"
+
+# our own runtime folder: logind/elogind made it; without them (bare seatd) a private one, never
+# a guessable name in /tmp
+run=${XDG_RUNTIME_DIR:-} own=""
+if [ -z "$run" ] || [ ! -d "$run" ] || [ -L "$run" ] || [ ! -O "$run" ] || [ ! -w "$run" ]; then
+    run=$(mktemp -d "${TMPDIR:-/tmp}/aspire-greet.XXXXXX") || text "no runtime folder"
+    own=$run
+    say "no XDG_RUNTIME_DIR from the session, using $run"
+fi
+bye() {
+    [ -n "$own" ] && rm -rf -- "$own"
+    exit "$1"
+}
+export XDG_RUNTIME_DIR="$run"
+cfg="$run/aspire-greet.conf"
+status="$run/aspire-greet.status"
+
+fails=$(cat "$ST/fails" 2>/dev/null)
+case $fails in '' | *[!0-9]*) fails=0 ;; esac
+[ "$fails" -ge 2 ] && text "it did not come up $fails times in a row"
+[ -S "${GREETD_SOCK:-}" ] || text "no greetd socket"
+[ -n "$(command -v mango 2>/dev/null)" ] || text "no MangoWM"
+[ -x "$G" ] || text "no $G"
+"$G" mango >"$cfg" || text "could not generate MangoWM config"
+mango -p -c "$cfg" >/dev/null 2>&1 || text "MangoWM rejected its greeter config"
+
+# a GPU driver that loads late (no drm-module-load target here): up to 10 s for a DRM card
+i=0
+while ! ls /dev/dri/card* >/dev/null 2>&1 && [ $i -lt 10 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+
+# power off, reboot, greetd stopping: not a failure, MangoWM goes with us
+stop=0 np=""
+trap 'stop=1; [ -n "$np" ] && kill "$np" 2>/dev/null' TERM INT HUP
+
+try=1
+while :; do
+    rm -f "$status"
+    say "try $try: $(mango -v 2>/dev/null | head -n1), $("$G" --version 2>/dev/null)"
+    t0=$(uptime_s)
+    NO_COLOR=1 RUST_LOG=${RUST_LOG:-smithay=warn,warn} mango -c "$cfg" -s "$G --client" <&5 3>&- 4>&- 5<&- &
+    np=$!
+    wait "$np"
+    nrc=$?
+    # a trap interrupts wait: the niri it killed still has to go
+    [ "$stop" = 1 ] && wait "$np" 2>/dev/null
+    np=""
+    lived=$(($(uptime_s) - t0))
+    if [ "$stop" = 1 ]; then
+        say "stopped (shutdown or greetd)"
+        bye 0
+    fi
+    set -- $(cat "$status" 2>/dev/null)
+    st=${1:-} ms=${2:-}
+    if [ "$st" = session ]; then
+        rm -f "$ST/fails"
+        say "a session starts (first frame after ${ms} ms)"
+        result "ok ${ms}"
+        bye 0
+    fi
+    say "ended without a session: ${st:-never shown}, aspire-greet exit $nrc, after ${lived} s"
+    # never showed a frame: MangoWM, the seat or GPU was not ready; retry before text login
+    if [ "$st" != up ] && [ $try -lt 3 ]; then
+        sleep $try
+        try=$((try + 1))
+        continue
+    fi
+    break
+done
+# shown and closed after a while (greetd restarts us): not a failure; never shown, or gone at once
+if [ "$st" != up ] || [ "$lived" -lt 20 ]; then
+    fails=$((fails + 1))
+    echo "$fails" >"$ST/fails" 2>/dev/null
+    result "fail ${st:-never shown}, aspire-greet exit $nrc"
+    # a quick exit makes greetd restart at once: a pause keeps it under its restart limit
+    [ "$lived" -lt 5 ] && sleep 3
+else
+    result "closed ${st}, aspire-greet exit $nrc"
+fi
+bye 1

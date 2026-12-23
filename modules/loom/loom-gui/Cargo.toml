@@ -1,0 +1,20 @@
+[package]
+name = "loom-gui"
+default-run = "loom-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+aspire-core = { path = "../../core" }
+aspire-graph = { path = "../../graph" }
+libc = "0.2"
+loom-core = { path = "../loom-core" }
+image.workspace = true
+fast_image_resize = "6.2"
+# 1.15 fixes scheduling an unpaired Wayland frame callback on an empty redraw.
+slint = { version = "=1.15.1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = "=1.15.1"

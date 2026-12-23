@@ -1,0 +1,628 @@
+import { ComboBox, Palette, ScrollView } from "std-widgets.slint";
+import { EditorSidebar, EditorView } from "views/editor.slint";
+import { WallhavenView } from "views/wallhaven.slint";
+import { LocalView } from "views/local.slint";
+import { ThemesView } from "views/themes.slint";
+import { FavoritesView } from "views/favorites.slint";
+import { CustomTargetData, DesktopView } from "views/desktop.slint";
+import { AboutView } from "views/about.slint";
+import { FlatButton, IconButton, LoomSwatch, LoomTokens, PrimaryButton, SchemeCardData, SectionHeader, SliderControl, StateChip, ViewTab } from "components.slint";
+export { LoomTokens, SchemeCardData } from "components.slint";
+export { CustomTargetData } from "views/desktop.slint";
+
+export component MainWindow inherits Window {
+    title: "loom";
+    min-width: 620px;
+    min-height: 440px;
+    background: root.content-visible ? LoomTokens.window-bg : transparent;
+    default-font-family: LoomTokens.font-family;
+    default-font-size: 13px;
+    in property <bool> content-visible: true;
+    in property <bool> light-appearance;
+    init => { Palette.color-scheme = root.light-appearance ? ColorScheme.light : ColorScheme.dark; }
+    changed light-appearance => { Palette.color-scheme = root.light-appearance ? ColorScheme.light : ColorScheme.dark; }
+
+    in property <int> action-count: 0;
+    in property <int> selected-swatch: 0;
+    in property <int> current-view: 0;
+    in property <int> slider-value: 0;
+    in property <bool> inspector-open: true;
+    in property <bool> live-enabled: false;
+    in property <bool> targets-visible: true;
+    in property <bool> loading: false;
+    in property <bool> show-all-sliders: false;
+    in property <string> status-text: "";
+    in property <string> catalog-warning;
+    in property <string> app-version;
+    in property <string> search-query: "";
+    in property <int> theme-filter: 0;
+    in property <int> theme-source: 0;
+    in property <int> local-sort: 0;
+    in property <int> page;
+    in property <int> pages;
+    in property <string> selected-hex: "#000000";
+    in property <bool> can-reset-swatch;
+    in property <string> contrast-background: "—";
+    in property <string> contrast-foreground: "—";
+    in property <string> selected-channels: "RGB 0 0 0";
+    in property <string> local-folder: "";
+    in property <string> preview-name: "";
+    in property <string> preview-meta: "";
+    in property <image> preview-image;
+    in property <[string]> theme-items: [];
+    in property <[SchemeCardData]> theme-cards: [];
+    in property <[string]> local-items: [];
+    in property <[image]> local-thumbnails: [];
+    in property <[bool]> local-thumbnail-loaded: [];
+    in property <[string]> favorite-themes: [];
+    in property <[string]> favorite-wallpapers: [];
+    in property <bool> favorite-pending;
+    in property <bool> image-favorite;
+    in property <bool> settings-ready;
+    in property <[CustomTargetData]> custom-targets;
+    in property <[string]> desktop-roles;
+    in property <[string]> templates;
+    in property <[string]> template-colors;
+    in property <[string]> wallhaven-items: [];
+    in property <[image]> wall-images;
+    in property <int> wall-page;
+    in property <int> wall-pages;
+    in property <int> wall-total;
+    in property <int> wall-sort;
+    in property <int> wall-resolution;
+    in property <bool> wall-busy;
+    in property <bool> wall-ascending;
+    in property <bool> wall-general;
+    in property <bool> wall-anime;
+    in property <bool> wall-people;
+    in property <string> wall-error;
+    in property <[color]> palette-colors: [];
+    in property <[string]> palette-hex: [];
+    in property <[string]> palette-badges: [];
+    in property <[color]> palette-text-colors: [];
+    in property <[int]> slider-values: [];
+    in property <[string]> slot-names;
+    in property <int> preview-key;
+    in property <int> local-preview-key;
+    in property <image> local-preview-image;
+    in property <string> local-preview-label;
+    in property <[SchemeCardData]> presets;
+    in property <int> mode: 0;
+    in property <int> style-index;
+    in property <int> algorithm;
+    in property <bool> high-contrast;
+    in property <bool> extracting;
+    in property <bool> saving;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <int> channel-space;
+    in property <[int]> channel-values;
+    in property <[color]> harmonies;
+    in property <[color]> tones;
+    in property <[color]> recent;
+    in property <[string]> recent-hex;
+    private property <string> save-name;
+    private property <bool> apply-menu: false;
+    private property <bool> template-menu: false;
+    private property <bool> editor-sidebar-open: true;
+    in-out property <length> editor-sidebar-scroll-y: 0px;
+    in-out property <length> other-sidebar-scroll-y: 0px;
+    in-out property <length> center-scroll-y: 0px;
+    in-out property <length> inspector-scroll-y: 0px;
+
+    out property <length> window-width: root.width;
+    out property <length> window-height: root.height;
+    out property <length> body-height: root.height - (root.targets-visible ? 132px : 92px);
+    out property <length> top-bar-height: top-bar.height;
+    out property <length> targets-bar-height: targets-bar.height;
+    out property <length> footer-bar-height: footer-bar.height;
+    out property <length> footer-menu-right: apply-menu-toggle.x + apply-menu-toggle.width;
+    out property <length> sidebar-scroll-y: root.current-view == 0 ? root.editor-sidebar-scroll-y : root.other-sidebar-scroll-y;
+    out property <bool> inspector-overlay: root.current-view == 0 && root.inspector-open && root.width < 1300px;
+    out property <bool> inspector-docked: root.current-view == 0 && root.inspector-open && root.width >= 1300px;
+    callback ui-action(int);
+    callback search-changed(string);
+    callback hex-edited(string);
+    callback select-local(int);
+    callback select-theme(int);
+    callback save-theme(string);
+    callback favorite(bool, int, bool);
+    callback template-override(string, int, bool);
+    callback desktop-color(int, string, bool);
+    callback custom-target(string, bool);
+    callback channel-edited(int,int);
+    callback ui-ready();
+    callback geometry-changed();
+    changed window-width => { root.geometry-changed(); }
+    changed window-height => { root.geometry-changed(); }
+
+    keyboard-focus := FocusScope {
+        visible: root.content-visible;
+        width: 100%;
+        height: 100%;
+        Timer {
+            interval: 1ms;
+            running: true;
+            triggered => { root.ui-ready(); self.running = false; }
+        }
+        key-pressed(event) => {
+            if (root.local-preview-key != 0 && event.text == Key.Escape) {
+                root.ui-action(404); accept
+            } else if (root.local-preview-key != 0 && event.text == Key.Return && !event.modifiers.control) {
+                root.ui-action(403); accept
+            } else if (root.local-preview-key != 0) {
+                accept
+            } else if (event.text == Key.Escape && (root.apply-menu || root.template-menu)) {
+                root.apply-menu = false; root.template-menu = false; accept
+            } else if (event.text == Key.Escape && root.inspector-open) {
+                root.ui-action(1);
+                accept
+            } else if (event.modifiers.control && event.text == "o") {
+                root.ui-action(12); accept
+            } else if (event.modifiers.control && event.text == "e" && root.current-view == 0) {
+                root.ui-action(660); accept
+            } else if (event.modifiers.control && event.text == "s") {
+                root.save-theme(root.save-name); accept
+            } else if (event.modifiers.control && event.text == "z") {
+                root.ui-action(702); accept
+            } else if (event.modifiers.control && event.text == "y") {
+                root.ui-action(703); accept
+            } else if (event.modifiers.control && event.text == Key.Return) {
+                root.ui-action(701); accept
+            } else if (event.modifiers.control && event.text == "1") {
+                root.ui-action(10); accept
+            } else if (event.modifiers.control && event.text == "2") {
+                root.ui-action(11); accept
+            } else if (event.modifiers.control && event.text == "3") {
+                root.ui-action(12); accept
+            } else if (event.modifiers.control && event.text == "4") {
+                root.ui-action(13); accept
+            } else if (event.modifiers.control && event.text == "5") {
+                root.ui-action(14); accept
+            } else {
+                reject
+            }
+        }
+        init => { keyboard-focus.focus(); }
+
+        top-bar := Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 44px;
+            background: LoomTokens.toolbar;
+            border-width: 1px;
+            border-color: LoomTokens.border;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                padding-top: 6px;
+                spacing: 4px;
+                Text {
+                    width: root.width < 690px ? 46px : root.width < 840px ? 56px : 72px;
+                    height: 30px;
+                    text: "LOOM_";
+                    color: LoomTokens.foreground;
+                    font-family: LoomTokens.mono-family;
+                    font-size: 13px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    vertical-alignment: center;
+                }
+                ViewTab { width: root.width < 690px ? 58px : 76px; height: 30px; label: "Editor"; selected: root.current-view == 0; clicked => { root.ui-action(10); } }
+                ViewTab { width: root.width < 690px ? 75px : 92px; height: 30px; label: "Wallhaven"; selected: root.current-view == 1; clicked => { root.ui-action(11); } }
+                ViewTab { width: root.width < 690px ? 50px : 66px; height: 30px; label: "Local"; selected: root.current-view == 2; clicked => { root.ui-action(12); } }
+                ViewTab { width: root.width < 690px ? 51px : 72px; height: 30px; label: "Temas"; selected: root.current-view == 3; clicked => { root.ui-action(13); } }
+                ViewTab { width: 78px; height: 30px; label: "Favoritos"; selected: root.current-view == 4; clicked => { root.ui-action(14); } }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: root.current-view < 1 || root.current-view > 3 ? 0px : root.width < 920px ? 104px : 190px;
+                    height: 28px;
+                    visible: root.current-view >= 1 && root.current-view <= 3;
+                    border-radius: 0px;
+                    border-width: 1px;
+                    border-color: LoomTokens.border;
+                    background: LoomTokens.hover;
+                    Text { x: 6px; height: parent.height; visible: root.search-query == "" && !search.has-focus; text: "Buscar…"; vertical-alignment: center; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; }
+                    search := TextInput {
+                        x: 6px; width: parent.width - 12px; height: parent.height;
+                        text: root.search-query;
+                        color: LoomTokens.foreground;
+                        single-line: true;
+                        font-size: 11px;
+                        font-family: LoomTokens.font-family;
+                        edited => { root.search-changed(self.text); }
+                        accepted => { if root.current-view == 1 { root.ui-action(300); } }
+                    }
+                }
+                ViewTab { width: 64px; height: 30px; label: "Acerca"; selected: root.current-view == 5; clicked => { root.ui-action(15); } }
+            }
+        }
+
+        main-body := HorizontalLayout {
+            x: 0;
+            y: 44px;
+            width: root.inspector-docked ? root.width - 290px : root.width;
+            height: root.body-height;
+            spacing: 0px;
+
+            ScrollView {
+                visible: root.current-view == 0 && root.editor-sidebar-open;
+                viewport-y <=> root.editor-sidebar-scroll-y;
+                width: self.visible ? (root.width < 690px ? 188px : root.width < 960px ? 216px : 270px) : 0px;
+                height: 100%;
+                viewport-height: max(self.height, sidebar.content-height);
+                vertical-scrollbar-policy: ScrollBarPolicy.always-on;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                sidebar := EditorSidebar {
+                    width: parent.width;
+                    height: parent.viewport-height;
+                    slider-values: root.slider-values;
+                    mode: root.mode;
+                    algorithm: root.algorithm;
+                    style-index: root.style-index;
+                    high-contrast: root.high-contrast;
+                    show-all-sliders: root.show-all-sliders;
+                    presets: root.presets;
+                    preset-enabled: !root.loading && !root.extracting;
+                    action(value) => { root.ui-action(value); }
+                }
+            }
+            ScrollView {
+                viewport-y <=> root.center-scroll-y;
+                horizontal-stretch: 1;
+                height: 100%;
+                viewport-height: max(self.height, root.current-view == 0 ? editor.content-height : root.current-view == 1 ? wall.content-height : root.current-view == 2 ? local.content-height : root.current-view == 3 ? themes-view.content-height : root.current-view == 4 ? favorites-view.content-height : root.current-view == 6 ? desktop-view.content-height : 340px);
+                vertical-scrollbar-policy: ScrollBarPolicy.always-on;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                Rectangle {
+                    width: 100%;
+                    height: parent.viewport-height;
+                    editor := EditorView {
+                        visible: root.current-view == 0;
+                        width: 100%;
+                        height: 100%;
+                         palette-colors: root.palette-colors;
+                         slot-names: root.slot-names;
+                         extracting: root.extracting;
+                          image-height: max(260px, min(0.66 * root.height, 760px));
+                          sidebar-open: root.editor-sidebar-open;
+                          toggle-sidebar => { root.editor-sidebar-open = !root.editor-sidebar-open; }
+                          loading: root.loading;
+                          favorite: root.image-favorite;
+                          favorite-pending: root.favorite-pending;
+                          toggle-favorite => { root.favorite(false, 0, true); }
+                        palette-hex: root.palette-hex;
+                        palette-badges: root.palette-badges;
+                        palette-text-colors: root.palette-text-colors;
+                        selected-slot: root.selected-swatch;
+                        preview-image: root.preview-image;
+                        image-name: root.preview-name;
+                        image-meta: root.preview-meta;
+                        can-set-wallpaper: root.preview-name != "" && !root.loading && !root.saving;
+                        action(value) => { root.ui-action(value); }
+                    }
+                    wall := WallhavenView {
+                        visible: root.current-view == 1;
+                        width: 100%;
+                        height: 100%;
+                        items: root.wallhaven-items;
+                        images: root.wall-images;
+                        page: root.wall-page; pages: root.wall-pages; total: root.wall-total;
+                        sort: root.wall-sort; resolution: root.wall-resolution; ascending: root.wall-ascending;
+                        general: root.wall-general; anime: root.wall-anime; people: root.wall-people;
+                        busy: root.wall-busy; opening: root.loading; error: root.wall-error;
+                        query: root.search-query;
+                        action(value) => { root.ui-action(value); }
+                    }
+                    local := LocalView {
+                        visible: root.current-view == 2;
+                        width: 100%;
+                        height: 100%;
+                        items: root.local-items;
+                        thumbnails: root.local-thumbnails;
+                        thumbnail-loaded: root.local-thumbnail-loaded;
+                         folder: root.local-folder;
+                         page: root.page;
+                         pages: root.pages;
+                         sort-mode: root.local-sort;
+                         select-image(index) => { root.select-local(index); }
+                        loading: root.loading;
+                        action(value) => { root.ui-action(value); }
+                    }
+                    themes-view := ThemesView {
+                        visible: root.current-view == 3;
+                        width: 100%;
+                        height: 100%;
+                        cards: root.theme-cards;
+                        loading: root.loading;
+                        favorite-pending: root.favorite-pending;
+                        favorite(index) => { root.favorite(true, index, true); }
+                        query: root.search-query;
+                        source: root.theme-source;
+                        warning: root.catalog-warning;
+                        page: root.page;
+                        pages: root.pages;
+                         filter: root.theme-filter;
+                         select-scheme(index) => { root.select-theme(index); }
+                        action(value) => { root.ui-action(value); }
+                    }
+                    favorites-view := FavoritesView {
+                        visible: root.current-view == 4;
+                        width: 100%;
+                        height: 100%;
+                        themes: root.favorite-themes;
+                        wallpapers: root.favorite-wallpapers;
+                        busy: root.favorite-pending || root.loading;
+                        favorite(theme, index, toggle) => { root.favorite(theme, index, toggle); }
+                    }
+                    AboutView {
+                        visible: root.current-view == 5;
+                        width: 100%; height: 100%;
+                        version: root.app-version;
+                        back => { root.ui-action(10); }
+                    }
+                    desktop-view := DesktopView {
+                        visible: root.current-view == 6;
+                        width: 100%; height: 100%;
+                        custom-targets: root.custom-targets;
+                        roles: root.desktop-roles;
+                        slot-names: root.slot-names;
+                        colors: root.palette-colors;
+                        hex-colors: root.palette-hex;
+                        text-colors: root.palette-text-colors;
+                         recent-colors: root.recent;
+                         recent-hex: root.recent-hex;
+                        ready: root.settings-ready;
+                        applying: root.saving || root.loading || root.extracting;
+                        action(value) => { root.ui-action(value); }
+                        desktop-color(index, text, reset) => { root.desktop-color(index, text, reset); }
+                        custom-target(name, enabled) => { root.custom-target(name, enabled); }
+                    }
+                }
+            }
+        }
+
+        targets-bar := Rectangle {
+            x: 0;
+            y: root.height - 88px;
+            width: 100%;
+            height: 40px;
+            visible: root.targets-visible;
+            background: LoomTokens.toolbar;
+            border-width: 1px;
+            border-color: LoomTokens.border;
+            HorizontalLayout {
+                spacing: 4px;
+                padding-top: 7px;
+                padding-left: 12px;
+                padding-right: 8px;
+                Text { text: "ASPIRE"; width: 70px; color: LoomTokens.muted; font-size: 10px; font-family: LoomTokens.mono-family; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                 FlatButton { width: 148px; height: 24px; label: "Colores del escritorio"; active: root.current-view == 6; clicked => { root.template-menu = false; root.ui-action(16); } }
+                FlatButton { width: 104px; height: 24px; label: "Plantillas"; active: root.template-menu; enabled: root.settings-ready; clicked => { root.template-menu = !root.template-menu; root.apply-menu = false; } }
+                IconButton { width: 28px; height: 26px; icon: "×"; clicked => { root.template-menu = false; root.ui-action(700); } }
+            }
+        }
+
+        footer-bar := Rectangle {
+            x: 0;
+            y: root.height - 48px;
+            width: 100%;
+            height: 48px;
+            background: LoomTokens.toolbar;
+            border-width: 1px;
+            border-color: LoomTokens.border;
+            HorizontalLayout {
+                spacing: 6px;
+                padding-top: 9px;
+                padding-left: 12px;
+                padding-right: 12px;
+                FlatButton { width: 32px; height: 28px; label: "↶"; enabled: root.can-undo; clicked => { root.ui-action(702); } }
+                FlatButton { width: 32px; height: 28px; label: "↷"; enabled: root.can-redo; clicked => { root.ui-action(703); } }
+                Rectangle { width: 124px; height: 28px; border-width: 1px; border-color: LoomTokens.border;
+                    Text { visible: root.save-name == ""; x: 4px; text: "Nombre del tema"; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; vertical-alignment: center; }
+                    TextInput { x: 4px; width: parent.width - 8px; height: parent.height; single-line: true; text <=> root.save-name; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 11px; }
+                }
+                FlatButton { width: 72px; height: 28px; label: "Guardar"; enabled: !root.extracting; loading: root.saving; clicked => { root.save-theme(root.save-name); } }
+                Text { text: root.status-text; min-width: 0px; horizontal-stretch: 1; color: LoomTokens.muted; font-size: 10px; font-family: LoomTokens.mono-family; overflow: TextOverflow.elide; vertical-alignment: center; }
+                 FlatButton { visible: !root.targets-visible; width: root.targets-visible ? 0px : 74px; height: 28px; label: "Aspire"; clicked => { root.ui-action(700); } }
+                StateChip { width: 51px; height: 28px; label: "Live"; selected: root.live-enabled; clicked => { root.ui-action(801); } }
+                PrimaryButton { width: 119px; height: 30px; label: "Aplicar paleta"; enabled: !root.saving && !root.extracting; clicked => { root.ui-action(701); } }
+                apply-menu-toggle := FlatButton { width: 28px; height: 30px; label: root.apply-menu ? "▴" : "▾"; clicked => { root.apply-menu = !root.apply-menu; root.template-menu = false; } }
+            }
+        }
+
+        ScrollView {
+            visible: root.inspector-overlay || root.inspector-docked;
+            viewport-y <=> root.inspector-scroll-y;
+            x: root.width - 290px;
+            y: 44px;
+            width: 290px;
+            height: root.body-height;
+            viewport-height: 880px;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-on;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            Rectangle {
+                width: 290px;
+                height: 880px;
+                background: LoomTokens.panel;
+                border-width: 1px;
+                border-color: LoomTokens.border;
+                VerticalLayout {
+                    spacing: 8px;
+                    padding: 12px;
+                    HorizontalLayout {
+                        height: 28px;
+                        Text { text: "INSPECTOR"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        IconButton { width: 28px; height: 26px; icon: "×"; clicked => { root.ui-action(1); } }
+                    }
+                    SectionHeader { height: 18px; label: "COLOR SELECCIONADO"; count: root.slot-names[root.selected-swatch]; }
+                    Rectangle {
+                        height: 108px;
+                        background: root.palette-colors[root.selected-swatch];
+                        border-width: 1px;
+                        border-color: LoomTokens.border;
+                        Text { text: root.palette-hex[root.selected-swatch]; color: root.palette-text-colors[root.selected-swatch]; font-family: LoomTokens.mono-family; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        height: 28px;
+                        hex-input := TextInput { horizontal-stretch: 1; height: 28px; text: root.selected-hex; color: LoomTokens.foreground; font-family: LoomTokens.mono-family; font-size: 12px; single-line: true; accepted => { root.hex-edited(self.text); } }
+                         FlatButton { width: 64px; height: 28px; label: "Fijar"; clicked => { root.hex-edited(hex-input.text); } }
+                         FlatButton { width: 74px; height: 28px; label: "Restaurar"; enabled: root.can-reset-swatch; clicked => { root.ui-action(713); } }
+                    }
+                    HorizontalLayout {
+                        height: 24px;
+                        Text { text: "vs fondo " + root.contrast-background; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 11px; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "vs texto " + root.contrast-foreground; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 11px; }
+                    }
+                    SectionHeader { height: 18px; label: "CANALES"; }
+                    HorizontalLayout { height: 24px; spacing: 4px;
+                        for space[i] in ["RGB", "HSL", "OKLCH"]: StateChip { label: space; selected: i == root.channel-space; clicked => { root.ui-action(710+i); } }
+                    }
+                    for i in 3: SliderControl {
+                        label: root.channel-space == 0 ? ["R","G","B"][i] : root.channel-space == 1 ? ["H","S","L"][i] : ["L","C × 1000","H"][i];
+                        value: root.channel-values[i];
+                        minimum: 0;
+                        maximum: root.channel-space == 0 ? 255 : root.channel-space == 1 ? (i == 0 ? 360 : 100) : [100,400,360][i];
+                        unit: root.channel-space == 0 ? "" : root.channel-space == 1 ? (i == 0 ? "°" : "%") : ["%","","°"][i];
+                        changed(value) => { root.channel-edited(i,value); }
+                    }
+                    SectionHeader { height: 18px; label: "ARMONÍAS"; count: "5"; }
+                    HorizontalLayout {
+                        height: 36px;
+                        for index in 5: Rectangle {
+                            horizontal-stretch: 1;
+                            height: 32px;
+                            background: root.harmonies[index];
+                            border-width: 1px;
+                            border-color: LoomTokens.border;
+                            TouchArea { clicked => { root.ui-action(720+index); } }
+                        }
+                    }
+                    SectionHeader { height: 18px; label: "TONOS"; count: "11"; }
+                    HorizontalLayout {
+                        height: 26px;
+                        for index in 11: Rectangle {
+                            horizontal-stretch: 1;
+                            height: 22px;
+                            background: root.tones[index];
+                            TouchArea { clicked => { root.ui-action(730+index); } }
+                        }
+                    }
+                     SectionHeader { height: 18px; label: "COLORES EDITADOS"; count: root.recent.length + "/12"; }
+                     recent-grid := Rectangle {
+                         height: ceil(root.recent-hex.length / 3.0) * 40px;
+                         property <length> cell: (self.width - 8px) / 3;
+                         for hex[index] in root.recent-hex: LoomSwatch {
+                             width: recent-grid.cell; height: 36px;
+                             x: Math.mod(index, 3) * (recent-grid.cell + 4px);
+                             y: floor(index / 3.0) * 40px;
+                             hex: hex;
+                             swatch-color: root.recent[index];
+                             text-color: self.swatch-color.red * 0.2126 + self.swatch-color.green * 0.7152 + self.swatch-color.blue * 0.0722 > 0.55 ? black : white;
+                             clicked => { root.ui-action(750 + index); }
+                         }
+                     }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+        template-panel := Rectangle {
+            visible: root.template-menu && root.targets-visible;
+            x: root.width - self.width - 40px;
+            y: root.height - self.height - 89px;
+            width: 390px;
+            height: 170px;
+            background: LoomTokens.panel;
+            border-width: 1px;
+            border-color: LoomTokens.border;
+            property <string> override-value: root.template-colors[max(0, template-select.current-index) * 16 + max(0, ansi-select.current-index)];
+            VerticalLayout {
+                padding: 8px; spacing: 6px;
+                SectionHeader { height: 20px; label: "OVERRIDE ANSI POR PLANTILLA"; }
+                HorizontalLayout {
+                    height: 30px; spacing: 6px;
+                    template-select := ComboBox { model: root.templates; horizontal-stretch: 1; }
+                    ansi-select := ComboBox {
+                        width: 116px;
+                        model: ["color0","color1","color2","color3","color4","color5","color6","color7","color8","color9","color10","color11","color12","color13","color14","color15"];
+                    }
+                }
+                Text { height: 22px; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 11px; text: "Override: " + (template-panel.override-value == "" ? "heredado" : template-panel.override-value) + " · Muestra: " + root.selected-hex; }
+                HorizontalLayout {
+                    height: 28px; spacing: 6px;
+                    FlatButton {
+                        label: "Usar muestra seleccionada";
+                        enabled: root.settings-ready && !root.saving && template-select.current-index >= 0 && ansi-select.current-index >= 0;
+                        clicked => { root.template-override(template-select.current-value, ansi-select.current-index, false); }
+                    }
+                    FlatButton {
+                        label: "Restaurar";
+                        width: 86px;
+                        enabled: root.settings-ready && !root.saving && template-panel.override-value != "";
+                        clicked => { root.template-override(template-select.current-value, ansi-select.current-index, true); }
+                    }
+                }
+                Text { height: 20px; text: "Se usa la próxima vez que publiques la paleta."; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; }
+            }
+        }
+        Rectangle {
+            visible: root.apply-menu;
+            x: root.width - self.width - 12px;
+            y: root.height - self.height - 49px;
+            width: 226px;
+            height: 188px;
+            background: LoomTokens.panel;
+            border-width: 1px;
+            border-color: LoomTokens.border;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+                FlatButton { label: "Paleta + bordes + fondo"; enabled: root.preview-name != "" && !root.loading && !root.saving && !root.extracting; clicked => { root.apply-menu = false; root.ui-action(704); } }
+                FlatButton { label: "Solo fondo"; enabled: root.preview-name != "" && !root.loading && !root.saving; clicked => { root.apply-menu = false; root.ui-action(705); } }
+                FlatButton { label: "Solo bordes"; enabled: !root.saving && !root.extracting; clicked => { root.apply-menu = false; root.ui-action(707); } }
+                FlatButton { label: "Restaurar tema anterior"; enabled: !root.saving; clicked => { root.apply-menu = false; root.ui-action(706); } }
+                FlatButton { label: "Exportar paleta YAML"; enabled: !root.saving && !root.extracting && !root.loading; clicked => { root.apply-menu = false; root.ui-action(807); } }
+            }
+        }
+        if root.local-preview-key != 0 && root.current-view == 2: Rectangle {
+            width: 100%; height: 100%;
+            background: #0009;
+            TouchArea { clicked => { root.ui-action(404); } }
+            Rectangle {
+                width: min(parent.width - 40px, 1500px);
+                height: parent.height - 56px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: LoomTokens.panel;
+                border-width: 1px;
+                border-color: LoomTokens.accent;
+                TouchArea { }
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    SectionHeader { height: 18px; label: "VISTA PREVIA"; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        background: LoomTokens.window-bg;
+                        Image { width: 100%; height: 100%; source: root.local-preview-image; image-fit: contain; }
+                    }
+                    HorizontalLayout {
+                        height: 32px; spacing: 6px;
+                        Text {
+                            text: root.local-preview-label; min-width: 0px; horizontal-stretch: 1;
+                            color: LoomTokens.foreground; font-family: LoomTokens.font-family;
+                            font-size: 11px; vertical-alignment: center; overflow: elide;
+                        }
+                        FlatButton { width: 92px; label: "Volver"; clicked => { root.ui-action(404); } }
+                        PrimaryButton { width: 152px; label: "Abrir en el editor"; clicked => { root.ui-action(403); } }
+                    }
+                }
+            }
+        }
+    }
+}

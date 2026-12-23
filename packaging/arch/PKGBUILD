@@ -1,0 +1,54 @@
+# Aspire Shell from the release's ready binaries (tools/dist.sh), one package per program.
+# Updates and modules are the package manager's: stage.sh --managed leaves the mark the shell looks for.
+pkgbase=aspire-bin
+pkgname=(aspire-shell-bin aspire-files-bin aspire-view-bin aspire-play-bin aspire-shot-bin)
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Lightweight pixel-art desktop shell for Wayland (MangoWM, sway, wlroots)'
+arch=(x86_64)
+url='https://github.com/zxvsho/aspire-shell'
+license=(MIT)
+options=(!strip !debug)
+source=("https://github.com/zxvsho/aspire-shell/releases/download/v$pkgver/aspire-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('SKIP') # replace with the checksum published in SHA256SUMS by the release
+
+_put() { cd "aspire-$pkgver-x86_64-linux" && ./stage.sh --prefix /usr --destdir "$pkgdir" --managed --only "$1"; }
+
+package_aspire-shell-bin() {
+  pkgdesc='aspire-shell: bar, launcher, dock, lock screen, notifications, widgets and the password and automount services for MangoWM, sway and wlroots'
+  depends=(pam polkit libxkbcommon gcc-libs glibc)
+  optdepends=('mango: the compositor Aspire Shell is designed for' 'sway: the bar and dock follow its windows'
+    'aspire-files-bin: file manager and the file dialog' 'aspire-view-bin: images' 'aspire-play-bin: video and music'
+    'aspire-shot-bin: screenshots' 'xdg-desktop-portal-wlr: screen sharing and screenshots'
+    'grim: screenshots' 'wl-clipboard: clipboard' 'cliphist: clipboard history' 'playerctl: music' 'brightnessctl: brightness'
+    'wlsunset: night light' 'kitty: the terminal Aspire restyles' 'udisks2: automount of drives' 'gvfs: phones and cameras')
+  provides=(aspire-shell) conflicts=(aspire-shell)
+  backup=('etc/xdg/autostart/aspire-shell.desktop')
+  _put aspire-shell
+}
+package_aspire-files-bin() {
+  pkgdesc='aspire-files: file manager, file dialog of every app, drives and phones'
+  depends=(libxkbcommon gcc-libs glibc)
+  optdepends=('ffmpegthumbnailer: video thumbnails' 'libarchive: archives' 'udisks2: drives' 'gvfs: phones and network places')
+  provides=(aspire-files) conflicts=(aspire-files)
+  _put aspire-files
+}
+package_aspire-view-bin() {
+  pkgdesc='aspire-view: image viewer with quick edits'
+  depends=(libxkbcommon gcc-libs glibc)
+  provides=(aspire-view) conflicts=(aspire-view)
+  _put aspire-view
+}
+package_aspire-play-bin() {
+  pkgdesc='aspire-play: video and music player'
+  depends=(mpv libxkbcommon gcc-libs glibc)
+  provides=(aspire-play) conflicts=(aspire-play)
+  _put aspire-play
+}
+package_aspire-shot-bin() {
+  pkgdesc='aspire-shot: screenshots, marks, text and QR'
+  depends=(grim libxkbcommon gcc-libs glibc)
+  optdepends=('tesseract: text from screenshots' 'zbar: QR codes')
+  provides=(aspire-shot) conflicts=(aspire-shot)
+  _put aspire-shot
+}

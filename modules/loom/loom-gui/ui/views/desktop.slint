@@ -1,0 +1,129 @@
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { FlatButton, LoomSwatch, LoomTokens, SectionHeader, StateChip } from "../components.slint";
+
+export struct CustomTargetData {
+    name: string,
+    enabled: bool,
+}
+
+export component DesktopView inherits Rectangle {
+    in property <[CustomTargetData]> custom-targets;
+    in property <[string]> roles;
+    in property <[string]> slot-names;
+    in property <[color]> colors;
+    in property <[string]> hex-colors;
+    in property <[color]> text-colors;
+    in property <[color]> recent-colors;
+    in property <[string]> recent-hex;
+    in property <bool> ready;
+    in property <bool> applying;
+    private property <string> draft;
+    private property <string> saved: root.roles[max(0, role.current-index)];
+    private property <bool> can-edit: root.ready && !root.applying;
+    private property <int> columns: root.width < 650px ? 6 : 8;
+    callback action(int);
+    callback desktop-color(int, string, bool);
+    callback custom-target(string, bool);
+    out property <length> content-height: 316px + swatches.height + recent.height + root.custom-targets.length * 36px;
+    background: LoomTokens.window-bg;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        SectionHeader { height: 24px; label: "COLORES DEL ESCRITORIO"; }
+        HorizontalLayout {
+            height: 30px;
+            spacing: 8px;
+            role := ComboBox {
+                horizontal-stretch: 1;
+                model: ["Borde enfocado · MangoWM", "Borde normal · MangoWM", "Selección", "Texto", "Fondo", "Fondo alterno", "Texto seleccionado", "Acento activo", "Urgente"];
+                changed current-index => { root.draft = ""; }
+            }
+            FlatButton { width: 86px; label: "Heredar"; enabled: root.can-edit && root.saved != ""; clicked => { root.draft = ""; root.desktop-color(role.current-index, "", true); } }
+        }
+        Text {
+            height: 20px;
+            text: root.saved == "" ? "Hereda el color del tema activo" : "Color fijo: " + root.saved;
+            color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px;
+        }
+        HorizontalLayout {
+            height: 30px;
+            spacing: 8px;
+            LineEdit {
+                text <=> root.draft;
+                placeholder-text: root.saved == "" ? "#RRGGBB" : root.saved;
+                enabled: root.can-edit;
+                accessible-label: "Color hexadecimal del escritorio";
+                accepted => {
+                    if (root.can-edit && root.draft != "") {
+                        root.desktop-color(role.current-index, root.draft, false);
+                    }
+                }
+            }
+            FlatButton {
+                width: 116px;
+                label: "Fijar color";
+                enabled: root.can-edit && root.draft != "";
+                clicked => { root.desktop-color(role.current-index, root.draft, false); }
+            }
+        }
+        SectionHeader { height: 18px; label: "PALETA DEL EDITOR"; count: root.slot-names.length + " colores"; }
+        swatches := Rectangle {
+            height: ceil(root.slot-names.length / (root.columns * 1.0)) * 48px;
+            property <length> cell: (self.width - (root.columns - 1) * 5px) / root.columns;
+            for index in 24: LoomSwatch {
+                visible: index < root.slot-names.length;
+                width: swatches.cell;
+                height: 43px;
+                x: Math.mod(index, root.columns) * (swatches.cell + 5px);
+                y: floor(index / (root.columns * 1.0)) * 48px;
+                name: root.slot-names[index];
+                hex: root.hex-colors[index];
+                swatch-color: root.colors[index];
+                text-color: root.text-colors[index];
+                selected: root.draft == root.hex-colors[index] && root.draft != "";
+                clicked => { root.draft = root.hex-colors[index]; }
+            }
+        }
+        SectionHeader { height: 18px; label: "COLORES EDITADOS"; count: root.recent-hex.length + "/12"; }
+        recent := Rectangle {
+            height: root.recent-hex.length == 0 ? 23px : ceil(root.recent-hex.length / (root.columns * 1.0)) * 48px;
+            Text {
+                visible: root.recent-hex.length == 0;
+                text: "Los colores que edites aparecerán aquí.";
+                color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px;
+            }
+            for hex[index] in root.recent-hex: LoomSwatch {
+                width: swatches.cell; height: 43px;
+                x: Math.mod(index, root.columns) * (swatches.cell + 5px);
+                y: floor(index / (root.columns * 1.0)) * 48px;
+                name: "Reciente";
+                hex: hex;
+                swatch-color: root.recent-colors[index];
+                text-color: self.swatch-color.red * 0.2126 + self.swatch-color.green * 0.7152 + self.swatch-color.blue * 0.0722 > 0.55 ? black : white;
+                clicked => { root.draft = hex; }
+            }
+        }
+        HorizontalLayout {
+            height: 28px;
+            SectionHeader { horizontal-stretch: 1; label: "PLANTILLAS PROPIAS"; }
+            FlatButton { width: 146px; label: "+ Añadir .tpl"; enabled: root.ready && !root.applying; clicked => { root.action(827); } }
+        }
+        Text {
+            height: 22px;
+            text: "Importa una plantilla nombre.ext.tpl; la app destino debe leer la salida de Aspire.";
+            color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; overflow: elide;
+        }
+        for target in root.custom-targets: HorizontalLayout {
+            height: 28px;
+            Text { horizontal-stretch: 1; text: target.name; color: LoomTokens.foreground; font-family: LoomTokens.font-family; vertical-alignment: center; overflow: elide; }
+            StateChip {
+                width: 112px;
+                label: target.enabled ? "Activado" : "Desactivado";
+                selected: target.enabled;
+                enabled: root.ready && !root.applying;
+                clicked => { root.custom-target(target.name, !target.enabled); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

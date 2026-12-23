@@ -1,0 +1,420 @@
+export global LoomTokens {
+    in property <color> window-bg: #18181c;
+    in property <color> panel: #18181c;
+    in property <color> toolbar: #18181c;
+    in property <color> foreground: transparent;
+    in property <color> muted: transparent;
+    in property <color> accent: transparent;
+    in property <color> accent-soft: transparent;
+    in property <color> border: transparent;
+    in property <color> hover: transparent;
+    in property <color> urgent: transparent;
+    in property <color> primary-text: transparent;
+    in property <length> border-width: 1px;
+    in property <length> pad: 12px;
+    in property <length> gap: 8px;
+    // Inter para la interfaz; JetBrains Mono para valores técnicos.
+    in property <string> font-family: "Inter";
+    in property <string> mono-family: "JetBrains Mono";
+}
+
+export struct SchemeCardData {
+    title: string,
+    subtitle: string,
+    colors: [color],
+    favorite: bool,
+}
+
+export component FlatButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    in property <bool> primary: false;
+    in property <bool> loading: false;
+    in property <bool> focused: false;
+    callback clicked();
+    border-width: LoomTokens.border-width;
+    border-color: root.focused || root.active ? LoomTokens.accent
+        : touch-area.has-hover ? LoomTokens.accent.with-alpha(0.75) : LoomTokens.border;
+    background: root.primary || root.active ? LoomTokens.accent
+        : touch-area.has-hover ? LoomTokens.accent-soft : LoomTokens.panel;
+    opacity: root.enabled ? 1 : 0.45;
+    Text {
+        text: root.loading ? "…" : root.label;
+        width: parent.width - 4px;
+        x: 2px;
+        overflow: elide;
+        color: root.primary || root.active ? LoomTokens.primary-text : LoomTokens.foreground;
+        font-family: LoomTokens.font-family;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch-area := TouchArea {
+        enabled: root.enabled && !root.loading;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PrimaryButton inherits FlatButton {
+    primary: true;
+}
+
+export component GalleryPager inherits HorizontalLayout {
+    in property <int> page;
+    in property <int> pages;
+    in property <bool> busy;
+    callback previous();
+    callback next();
+    height: 32px;
+    spacing: 6px;
+    Rectangle { horizontal-stretch: 1; }
+    FlatButton { width: 92px; height: 28px; label: "‹ Anterior"; enabled: root.page > 1 && !root.busy; clicked => { root.previous(); } }
+    Text { width: 115px; text: root.page + " / " + root.pages; color: LoomTokens.muted; horizontal-alignment: center; vertical-alignment: center; font-family: LoomTokens.font-family; font-size: 11px; }
+    FlatButton { width: 94px; height: 28px; label: "Siguiente ›"; enabled: root.page < root.pages && !root.busy; clicked => { root.next(); } }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+export component IconButton inherits FlatButton {
+    in property <string> icon;
+    label: root.icon;
+}
+
+export component StateChip inherits FlatButton {
+    in property <bool> selected: false;
+    active: root.selected;
+}
+
+export component ViewTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+    border-radius: 0px;
+    border-width: 1px;
+    border-color: root.selected ? LoomTokens.accent
+        : hover-area.has-hover ? LoomTokens.accent.with-alpha(0.72)
+        : LoomTokens.border;
+    background: root.selected ? LoomTokens.accent
+        : hover-area.has-hover ? LoomTokens.accent-soft : transparent;
+    Text {
+        x: 4px;
+        width: parent.width - 8px;
+        text: root.label;
+        color: root.selected ? LoomTokens.primary-text : LoomTokens.foreground;
+        font-family: LoomTokens.font-family;
+        font-size: 12px;
+        font-weight: 600;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    hover-area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SectionHeader inherits Rectangle {
+    in property <string> label;
+    in property <string> count: "";
+    in property <bool> expanded: true;
+    in property <bool> clickable: false;
+    callback toggled();
+    Rectangle {
+        x: 0;
+        y: (parent.height - 11px) / 2;
+        width: 3px;
+        height: 11px;
+        background: LoomTokens.accent;
+    }
+    Text {
+        x: 8px; width: 100%;
+        horizontal-alignment: left;
+        text: (root.clickable ? (root.expanded ? "▾ " : "▸ ") : "") + root.label;
+        color: LoomTokens.foreground;
+        font-family: LoomTokens.font-family;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 0; width: 100%;
+        text: root.count;
+        color: LoomTokens.accent;
+        font-family: LoomTokens.mono-family;
+        font-size: 10px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        enabled: root.clickable;
+        clicked => { root.toggled(); }
+    }
+}
+
+export component SliderControl inherits Rectangle {
+    in property <string> label;
+    in property <int> value: 0;
+    in property <string> unit: "%";
+    in property <int> minimum: -100;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    in property <bool> decimal: false;
+    in property <bool> enabled: true;
+    in property <bool> loading: false;
+    in property <bool> focused: false;
+    callback changed(int);
+    height: 34px;
+    Text {
+        text: root.label;
+        color: LoomTokens.muted;
+        font-family: LoomTokens.font-family;
+        font-size: 11px;
+        font-weight: 600;
+        y: 0;
+    }
+    Text {
+        text: root.loading ? "…" : root.decimal
+            ? root.value / 10 + "." + Math.mod(root.value, 10) + root.unit
+            : root.value + root.unit;
+        color: LoomTokens.accent;
+        font-family: LoomTokens.mono-family;
+        font-size: 11px;
+        horizontal-alignment: right;
+        y: 0;
+        width: parent.width;
+    }
+    Rectangle {
+        x: 0;
+        y: 22px;
+        width: parent.width;
+        height: 4px;
+        background: LoomTokens.border;
+        Rectangle {
+            width: parent.width * ((root.value - root.minimum) * 1.0 / (root.maximum - root.minimum));
+            height: parent.height;
+            background: LoomTokens.accent;
+        }
+        Rectangle {
+            x: parent.width * ((root.value - root.minimum) * 1.0 / (root.maximum - root.minimum)) - 5px;
+            y: -5px;
+            width: 10px;
+            height: 14px;
+            background: LoomTokens.foreground;
+            border-width: 1px;
+            border-color: LoomTokens.accent;
+        }
+    }
+    TouchArea {
+        enabled: root.enabled && !root.loading;
+        y: 12px;
+        height: 20px;
+        function set-from-position() {
+            root.changed(clamp(root.minimum + round((self.mouse-x / self.width) * (root.maximum - root.minimum) / root.step) * root.step, root.minimum, root.maximum));
+        }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) { self.set-from-position(); }
+        }
+        moved => { if (self.pressed) { self.set-from-position(); } }
+    }
+    opacity: root.enabled ? 1 : 0.45;
+}
+
+export component LoomSwatch inherits Rectangle {
+    in property <string> name;
+    in property <string> hex;
+    in property <string> badge;
+    in property <color> swatch-color;
+    in property <color> text-color;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    background: root.swatch-color;
+    border-width: root.selected ? 2px : 0px;
+    border-color: LoomTokens.accent;
+    Text {
+        text: root.name;
+        x: 4px;
+        y: 2px;
+        color: root.text-color;
+        font-family: LoomTokens.mono-family;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    Text {
+        text: root.badge;
+        visible: parent.width >= 74px;
+        x: 4px;
+        y: 2px;
+        width: parent.width - 8px;
+        color: root.text-color;
+        font-family: LoomTokens.mono-family;
+        font-size: 10px;
+        horizontal-alignment: right;
+    }
+    Text {
+        text: root.hex;
+        x: 4px;
+        width: parent.width - 8px;
+        overflow: elide;
+        y: parent.height - 16px;
+        color: root.text-color;
+        font-family: LoomTokens.mono-family;
+        font-size: 11px;
+        font-weight: root.selected ? 700 : 400;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ColorChip inherits Rectangle {
+    in property <string> label;
+    in property <color> shade;
+    in property <bool> selected: false;
+    background: root.shade;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? LoomTokens.accent : LoomTokens.border;
+    Text {
+        text: root.label;
+        color: LoomTokens.foreground;
+        font-family: LoomTokens.mono-family;
+        font-size: 10px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+export component ThemeCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <[color]> colors: [];
+    in property <bool> selected: false;
+    in property <bool> loading: false;
+    callback clicked();
+    background: root.selected ? LoomTokens.accent-soft
+        : touch-area.has-hover ? LoomTokens.hover : LoomTokens.panel;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected || touch-area.has-hover ? LoomTokens.accent : LoomTokens.border;
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            Text {
+                text: root.loading ? "CARGANDO…" : root.title;
+                color: root.selected || touch-area.has-hover ? LoomTokens.accent : LoomTokens.foreground;
+                font-family: LoomTokens.font-family;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: TextOverflow.elide;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.subtitle;
+                color: LoomTokens.muted;
+                font-family: LoomTokens.mono-family;
+                font-size: 10px;
+            }
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            for i in 24: Rectangle {
+                visible: i < root.colors.length;
+                horizontal-stretch: 1;
+                height: 18px;
+                background: root.colors[i];
+            }
+        }
+    }
+    touch-area := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component ThumbnailCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> preview-image;
+    in property <bool> has-preview: false;
+    in property <bool> loading: false;
+    callback clicked();
+    background: touch-area.has-hover ? LoomTokens.hover : LoomTokens.panel;
+    border-width: touch-area.has-hover ? 2px : 1px;
+    border-color: touch-area.has-hover ? LoomTokens.accent : LoomTokens.border;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        Rectangle {
+            vertical-stretch: 1;
+            background: LoomTokens.window-bg;
+            Image {
+                visible: root.has-preview;
+                source: root.preview-image;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+            Text {
+                text: root.has-preview ? "" : "▧";
+                color: LoomTokens.accent.with-alpha(0.55);
+                font-family: LoomTokens.mono-family;
+                font-size: 22px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.loading ? "Cargando…" : root.title;
+            color: LoomTokens.foreground;
+            font-family: LoomTokens.font-family;
+            font-size: 11px;
+            font-weight: 600;
+            overflow: TextOverflow.elide;
+        }
+        Text {
+            text: root.subtitle;
+            color: LoomTokens.muted;
+            font-family: LoomTokens.mono-family;
+            font-size: 10px;
+            overflow: TextOverflow.elide;
+        }
+    }
+    touch-area := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component ScrollTrack inherits Rectangle {
+    in property <length> position: 0px;
+    in property <length> thumb-size: 24px;
+    background: LoomTokens.window-bg;
+    Rectangle {
+        y: root.position;
+        width: parent.width;
+        height: root.thumb-size;
+        background: LoomTokens.border;
+    }
+}
+
+export component StatusBar inherits Rectangle {
+    in property <string> text;
+    in property <bool> loading: false;
+    background: LoomTokens.panel;
+    border-width: 1px;
+    border-color: LoomTokens.border;
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 2px;
+        height: parent.height;
+        background: root.loading ? LoomTokens.accent : LoomTokens.border;
+    }
+    Text {
+        text: root.loading ? "◌ " + root.text : root.text;
+        color: LoomTokens.muted;
+        font-family: LoomTokens.mono-family;
+        font-size: 10px;
+        x: 10px;
+        vertical-alignment: center;
+    }
+}

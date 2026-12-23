@@ -1,0 +1,24 @@
+name: dist
+# Build the ready binaries on Debian 12 (glibc 2.36) using the bundled modules/ directory.
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dist:
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - name: build tools
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends git openssh-client curl ca-certificates build-essential pkg-config libxkbcommon-dev libpam0g-dev binutils xz-utils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - run: tools/dist.sh --deb --no-sysroot

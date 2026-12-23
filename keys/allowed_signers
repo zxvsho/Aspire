@@ -1,0 +1,3 @@
+# Aspire Shell: keys that sign releases (ssh allowed_signers format; see ssh-keygen(1)).
+# `aspire-shell update` trusts release tags signed by these keys.
+aspire-release namespaces="git,aspire-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKEOpoijg/LrW2M2kdM1kovu5uU2nAUd8vJRsMwFkhGC

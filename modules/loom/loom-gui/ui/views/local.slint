@@ -1,0 +1,66 @@
+import { FlatButton, PrimaryButton, SectionHeader, ThumbnailCard, LoomTokens, GalleryPager } from "../components.slint";
+
+export component LocalView inherits Rectangle {
+    in property <[string]> items;
+    in property <[image]> thumbnails;
+    in property <[bool]> thumbnail-loaded;
+    in property <string> folder;
+    in property <int> sort-mode: 0;
+    in property <bool> loading: false;
+    in property <int> page;
+    in property <int> pages;
+    out property <length> content-height: max(216px, 178px + grid.height);
+    callback action(int);
+    callback select-image(int);
+    background: LoomTokens.window-bg;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 24px;
+            Text { text: "LOCAL"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 13px; font-weight: 600; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { width: max(0px, parent.width - 120px); text: root.folder; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 10px; overflow: elide; horizontal-alignment: right; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            height: 30px;
+            spacing: 6px;
+            Rectangle { horizontal-stretch: 1; }
+            FlatButton { width: 120px; enabled: !root.loading; label: root.sort-mode == 0 ? "Nombre ▾" : root.sort-mode == 1 ? "Fecha ▾" : "Tamaño ▾"; clicked => { root.action(402); } }
+            FlatButton { width: 116px; label: "Elegir carpeta…"; clicked => { root.action(400); } }
+            PrimaryButton { width: 124px; label: "Abrir archivo…"; clicked => { root.action(401); } }
+        }
+        SectionHeader { height: 18px; label: "IMÁGENES"; count: root.items.length + " archivos"; }
+        grid := Rectangle {
+            private property <int> columns: max(1,min(7,floor((self.width+8px)/230px)));
+            private property <length> tile-width: (self.width - (self.columns - 1) * 8px) / self.columns;
+            private property <length> tile-height: self.tile-width*9/16+42px;
+            height: ceil(root.items.length*1.0/self.columns)*(self.tile-height+8px);
+            for index in 28: ThumbnailCard {
+                visible: index < root.items.length;
+                x: Math.mod(index,grid.columns)*(grid.tile-width+8px);
+                y: floor(index*1.0/grid.columns)*(grid.tile-height+8px);
+                width: grid.tile-width; height: grid.tile-height;
+                title: root.items[index];
+                subtitle: "Vista previa grande";
+                preview-image: root.thumbnails[index];
+                has-preview: root.thumbnail-loaded[index];
+                clicked => { root.select-image(index); }
+            }
+        }
+        GalleryPager {
+            page: root.pages == 0 ? 0 : root.page + 1;
+            pages: root.pages;
+            busy: root.loading;
+            previous => { root.action(503); }
+            next => { root.action(504); }
+        }
+        Rectangle { vertical-stretch: 1; }
+        Text {
+            text: root.items.length == 0 ? "No se encontraron imágenes en esta carpeta." : "Selecciona una imagen para verla en grande";
+            color: LoomTokens.muted;
+            font-family: LoomTokens.font-family;
+            font-size: 10px;
+        }
+    }
+}

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- LOOM: una «L» mínima en cian, amarillo y azul rey. -->
+  <rect x="4" y="4" width="120" height="120" rx="20" fill="#0d1226"/>
+  <rect x="5" y="5" width="118" height="118" rx="19" fill="none" stroke="#8b96ad" stroke-width="2"/>
+  <defs>
+    <clipPath id="l">
+      <path d="M38 24h26v54h36v26H38z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#l)">
+    <rect x="38" y="24" width="62" height="26" fill="#22d3ee"/>
+    <rect x="38" y="50" width="62" height="26" fill="#f5d547"/>
+    <rect x="38" y="76" width="62" height="28" fill="#3f63ff"/>
+  </g>
+</svg>

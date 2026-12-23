@@ -1,0 +1,105 @@
+# aspire-output: ~/.config/yazi/theme.toml
+# aspire: la paleta de Aspire para yazi; si ya tienes un theme.toml propio no se sobrescribe
+[app]
+overall = { bg = "{{bg}}" }
+
+[mgr]
+cwd = { fg = "{{accent}}", bold = true }
+folder = { fg = "{{accent}}" }
+hovered = { fg = "{{onAccent}}", bg = "{{accent}}", bold = true }
+preview_hovered = { underline = true }
+find_keyword = { fg = "{{bg}}", bg = "{{warn}}", bold = true }
+find_position = { fg = "{{accent}}", bold = true }
+symlink_target = { italic = true }
+marker_copied = { fg = "{{onAccent}}", bg = "{{accent}}" }
+marker_cut = { fg = "{{onAccent}}", bg = "{{accent}}" }
+marker_marked = { fg = "{{onAccent}}", bg = "{{accent}}" }
+marker_selected = { fg = "{{onAccent}}", bg = "{{accent}}" }
+marker_symbol = "│"
+count_copied = { fg = "{{bg}}", bg = "{{accent}}" }
+count_cut = { fg = "{{bg}}", bg = "{{accent}}" }
+count_selected = { fg = "{{bg}}", bg = "{{accent}}" }
+border_symbol = "│"
+border_style = { fg = "{{border}}" }
+
+[tabs]
+active = { fg = "{{bg}}", bg = "{{accent}}", bold = true }
+inactive = { fg = "{{textDim}}", bg = "{{panel}}" }
+
+[mode]
+normal_main = { fg = "{{bg}}", bg = "{{accent}}", bold = true }
+normal_alt = { fg = "{{accent}}", bg = "{{surface}}" }
+select_main = { fg = "{{bg}}", bg = "{{accent}}", bold = true }
+select_alt = { fg = "{{accent}}", bg = "{{surface}}" }
+unset_main = { fg = "{{bg}}", bg = "{{accent}}", bold = true }
+unset_alt = { fg = "{{accent}}", bg = "{{surface}}" }
+
+[indicator]
+parent = { reversed = true }
+current = { fg = "{{textHi}}", bg = "{{selection}}", bold = true }
+preview = { underline = true }
+
+[status]
+perm_sep = { fg = "{{textFaint}}" }
+perm_type = { fg = "{{accent}}" }
+perm_read = { fg = "{{warn}}" }
+perm_write = { fg = "{{accent}}" }
+perm_exec = { fg = "{{bright}}" }
+progress_label = { bold = true }
+progress_normal = { fg = "{{accent}}", bg = "{{panel}}" }
+progress_error = { fg = "{{bg}}", bg = "{{accent}}" }
+
+[which]
+border = { fg = "{{accent}}" }
+mask = { bg = "{{panel}}" }
+cand = { fg = "{{bright}}" }
+rest = { fg = "{{textDim}}" }
+desc = { fg = "{{accent}}" }
+separator = "  "
+separator_style = { fg = "{{textFaint}}" }
+
+[confirm]
+border = { fg = "{{accent}}" }
+title = { fg = "{{accent}}" }
+btn_yes = { reversed = true }
+btn_labels = [ "  [Y]es  ", "  (N)o  " ]
+
+[notify]
+title_info = { fg = "{{accent}}" }
+title_warn = { fg = "{{warn}}" }
+title_error = { fg = "{{accent}}" }
+
+[pick]
+border = { fg = "{{accent}}" }
+active = { fg = "{{accent}}", bold = true }
+
+[input]
+border = { fg = "{{accent}}" }
+selected = { reversed = true }
+
+[cmp]
+border = { fg = "{{accent}}" }
+active = { reversed = true }
+
+[tasks]
+border = { fg = "{{accent}}" }
+hovered = { fg = "{{accent}}", bold = true }
+
+[help]
+border = { fg = "{{accent}}" }
+chord = { fg = "{{bright}}" }
+hovered = { reversed = true, bold = true }
+
+[filetype]
+rules = [
+	{ mime = "**/image/*", fg = "{{bright}}" },
+	{ mime = "**/{audio,video}/*", fg = "{{accent}}" },
+	{ mime = "**/application/{zip,rar,7z*,tar,gzip,xz,zstd,bzip*,lzma,compress,archive,cpio,arj,xar,ms-cab*}", fg = "{{accent}}" },
+	{ mime = "**/application/{pdf,doc,rtf}", fg = "{{bright}}" },
+	{ mime = "vfs/{absent,stale}", fg = "{{textDim}}" },
+	{ url = "*", is = "orphan", bg = "{{accent}}" },
+	{ url = "*", is = "exec", fg = "{{bright}}" },
+	{ url = "*", is = "dummy", bg = "{{accent}}" },
+	{ url = "*/", is = "dummy", bg = "{{accent}}" },
+	{ url = "*/", fg = "{{accent}}" },
+]

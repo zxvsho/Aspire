@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Images
+Name[pt_BR]=Imagens
+Name[ru]=Картинки
+GenericName=Image Viewer
+GenericName[pt_BR]=Visualizador de imagens
+GenericName[ru]=Просмотр изображений
+Comment=Fast pixel-art image viewer and quick editor of Aspire Shell
+Comment[pt_BR]=Visualizador e editor rápido de imagens em pixel art do Aspire Shell
+Comment[ru]=Быстрый пиксельный просмотрщик и правка картинок шелла Aspire
+Exec=aspire-view %F
+Icon=aspire-view
+Terminal=false
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/x-icon;image/vnd.microsoft.icon;image/x-tga;image/x-portable-pixmap;image/x-portable-graymap;image/x-portable-bitmap;image/x-portable-anymap;
+Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
+Keywords=photo;picture;gallery;gwenview;
+StartupWMClass=aspire-view

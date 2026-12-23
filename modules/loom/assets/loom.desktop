@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=LOOM
+Comment=Color theme editor for Aspire
+Comment[es]=Editor de temas Base24 para Aspire
+GenericName=Palette Editor
+GenericName[es]=Editor de paletas
+Exec=/bin/sh -c "PATH=\\$HOME/.local/bin:\\$PATH; export PATH; exec loom-gui"
+Icon=loom
+Terminal=false
+StartupWMClass=loom
+Categories=Graphics;
+Keywords=paleta;Base24;Aspire;Wallhaven;

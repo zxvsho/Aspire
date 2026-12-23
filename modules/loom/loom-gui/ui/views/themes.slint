@@ -1,0 +1,89 @@
+import { FlatButton, SchemeCardData, SectionHeader, ThemeCard, LoomTokens, GalleryPager } from "../components.slint";
+
+export component ThemesView inherits Rectangle {
+    in property <[SchemeCardData]> cards;
+    in property <bool> loading: false;
+    in property <bool> favorite-pending;
+    in property <string> query: "";
+    in property <int> filter: 0;
+    in property <int> source;
+    in property <int> page;
+    in property <int> pages;
+    in property <string> warning;
+    callback action(int);
+    callback select-scheme(int);
+    callback favorite(int);
+    out property <length> content-height: 240px + ceil(root.cards.length / 2.0) * 76px;
+    background: LoomTokens.window-bg;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 24px;
+            Text { text: "TEMAS"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 13px; font-weight: 600; }
+            Rectangle { horizontal-stretch: 1; }
+            FlatButton { width: 92px; label: "Actualizar"; enabled: !root.loading; clicked => { root.action(800); } }
+            FlatButton { width: 110px; label: "Importar YAML"; enabled: !root.loading; clicked => { root.action(505); } }
+        }
+        HorizontalLayout {
+            height: 30px;
+            spacing: 4px;
+            for name[index] in ["Todos", "Tinty", "Mis temas"]: FlatButton {
+                width: 82px; label: name; active: root.source == index; clicked => { root.action(506+index); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            for name[index] in ["Cualquier modo", "Oscuro", "Claro"]: FlatButton {
+                width: index == 0 ? 104px : 61px; label: name; active: root.filter == index; clicked => { root.action(500+index); }
+            }
+        }
+        SectionHeader { height: 18px; label: "CATÁLOGO LOCAL DE TEMAS"; count: root.loading ? "cargando" : root.cards.length + " esquemas"; }
+        Text { visible: root.warning != ""; height: self.visible ? 22px : 0px; text: root.warning; color: LoomTokens.urgent; font-family: LoomTokens.font-family; font-size: 11px; overflow: elide; }
+        Rectangle {
+            visible: root.loading;
+            height: root.loading ? 36px : 0px;
+            background: LoomTokens.panel;
+            Text { text: "Cargando temas…"; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; vertical-alignment: center; x: 8px; }
+        }
+        HorizontalLayout {
+            visible: !root.loading && root.cards.length == 0;
+            height: self.visible ? 36px : 0px;
+            Text { text: "No hay esquemas que coincidan con el filtro."; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            for column in 2: VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                for row in 6: HorizontalLayout {
+                    private property <int> index: row * 2 + column;
+                    visible: self.index < root.cards.length;
+                    height: self.visible ? 68px : 0px;
+                    spacing: 4px;
+                    ThemeCard {
+                        horizontal-stretch: 1;
+                        title: root.cards[parent.index].title;
+                        subtitle: root.cards[parent.index].subtitle;
+                        colors: root.cards[parent.index].colors;
+                        clicked => { root.select-scheme(parent.index); }
+                    }
+                    FlatButton {
+                        width: 32px;
+                        label: root.cards[parent.index].favorite ? "★" : "☆";
+                        enabled: !root.favorite-pending;
+                        clicked => { root.favorite(parent.index); }
+                    }
+                }
+            }
+        }
+        GalleryPager {
+            page: root.pages == 0 ? 0 : root.page + 1;
+            pages: root.pages;
+            busy: root.loading;
+            previous => { root.action(503); }
+            next => { root.action(504); }
+        }
+        Rectangle { vertical-stretch: 1; }
+        Text { text: "Selecciona un esquema para editar una copia."; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 10px; }
+    }
+}

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Aspire Shell
+Comment=Aspire desktop shell for Wayland sessions
+Exec=aspire-shell autostart
+Icon=aspire-shell
+OnlyShowIn=mango;Mango;MangoWM;sway;
+NoDisplay=true

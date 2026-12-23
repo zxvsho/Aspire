@@ -1,0 +1,689 @@
+// Ajustes: dibujo de las pestañas sencillas (color, widgets, aspecto, sistema, dock, ventanas,
+// capturas y acerca de). Las pestañas más extensas están en sus módulos; los clics se gestionan
+// en setclick.rs.
+
+use crate::app::State;
+use crate::font::{self, PX};
+use crate::gfx::{BoxStyle, C, R};
+use crate::settings::{num_btn, opt_btn, title};
+use crate::theme::{parse_hex, PRESETS, WHITE};
+use crate::ui::{Act, Cur, Tone, Ui};
+use crate::widgets::{self, name_of, ANIMS, COLORS, KINDS, SIZES, SOURCES, STYLES};
+
+pub(crate) fn tab_color(ui: &mut Ui, st: &State, b: R) {
+    let t = ui.t;
+    let s = &st.set;
+    // три раздела: палитра, свои темы (#8), программы в цветах палитры (#17)
+    // кнопки разделов справа налево, каждая по своей надписи (по-английски она короче)
+    let mut x = b.right();
+    for (i, (name, icon, act)) in [("палитра", "drop", "color_page_pal"), ("темы", "grid", "color_page_themes"), ("программы", "term", "color_page_apps")].into_iter().enumerate().rev() {
+        let bw = ui.w(PX, name) + 36;
+        x -= bw;
+        ui.button(R::new(x, b.y - 3, bw, 22), name, icon, Tone::Ghost, st.color_page == i as u8, true, Act::SCycle(act));
+        x -= 6;
+    }
+    let tw = x - b.x - 6;
+    match st.color_page {
+        1 => return crate::themetab::tab(ui, st, b, tw),
+        2 => return app_themes(ui, st, b, tw),
+        _ => {}
+    }
+    let mut y = title(ui, b.x, b.y, tw, "палитра — красит весь райс");
+    let cw = (b.w - 6 * 8) / 7;
+    for (i, p) in PRESETS.iter().enumerate() {
+        let r = R::new(b.x + i as i32 * (cw + 8), y, cw, 64);
+        let sel = s.accent.is_empty() && s.palette == p.id;
+        let hov = ui.hover(r);
+        ui.cv.pxbox(r, &BoxStyle::new(if sel { t.selection } else { t.surface }, if sel { t.ember } else if hov { t.red } else { t.border }).bevel(true).shadow(2));
+        let sw = R::new(r.x + 8, r.y + 8, r.w - 16, 26);
+        let c = C(0xff000000 | p.accent);
+        ui.cv.pxbox(sw, &BoxStyle::new(c, c.lerp(WHITE, 0.3)).bevel(true));
+        ui.text_center(PX, R::new(r.x, r.y + 38, r.w, 22), p.name, if sel { t.text_hi } else { t.text_dim });
+        ui.zone(r, Act::SPreset(i), Cur::Pointer);
+    }
+    y += 76;
+    // палитра из обоев (#26): акцент из картинки, от него фон, панели, рамки и 16 цветов терминала;
+    // та же галочка, что во вкладке «обои», пресет её снимает
+    let ph = if s.wall_skwd && s.wall_skwd_colors { "палитру ведёт skwd-wall" } else { "акцент из картинки, с новыми обоями — заново" };
+    ui.toggle(R::new(b.x, y, b.w, 40), "палитра из обоев", ph, s.wall_accent, Act::SWall("accent"));
+    y += 50;
+    // схема (#31): какой тон картинки брать и насколько его довести
+    if s.wall_accent && !(s.wall_skwd && s.wall_skwd_colors) {
+        let name = crate::wall::SCHEMES.iter().find(|x| x.0 == s.wall_scheme).map_or("тональная", |x| x.1);
+        opt_btn(ui, R::new(b.x, y, b.w, 26), "схема палитры из обоев", name, Act::SWall("scheme"));
+        y += 34;
+    }
+    y = title(ui, b.x, y, b.w, "свой цвет");
+    let ok = parse_hex(&st.hex.text).is_some();
+    let focused = st.field_focus == Some("hex");
+    ui.field(R::new(b.x, y, 200, 30), &st.hex, "#rrggbb", focused, false, Act::SField("hex"));
+    if let Some(h) = parse_hex(&st.hex.text) {
+        let c = C(0xff000000 | h);
+        ui.cv.pxbox(R::new(b.x + 210, y, 30, 30), &BoxStyle::new(c, t.border).bevel(true));
+    }
+    ui.button(R::new(b.x + 250, y + 2, 110, 26), "применить", "check", Tone::Primary, false, ok, Act::SCycle("hex_apply"));
+    ui.text_in(PX, R::new(b.x + 370, y, b.w - 370, 30), if s.wall_accent { "сейчас: из обоев" } else if s.accent.is_empty() { "сейчас: пресет" } else { "сейчас: свой" }, t.text_faint);
+    y += 36;
+    // #33: при палитре из обоев свой цвет без этой строки казался бы пропавшим
+    if s.wall_accent {
+        ui.text_in(PX, R::new(b.x, y, b.w, 18), "свой цвет или пресет снимут палитру из обоев", t.text_faint);
+        y += 22;
+    }
+    y += 10;
+    y = title(ui, b.x, y, b.w, "оттенки");
+    // по два ползунка в ряд: цвет фона слева, прозрачность справа
+    let hw = (b.w - 24) / 2;
+    let (lx, rx) = (b.x, b.x + hw + 24);
+    let pct = |v: f32| format!("{:.0}%", v * 100.0);
+    ui.slider(R::new(lx, y, hw, 40), "насыщенность фона", s.tint / 2.0, &format!("{:.1}", s.tint), 12, Act::SSlider("tint", 0.0, 2.0, 20));
+    ui.slider(R::new(rx, y, hw, 40), "плотность панелей", (s.glass - 0.15) / 0.85, &pct(s.glass), 12, Act::SSlider("glass", 0.15, 1.0, 17));
+    y += 50;
+    ui.slider(R::new(lx, y, hw, 40), "яркость панелей", s.lift, &pct(s.lift), 12, Act::SSlider("lift", 0.0, 1.0, 20));
+    ui.slider(R::new(rx, y, hw, 40), "карточки и графики", (s.inner - 0.2) / 0.8, &pct(s.inner), 12, Act::SSlider("inner", 0.2, 1.0, 16));
+    y += 50;
+    ui.slider(R::new(lx, y, hw, 40), "затемнение под меню", s.dim / 0.8, &pct(s.dim), 12, Act::SSlider("dim", 0.0, 0.8, 16));
+    // тема: тёмная или светлая — та же палитра, весь райс вместе с шеллом
+    ui.text_in(PX, R::new(rx, y, hw, 20), "тема", t.text);
+    let bw = (hw - 8) / 2;
+    ui.button(R::new(rx, y + 20, bw, 24), "тёмная", "moon", Tone::Plain, !s.light, true, Act::SCycle("theme_dark"));
+    ui.button(R::new(rx + bw + 8, y + 20, bw, 24), "светлая", "sun", Tone::Plain, s.light, true, Act::SCycle("theme_light"));
+    // origen de la paleta: el último tema .yaml importado o el sistema de color del shell
+    y += 56;
+    // образец
+    let r = R::new(b.x, y, b.w, (b.bottom() - y).min(70));
+    if r.h > 30 {
+        ui.cv.pxbox(r, &BoxStyle::new(t.glass_panel(), t.border));
+        let mut x = r.x + 10;
+        for c in [t.bg, t.panel, t.surface, t.surface_hi, t.border, t.dim, t.blood, t.red, t.glow, t.ember, t.text_dim, t.text] {
+            ui.cv.pxbox(R::new(x, r.y + 10, 26, r.h - 20), &BoxStyle::new(c, t.border));
+            x += 32;
+        }
+    }
+}
+
+/// Una app del catálogo: gestionada por recolor (themeApps), plantilla del catálogo o
+/// programa de terminal que toma los colores de la paleta ANSI sin archivo propio.
+enum AppRow {
+    Managed(&'static str),
+    Template(usize),
+    Ansi,
+}
+
+/// Programas TUI que se ven con la paleta ANSI de la terminal (kitty/foot): se listan cuando
+/// están instalados para que se sepa que también usan los colores de la shell.
+const ANSI_APPS: &[(&str, &str, &str)] = &[
+    ("yazi", "Yazi", "файлы и документы"),
+    ("htop", "htop", "система"),
+    ("battop", "battop", "система"),
+    ("peaclock", "peaclock", "система"),
+    ("wiremix", "wiremix", "система"),
+    ("impala", "Impala", "система"),
+    ("bluetui", "bluetui", "система"),
+];
+
+/// Fila del catálogo de apps: categoría, nombre, pista y qué hace el interruptor.
+struct AppEntry {
+    cat: &'static str,
+    name: String,
+    hint: String,
+    row: AppRow,
+}
+
+/// ¿La app está instalada? Por su programa, su carpeta de configuración o la de datos.
+fn app_installed(id: &str) -> bool {
+    let cfg = aspire_px::paths::config_dir();
+    let home = aspire_px::paths::home();
+    match id {
+        "gtk" => cfg.join("gtk-3.0").is_dir() || cfg.join("gtk-4.0").is_dir(),
+        "qt" => cfg.join("qt6ct").is_dir() || cfg.join("kdeglobals").exists(),
+        "firefox" => cfg.join("zen").is_dir() || cfg.join("mozilla/firefox").is_dir() || [".mozilla/firefox", ".librewolf", ".zen", ".floorp"].iter().any(|p| home.join(p).is_dir()),
+        _ => crate::proc::have(id) || cfg.join(id).is_dir() || aspire_px::paths::data_dir().join(id).is_dir(),
+    }
+}
+
+/// ¿La app de una plantilla del catálogo está instalada? Existe la primera carpeta de su salida.
+fn template_installed(file: &str) -> bool {
+    let Some((_, _, _, body)) = crate::catalog::ALL.iter().find(|t| t.0 == file) else { return false };
+    let Some(out) = body.lines().find_map(|l| l.split_once("aspire-output:").map(|(_, r)| r.trim())) else { return false };
+    let out = out.strip_prefix("~/").map(|r| aspire_px::paths::home().join(r)).unwrap_or_else(|| std::path::PathBuf::from(out));
+    [aspire_px::paths::config_dir(), aspire_px::paths::data_dir()].iter().any(|root| {
+        out.strip_prefix(root).ok().and_then(|rel| rel.components().next()).is_some_and(|top| root.join(top).is_dir())
+    })
+}
+
+/// Categoría de una app por su id o nombre de plantilla.
+fn app_category(id: &str) -> &'static str {
+    match id {
+        "kitty" | "foot" | "alacritty" | "ghostty" | "wezterm" | "tmux" => "терминалы",
+        "nvim" | "helix" => "редакторы",
+        "firefox" => "браузеры",
+        "vesktop" | "equibop" => "мессенджеры",
+        "favnyr" | "zathura" => "файлы и документы",
+        "btop" | "fastfetch" | "starship" | "cava" | "mangohud" => "система",
+        "gtk" | "qt" => "интерфейс",
+        "fuzzel" => "запуск программ",
+        _ => "прочее",
+    }
+}
+
+/// Apps del catálogo que están instaladas, por categorías; las plantillas que ya cubre themeApps no se repiten.
+fn app_entries() -> Vec<AppEntry> {
+    const ORDER: &[&str] = &["терминалы", "редакторы", "браузеры", "мессенджеры", "файлы и документы", "система", "интерфейс", "запуск программ", "прочее"];
+    let mut v: Vec<AppEntry> = vec![];
+    for (id, name, hint) in crate::config::THEME_APPS {
+        if app_installed(id) {
+            v.push(AppEntry { cat: app_category(id), name: name.to_string(), hint: hint.to_string(), row: AppRow::Managed(id) });
+        }
+    }
+    for (i, (file, app, hint, _)) in crate::catalog::ALL.iter().enumerate() {
+        if crate::config::THEME_APPS.iter().any(|(id, _, _)| id == file) || !template_installed(file) {
+            continue;
+        }
+        v.push(AppEntry { cat: app_category(file), name: app.to_string(), hint: hint.to_string(), row: AppRow::Template(i) });
+    }
+    // programas de terminal que solo necesitan la paleta ANSI (ya la reciben de kitty/foot)
+    for (bin, name, cat) in ANSI_APPS {
+        if crate::proc::have(bin) && !v.iter().any(|e| e.name == *name) {
+            v.push(AppEntry { cat, name: name.to_string(), hint: "цвета терминала ANSI".to_string(), row: AppRow::Ansi });
+        }
+    }
+    v.sort_by_key(|e| ORDER.iter().position(|c| *c == e.cat).unwrap_or(ORDER.len()));
+    v
+}
+
+/// Apps instaladas a las que se les puede dar la paleta, por categorías: cada interruptor decide si usa
+/// los colores de la shell (themeApps para las gestionadas, plantilla activa para las demás).
+fn app_themes(ui: &mut Ui, st: &State, b: R, tw: i32) {
+    let t = ui.t;
+    let s = &st.set;
+    let mut y = title(ui, b.x, b.y, tw, "программы в цветах палитры");
+    let mut last = "";
+    for e in app_entries() {
+        if e.cat != last {
+            last = e.cat;
+            y = title(ui, b.x, y, tw, e.cat);
+        }
+        match e.row {
+            AppRow::Managed(id) => {
+                let on = s.theme_enabled(id);
+                ui.toggle(R::new(b.x, y, b.w, 40), &e.name, &e.hint, on, Act::SThemeApp(id));
+                y += 46;
+                // #31: Nautilus и другие приложения libadwaita — в своём виде, остальной GTK — в палитре
+                if id == "gtk" && on {
+                    ui.toggle(R::new(b.x, y, b.w, 40), "GTK 4 тоже", "libadwaita: Nautilus, приложения GNOME; выкл — их собственный вид", s.theme_gtk4, Act::SBool("theme_gtk4"));
+                    y += 46;
+                }
+            }
+            AppRow::Template(i) => {
+                let file = crate::catalog::ALL[i].0;
+                let have = st.restyle.tpls.iter().any(|tp| tp.file == file);
+                let on = have && !s.templates_off.iter().any(|x| x == file);
+                ui.toggle(R::new(b.x, y, b.w, 40), &e.name, &e.hint, on, Act::STplPick(i));
+                y += 46;
+            }
+            // sin archivo propio: los colores llegan por la paleta ANSI de la terminal
+            AppRow::Ansi => {
+                ui.cv.fill(R::new(b.x + 4, y + 10, 4, 4), t.ok);
+                ui.text_in(PX, R::new(b.x + 14, y, b.w - 14, 20), &e.name, t.text);
+                ui.text_in(PX, R::new(b.x + 14, y + 18, b.w - 14, 16), &e.hint, t.text_faint);
+                y += 40;
+            }
+        }
+    }
+    // propio config fastfetch, propia paleta starship (#27): aspire no los sobreescribe y lo dice
+    for n in crate::restyle::app_notes(&st.restyle) {
+        ui.wrap(PX, R::new(b.x, y, b.w, 40), &n, t.text_dim, 2);
+        y += 40;
+    }
+    y += 6;
+    y = title(ui, b.x, y, b.w, "свои шаблоны");
+    ui.button(R::new(b.x, y, 220, 28), "папка шаблонов", "folder", Tone::Plain, false, true, Act::SCycle("templates_open"));
+    ui.button(R::new(b.x + 230, y, 220, 28), "перекрасить сейчас", "reboot", Tone::Plain, false, true, Act::SCycle("theme_rerun"));
+    y += 40;
+    // что вышло у каждого шаблона в последний раз (restyle.json)
+    crate::restyle::draw(ui, st, b, y);
+}
+
+pub(crate) fn tab_widgets(ui: &mut Ui, st: &State, b: R) {
+    let t = ui.t;
+    let s = &st.set;
+    let y0 = title(ui, b.x, b.y, b.w, "виджеты рабочего стола");
+    // список слева
+    let lw = 200;
+    let mut y = y0;
+    for w in &s.widgets {
+        let r = R::new(b.x, y, lw, 28);
+        let sel = st.sel_widget == w.id;
+        ui.button(r, "", "", Tone::Ghost, sel, true, Act::SWidgetSel(w.id));
+        let c = if w.on { t.ok } else { t.text_faint };
+        ui.cv.fill(R::new(r.x + 8, r.cy() - 3, 6, 6), c);
+        let extra = if w.kind == "graph" { format!(" · {}", crate::i18n::tr(name_of(SOURCES, &w.source))) } else { String::new() };
+        ui.text_in(PX, R::new(r.x + 22, r.y, r.w - 26, r.h), &format!("{}{}", crate::i18n::tr(name_of(KINDS, &w.kind)), extra), if sel { t.text_hi } else if w.on { t.text } else { t.text_faint });
+        y += 30;
+    }
+    y += 8;
+    ui.text_in(PX, R::new(b.x, y, lw, 20), "добавить:", t.text_dim);
+    y += 22;
+    for (i, (k, n)) in KINDS.iter().enumerate() {
+        let r = R::new(b.x + (i as i32 % 2) * (lw / 2 + 2), y + (i as i32 / 2) * 28, lw / 2 - 2, 24);
+        ui.button(r, n, "", Tone::Plain, false, true, Act::SWidgetAdd(k));
+    }
+    // параметры справа
+    let px = b.x + lw + 20;
+    let pw = b.right() - px;
+    let Some(w) = s.widgets.iter().find(|w| w.id == st.sel_widget) else {
+        ui.text_in(PX, R::new(px, y0, pw, 20), "выбери виджет слева", t.text_faint);
+        return;
+    };
+    let id = w.id;
+    let mut y = y0;
+    ui.toggle(R::new(px, y, pw, 26), "показывать", "", w.on, Act::SWidgetOpt(id, "on"));
+    y += 34;
+    let row = |ui: &mut Ui, y: &mut i32, label: &str, val: &str, key: &'static str| {
+        opt_btn(ui, R::new(px, *y, pw, 26), label, val, Act::SWidgetOpt(id, key));
+        *y += 30;
+    };
+    match w.kind.as_str() {
+        "graph" => {
+            row(ui, &mut y, "источник", name_of(SOURCES, &w.source), "source");
+            row(ui, &mut y, "вид графика", name_of(STYLES, &w.style), "style");
+            row(ui, &mut y, "анимация", name_of(ANIMS, &w.anim), "anim");
+        }
+        "net" => {
+            row(ui, &mut y, "вид графика", name_of(STYLES, &w.style), "style");
+            row(ui, &mut y, "анимация", name_of(ANIMS, &w.anim), "anim");
+        }
+        "media" => row(ui, &mut y, "эквалайзер", name_of(STYLES, &w.style), "style"),
+        "script" => {
+            // имя файла — как есть, не переводится
+            opt_btn(ui, R::new(px, y, pw, 26), "скрипт", if w.source.is_empty() { "—" } else { &w.source }, Act::SWidgetOpt(id, "source"));
+            y += 30;
+            if crate::plugins::scripts().is_empty() {
+                ui.wrap(crate::font::PX, R::new(px, y, pw, 40), "положи исполняемый скрипт в ~/.config/aspire-shell/scripts (как модуль бара)", t.text_faint, 2);
+                y += 40;
+            }
+        }
+        _ => {}
+    }
+    row(ui, &mut y, "размер", name_of(SIZES, &w.size), "size");
+    row(ui, &mut y, "цвет", name_of(COLORS, &w.color), "color");
+    y += 4;
+    ui.toggle(R::new(px, y, if w.kind == "clock" { pw / 3 } else { pw / 2 }, 26), "подложка", "", w.frame, Act::SWidgetOpt(id, "frame"));
+    if matches!(w.kind.as_str(), "graph" | "net" | "media") {
+        ui.toggle(R::new(px + pw / 2, y, pw / 2, 26), "подпись", "", w.label, Act::SWidgetOpt(id, "label"));
+    }
+    if w.kind == "clock" {
+        ui.toggle(R::new(px + pw / 3, y, pw / 3, 26), "секунды", "", w.seconds, Act::SWidgetOpt(id, "seconds"));
+        ui.toggle(R::new(px + pw * 2 / 3, y, pw / 3, 26), "дата", "", w.date, Act::SWidgetOpt(id, "date"));
+    }
+    y += 40;
+    // живое превью графика
+    if matches!(w.kind.as_str(), "graph" | "net") {
+        let r = R::new(px, y, pw, 70);
+        ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, t.border));
+        let (ser, full) = if w.kind == "net" { (&st.sys.h_rx, st.sys.h_rx.max().max(65536.0)) } else { st.sys.series(&w.source) };
+        let data: Vec<f32> = ser.tail(160).iter().map(|v| v / full).collect();
+        widgets::graph(ui, r.inset(6), &data, &w.style, &w.anim, st.sys_phase(), widgets::color(&t, &w.color), None);
+        y += 80;
+    }
+    let bw = (pw - 12) / 3;
+    ui.button(R::new(px, y, bw, 28), "расставить", "drag", Tone::Primary, false, true, Act::SEdit);
+    ui.button(R::new(px + bw + 6, y, bw, 28), "на место", "reboot", Tone::Plain, false, true, Act::SResetPos);
+    ui.button(R::new(px + 2 * (bw + 6), y, bw, 28), "убрать", "trash", Tone::Danger, false, true, Act::SWidgetDel(id));
+    y += 44;
+    // для всех виджетов без подложки: читаемы на любых обоях
+    y = title(ui, px, y, pw, "без подложки");
+    ui.toggle(R::new(px, y, pw, 40), "в тон обоям", "на светлом — тёмный текст с тенью", s.widget_contrast, Act::SBool("widget_contrast"));
+}
+
+/// пиксельность одним ползунком: 0 — гладко, 1 — мягче, 2 — только aspire, 3 — всё пиксельное (по умолчанию)
+pub(crate) const PIXEL_LEVELS: [&str; 4] = ["гладко", "мягче", "только aspire", "всё пиксельное"];
+
+/// где сейчас ползунок пиксельности: по шрифтам, значкам и курсору (свои сочетания — ближайшее)
+pub(crate) fn pixel_level(s: &crate::config::Settings) -> usize {
+    let smooth = |f: &str| !f.is_empty() && !font::is_pixel_family(f);
+    if smooth(&s.font_shell) {
+        0
+    } else if !s.icon_pixel || smooth(&s.font_files) || smooth(&s.font_view) {
+        1
+    } else if smooth(&s.font_ui) {
+        2
+    } else {
+        3
+    }
+}
+
+pub(crate) fn tab_look(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let half = (b.w - 20) / 2;
+    // El estilo se comparte entre el shell y los módulos (style.json); un módulo puede tener el suyo.
+    let mut y = title(ui, b.x, b.y, b.w, "стиль всех модулей");
+    opt_btn(ui, R::new(b.x, y, half, 26), "стиль", if s.preset == "plain" { "нейтральный" } else { "пиксельный" }, Act::SCycle("preset"));
+    opt_btn(ui, R::new(b.x + half + 20, y, half, 26), "углы", corners_name(&s.corners), Act::SCycle("corners"));
+    y += 34;
+    opt_btn(ui, R::new(b.x, y, half, 26), "тень", shadow_name(&s.shadow), Act::SCycle("shadow"));
+    let rad = if s.radius < 0 { "как у стиля".to_string() } else { format!("{} px", s.radius) };
+    opt_btn(ui, R::new(b.x + half + 20, y, half, 26), "радиус углов", &rad, Act::SCycle("radius"));
+    y += 38;
+    // Pixelado y modo ligero aparecen primero: son opciones habituales para cambiar el aspecto o reducir carga.
+    y = title(ui, b.x, y, b.w, "пиксельность и нагрузка");
+    let lvl = pixel_level(s);
+    ui.slider(R::new(b.x, y, half, 40), "пиксельность", lvl as f32 / 3.0, PIXEL_LEVELS[lvl], 4, Act::SSlider("pixel_level", 0.0, 3.0, 3));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "лёгкий режим", "без размытия и анимаций", s.lite, Act::SBool("lite"));
+    y += 48;
+    // размытие рисует композитор (ext-background-effect), каждый кадр
+    ui.toggle(R::new(b.x, y, half, 26), "размытие под панелями", "", s.blur_shell, Act::SBool("blur_shell"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 26), "размытие под терминалами", "", s.blur_term, Act::SBool("blur_term"));
+    y += 38;
+    // анимации — своя вкладка (animtab.rs); развёртка — только шелл
+    ui.toggle(R::new(b.x, y, b.w, 26), "строки развёртки на панелях шелла (как на старом мониторе)", "", s.scanlines, Act::SBool("scanlines"));
+    y += 34;
+    ui.button(R::new(b.x, y, b.w, 28), "цвета для терминалов, GTK и Qt…", "term", Tone::Plain, false, true, Act::SCycle("open_color_apps"));
+    y += 40;
+    y = title(ui, b.x, y, b.w, "значки программ");
+    y = crate::iconsets::draw_icons(ui, st, b, y);
+    y = title(ui, b.x, y, b.w, "курсор");
+    crate::iconsets::draw_cursors(ui, st, b, y);
+}
+
+fn corners_name(id: &str) -> &'static str {
+    match id {
+        "notch" => "срезанные",
+        "round" => "скруглённые",
+        "square" => "прямые",
+        _ => "как у стиля",
+    }
+}
+
+fn shadow_name(id: &str) -> &'static str {
+    match id {
+        "hard" => "жёсткая",
+        "soft" => "мягкая",
+        "none" => "нет",
+        _ => "как у стиля",
+    }
+}
+
+/// подпись узора проявления (gfx::Reveal)
+pub(crate) fn reveal_name(id: &str) -> &'static str {
+    match id {
+        "fade" => "плавно",
+        "none" => "сразу",
+        "scan" => "развёртка",
+        "noise" => "шум",
+        "wipe" => "диагональ",
+        "blocks" => "блоки",
+        _ => "дизеринг",
+    }
+}
+
+pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let half = (b.w - 20) / 2;
+    let (lx, rx) = (b.x, b.x + half + 20);
+    // programas predeterminados: con qué abre la shell terminales y carpetas, y el navegador del sistema
+    let mut y = title(ui, b.x, b.y, b.w, "по умолчанию");
+    opt_btn(ui, R::new(lx, y, half, 26), "терминал", crate::proc::terminal(), Act::SCycle("default_terminal"));
+    let br = if s.default_browser.is_empty() {
+        "система".to_string()
+    } else {
+        st.apps.iter().find(|a| a.id == s.default_browser).map(|a| a.name.clone()).unwrap_or_else(|| s.default_browser.clone())
+    };
+    opt_btn(ui, R::new(rx, y, half, 26), "браузер", &br, Act::SCycle("default_browser"));
+    y += 32;
+    let files = match s.default_files.as_str() {
+        "system" => "система",
+        "favnyr" => "Favnyr",
+        _ => "Aspire Files",
+    };
+    opt_btn(ui, R::new(lx, y, half, 26), "файлы", files, Act::SCycle("default_files"));
+    y += 38;
+    y = title(ui, b.x, y, b.w, "простой");
+    let mins = |m: u32| if m == 0 { "никогда".to_string() } else { crate::tf!("{m} мин", "{m} min", "{m} min") };
+    ui.slider(R::new(lx, y, half, 40), "заблокировать через", s.lock_after as f32 / 60.0, &mins(s.lock_after), 12, Act::SSlider("lock_after", 0.0, 60.0, 20));
+    ui.slider(R::new(rx, y, half, 40), "погасить экран через", s.screen_off_after as f32 / 60.0, &mins(s.screen_off_after), 12, Act::SSlider("screen_off_after", 0.0, 60.0, 20));
+    y += 52;
+    ui.toggle(R::new(lx, y, half, 40), "запирать перед сном", "крышка, suspend, таймер системы", s.lock_sleep, Act::SBool("lock_sleep"));
+    y += 46;
+    y = title(ui, b.x, y, b.w, "приватность камеры");
+    let blocked = crate::camera_block::blocked();
+    let pending = st.camera_block_pending;
+    let label = if pending {
+        crate::tf!("ждем подтверждения администратора", "Waiting…", "Aguardando…")
+    } else if blocked {
+        crate::tf!("разблокировать камеру", "Unblock camera", "Desbloquear câmera")
+    } else {
+        crate::tf!("блокировать камеру", "Block camera", "Bloquear câmera")
+    };
+    let hint = if pending {
+        crate::tf!("подтверди запрос в окне авторизации", "Confirm the administrator request", "Confirme a solicitação do administrador")
+    } else if blocked {
+        crate::tf!("программная блокировка сохраняется", "Software block persists", "Bloqueio por software persistente")
+    } else {
+        crate::tf!("для блокировки нужны права администратора", "Administrator authorization required", "É necessária autorização do administrador")
+    };
+    ui.button(R::new(lx, y, half, 30), &label, "camera", Tone::Plain, blocked, !pending, Act::CameraBlock(!blocked));
+    ui.text_in(PX, R::new(rx + 4, y + 2, half - 4, 26), &hint, ui.t.text_faint);
+    y += 38;
+    y = title(ui, b.x, y, b.w, "ночной свет");
+    let has = crate::doctor::which("wlsunset");
+    let manual = crate::tf!("только вручную", "manual only", "somente manual");
+    ui.toggle(R::new(lx, y, half, 40), "ночной свет", if has { &manual } else { "нужен wlsunset" }, s.night, Act::SBool("night"));
+    num_btn(ui, R::new(rx, y + 6, half, 26), "temperatura, K", s.num("night_temp"), "night_temp");
+    y += 48;
+    y = title(ui, b.x, y, b.w, "язык и вход");
+    // название языка — на нём самом (не переводится: opt_btn пропускает его через таблицу как есть)
+    let lang = if s.lang.is_empty() { "авто" } else { aspire_px::i18n::name(&s.lang) };
+    opt_btn(ui, R::new(lx, y, half, 26), "язык", lang, Act::SCycle("lang"));
+    ui.toggle(R::new(rx, y, half, 26), "вернуть программы при входе", "", s.session_restore, Act::SBool("session_restore"));
+    y += 40;
+    y = title(ui, b.x, y, b.w, "быстро");
+    let bw = (b.w - 18) / 4;
+    for (i, (label, icon, act)) in [("заблокировать", "lock", Act::SCycle("do_lock")), ("микшер", "speaker", Act::STab("sound")), ("процессы", "cpu", Act::SysMon), ("перечитать", "reboot", Act::SCycle("reload"))].into_iter().enumerate() {
+        ui.button(R::new(b.x + i as i32 * (bw + 6), y, bw, 28), label, icon, Tone::Plain, false, true, act);
+    }
+    y += 34;
+    // для тех, кто правит руками: файл открывается в редакторе, справка — aspire-shell config
+    ui.button(R::new(b.x, y, bw * 2 + 6, 28), "файл настроек", "pen", Tone::Plain, false, true, Act::SCycle("open_config"));
+    ui.text_in(PX, R::new(b.x + bw * 2 + 18, y, b.w - bw * 2 - 18, 28), "или: aspire-shell config list", ui.t.text_faint);
+}
+
+/// уведомления: как ведут себя карточки, где они и где громкость с яркостью
+pub(crate) fn tab_notif(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let half = (b.w - 20) / 2;
+    let (lx, rx) = (b.x, b.x + half + 20);
+    let mut y = title(ui, b.x, b.y, b.w, "карточки");
+    ui.toggle(R::new(lx, y, half, 40), "не беспокоить", "только срочные", s.dnd, Act::SBool("dnd"));
+    ui.slider(R::new(rx, y, half, 40), "сколько висит", (s.notif_timeout as f32 - 2.0) / 28.0, &crate::tf!("{} с", "{} s", "{} s", s.notif_timeout), 12, Act::SSlider("notif_timeout", 2.0, 30.0, 14));
+    y += 48;
+    ui.toggle(R::new(lx, y, half, 40), "картинки в карточках", "значки и превью от программ", s.notif_images, Act::SBool("notif_images"));
+    ui.toggle(R::new(rx, y, half, 40), "в записи и трансляциях", "выкл — зрители их не видят", s.notif_cast, Act::SBool("notif_cast"));
+    y += 46;
+    opt_btn(ui, R::new(lx, y, half, 26), "на экране сразу", &s.notif_max.to_string(), Act::SCycle("notif_max"));
+    opt_btn(ui, R::new(rx, y, half, 26), "в истории", &s.notif_history.to_string(), Act::SCycle("notif_history"));
+    y += 40;
+    y = title(ui, b.x, y, b.w, "где на экране — щёлкни место на схеме");
+    // две схемы экрана: углы карточек и места OSD; бар — у своего края, туда не встают
+    let mh = crate::screenmap::draw(ui, st, R::new(lx + 6, y + 4, half - 12, 160), crate::screenmap::Pick::Notif);
+    crate::screenmap::draw(ui, st, R::new(rx + 6, y + 4, half - 12, 160), crate::screenmap::Pick::Osd);
+    y += mh + 8;
+    opt_btn(ui, R::new(lx, y, half, 26), "карточки", crate::widgets::name_of(crate::notif::POS, &s.notif_pos), Act::SCycle("notif_pos"));
+    opt_btn(ui, R::new(rx, y, half, 26), "громкость и яркость", crate::widgets::name_of(crate::notif::OSD_POS, &s.osd_pos), Act::SCycle("osd_pos"));
+    y += 32;
+    num_btn(ui, R::new(lx, y, half, 26), "от края", s.num("notif_offset"), "notif_offset");
+    if s.osd_pos != "center" {
+        num_btn(ui, R::new(rx, y, half, 26), "от края", s.num("osd_offset"), "osd_offset");
+    }
+    y += 36;
+    // яркость: подсветка ноутбука (bright.rs), у настольного монитора её нет
+    ui.toggle(R::new(rx, y, half, 40), "яркость на экране", "при смене подсветки ноутбука", s.osd_bright, Act::SBool("osd_bright"));
+    y += 50;
+    y = title(ui, b.x, y, b.w, "сервер");
+    ui.toggle(R::new(lx, y, b.w, 40), "сервер уведомлений aspire", "выкл — mako, dunst и т.п. (после перезапуска шелла)", s.agent_notif, Act::SBool("agent_notif"));
+}
+
+pub(crate) fn tab_dock(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let t = ui.t;
+    let half = (b.w - 20) / 2;
+    let mut y = title(ui, b.x, b.y, b.w, "док");
+    ui.toggle(R::new(b.x, y, half, 40), "показывать док", "закреплённое и открытые окна", s.dock, Act::SBool("dock"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "прыжок при запуске", "значок подскакивает ступенями", s.dock_bounce, Act::SBool("dock_bounce"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), "открытые программы", "не только закреплённые", s.dock_running, Act::SBool("dock_running"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "подписи", "имя или заголовок окна", s.dock_labels, Act::SBool("dock_labels"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), "кнопка программ", "в начале дока", s.dock_launcher, Act::SBool("dock_launcher"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "корзина", "в конце дока", s.dock_trash, Act::SBool("dock_trash"));
+    y += 48;
+    let side = match s.dock_side.as_str() {
+        "top" => "сверху",
+        "left" => "слева",
+        "right" => "справа",
+        _ => "снизу",
+    };
+    let hide = match s.dock_hide.as_str() {
+        "never" => "никогда (занимает место)",
+        "always" => "всегда — выезжает у края",
+        _ => "умно — виден на пустом столе",
+    };
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "край экрана", side, Act::SCycle("dock_side"));
+    y += 32;
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "прятать", hide, Act::SCycle("dock_hide"));
+    y += 32;
+    let anim = match s.dock_anim.as_str() {
+        "wave" => "волна — соседи тоже растут",
+        "lift" => "подъём без роста",
+        "none" => "нет",
+        _ => "рост и подъём",
+    };
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "при наведении", anim, Act::SCycle("dock_anim"));
+    y += 34;
+    ui.slider(R::new(b.x, y, b.w, 40), "размер значков", (s.dock_size as f32 - 24.0) / 40.0, &format!("{} px", s.dock_size), 10, Act::SSlider("dock_size", 24.0, 64.0, 10));
+    y += 50;
+    y = title(ui, b.x, y, b.w, "закреплённые");
+    let mut x = b.x;
+    for id in s.dock_pins.iter() {
+        let Some(a) = st.apps.iter().find(|a| &a.id == id) else { continue };
+        let r = R::new(x, y, 30, 30);
+        if x + 30 > b.right() {
+            break;
+        }
+        let hov = ui.hover(r);
+        ui.cv.pxbox(r, &BoxStyle::new(if hov { t.surface_hi } else { t.surface }, if hov { t.red } else { t.border }));
+        ui.app_icon(&a.icon, r.x + 3, r.y + 3, 24, 1.0);
+        ui.zone(r, Act::DockPin(id.clone(), 0), Cur::Pointer);
+        x += 36;
+    }
+    ui.text_in(PX, R::new(b.x, y + 36, b.w, 18), "щелчок — убрать · порядок и закрепление — ПКМ по значку в доке", t.text_faint);
+}
+
+pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let half = (b.w - 20) / 2;
+    let t = ui.t;
+    let mut y = title(ui, b.x, b.y, b.w, "окна: отступы, углы и рамка");
+    let nums = [("win_left", "снаружи по горизонтали"), ("win_top", "снаружи по вертикали"), ("win_gap", "между окнами"), ("win_radius", "углы"), ("win_border", "рамка окна")];
+    let cw = (b.w - 12) / 2;
+    for (i, (k, label)) in nums.into_iter().enumerate() {
+        let i = i as i32;
+        num_btn(ui, R::new(b.x + i % 2 * (cw + 12), y + i / 2 * 32, cw, 26), label, s.num(k), k);
+    }
+    let corners = if s.num("win_radius") == 0 { "углы прямые, как пиксели" } else { "игры и окна на весь экран — с прямыми углами" };
+    ui.text_in(PX, R::new(b.x + 4, y + 96, b.w - 8, 26), corners, t.text_faint);
+    y += 128;
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), "пишется в ~/.config/mango/aspire-shell.toml (подключён из config.toml)", t.text_faint);
+    y += 30;
+    y = title(ui, b.x, y, b.w, "мышь и тачпад");
+    ui.toggle(R::new(b.x, y, b.w, 40), "фокус за мышью", "окно под курсором получает клавиатуру; без него — по щелчку", s.focus_follows_mouse, Act::SBool("focus_follows_mouse"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), "касание — щелчок", "лёгкое касание тачпада", s.touchpad_tap, Act::SBool("touchpad_tap"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "естественная прокрутка", "тачпад листает, как телефон", s.touchpad_natural, Act::SBool("touchpad_natural"));
+    y += 50;
+    y = title(ui, b.x, y, b.w, "плавающие окна");
+    ui.toggle(R::new(b.x, y, half, 40), "фото и видео", "Telegram, aspire-view, mpv…", s.float_media, Act::SBool("float_media"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "картинка в картинке", "плавающее окно", s.float_pip, Act::SBool("float_pip"));
+    y += 46;
+    y = title(ui, b.x, y, b.w, "свои программы");
+    let focused = st.field_focus == Some("float_apps");
+    ui.field(R::new(b.x, y, b.w - 130, 30), &st.float_field, "app-id через запятую: org.telegram.desktop, imv", focused, false, Act::SField("float_apps"));
+    ui.button(R::new(b.right() - 120, y + 2, 120, 26), "применить", "check", Tone::Primary, false, true, Act::SCycle("float_apply"));
+    y += 40;
+    let hint = "app-id окна: mmsg get all-clients · правила пишутся в ~/.config/mango/aspire-rule.toml";
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), hint, t.text_faint);
+    y += 28;
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), "в MangoWM плавающие окна и раскладка задаются также в ~/.config/mango/bind.toml и rule.toml", t.text_faint);
+}
+
+pub(crate) fn tab_shots(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let c = &st.shot_cfg;
+    let half = (b.w - 20) / 2;
+    let mut y = title(ui, b.x, b.y, b.w, "куда");
+    ui.toggle(R::new(b.x, y, half, 40), "в буфер обмена", "сразу вставляй куда угодно", c.copy, Act::SBool("shot_copy"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "в папку", "файл png с датой в имени", c.save, Act::SBool("shot_save"));
+    y += 50;
+    let focused = st.field_focus == Some("shot_dir");
+    let shown = c.folder().display().to_string().replace(&crate::config::home().to_string_lossy().to_string(), "~");
+    let (pick_w, apply_w) = (110, 110);
+    ui.field(R::new(b.x, y, b.w - pick_w - apply_w - 16, 30), &st.shot_field, &shown, focused, false, Act::SField("shot_dir"));
+    ui.button(R::new(b.right() - apply_w, y + 2, apply_w, 26), "применить", "check", Tone::Primary, false, true, Act::SCycle("shot_dir_apply"));
+    ui.button(R::new(b.right() - apply_w - pick_w - 8, y + 2, pick_w, 26), "папка…", "folder", Tone::Plain, false, crate::proc::files_pick_available(), Act::SCycle("shot_dir_pick"));
+    y += 46;
+    y = title(ui, b.x, y, b.w, "оверлей");
+    ui.toggle(R::new(b.x, y, half, 40), "лупа", "пиксели под мышью, ctrl+c — цвет", c.loupe, Act::SBool("shot_loupe"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "уведомление", "с миниатюрой и кнопками", c.notify, Act::SBool("shot_notify"));
+    y += 50;
+    let d = crate::tf!("{} с", "{} s", "{} s", c.delay);
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "таймер (кнопка ◷ в оверлее)", &d, Act::SCycle("shot_delay"));
+    y += 32;
+    let conf = if c.confirm == "instant" { "сразу, как отпустил мышь" } else { "пробелом или enter" };
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "снимок", conf, Act::SCycle("shot_confirm"));
+    y += 40;
+    // шторка: зрители трансляции видят её, ты — экран (curtain.rs)
+    y = title(ui, b.x, y, b.w, "скрыть экран в трансляции");
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "шторка", crate::curtain::style_name(&s.curtain_style), Act::SCycle("curtain_style"));
+    y += 34;
+    ui.slider(R::new(b.x, y, b.w, 40), "размер пикселей шторки", (s.curtain_cell as f32 - 8.0) / 56.0, &format!("{} px", s.curtain_cell), 14, Act::SSlider("curtain_cell", 8.0, 64.0, 14));
+    y += 46;
+    let t = ui.t;
+    y = title(ui, b.x, y, b.w, "клавиши");
+    for (k, v) in [("print", "область · окно · экран"), ("mod+shift+h", "скрыть экран в трансляции"), ("в оверлее", "1–7 инструменты · tab режим · enter готово · ctrl+s файл")] {
+        ui.text_in(PX, R::new(b.x, y, 130, 20), k, t.red);
+        ui.text_in(PX, R::new(b.x + 140, y, b.w - 140, 20), v, t.text_dim);
+        y += 22;
+    }
+}
+
+pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
+    let t = ui.t;
+    let mut y = b.y;
+    let face = font::px(32);
+    ui.text(face, b.x, y, "ASPIRE", t.red);
+    y += ui.f.line(face) + 4;
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("aspire-shell {} — лёгкий Wayland-шелл для MangoWM", "aspire-shell {} — a light Wayland shell for MangoWM", "aspire-shell {} — um shell Wayland leve para MangoWM", env!("CARGO_PKG_VERSION")), t.text_dim);
+    y += 34;
+    let up = st.started.elapsed().as_secs();
+    let rows = [
+        ("память шелла", crate::tf!("{:.1} МБ", "{:.1} MB", "{:.1} MB", st.rss)),
+        ("работает", crate::tf!("{} ч {} мин", "{} h {} min", "{} h {} min", up / 3600, up / 60 % 60)),
+        ("композитор", crate::mango::NAME.to_string()),
+        ("окон", st.wm.wins.len().to_string()),
+        ("уведомлений в истории", st.notifs.history.len().to_string()),
+        ("настройки", "~/.config/aspire-shell/shell.json".to_string()),
+        ("команды", "aspire-shell msg launcher|power|settings|lock|…".to_string()),
+    ];
+    for (k, v) in rows {
+        ui.text_in(PX, R::new(b.x, y, 200, 22), k, t.text_faint);
+        ui.text_in(PX, R::new(b.x + 210, y, b.w - 210, 22), &v, t.text);
+        y += 26;
+    }
+    y += 10;
+    // шкала памяти: шелл против бюджета 64 МБ
+    ui.cv.gauge(R::new(b.x, y, b.w, 12), 32, (st.rss / 64.0).min(1.0), t.red, t.surface.lerp(t.border, 0.3), 2);
+    y += 30;
+    let bw = (b.w - 12) / 2;
+    ui.button(R::new(b.x, y, bw, 30), "ассистент настроек заново", "about", Tone::Plain, false, true, Act::SCycle("open_welcome"));
+    ui.button(R::new(b.x + bw + 12, y, bw, 30), "модули: поставить или убрать", "gear", Tone::Primary, false, true, Act::SCycle("open_setup"));
+}
