@@ -326,7 +326,11 @@ impl App {
 
     /// Sincroniza las superficies del dock y la franja sensible junto al borde según los ajustes y las ventanas.
     pub fn sync_dock(&mut self) {
+        let names = self.output_names();
         let out = self.focus_out();
+        // focus_out() puede devolver un output que ya no existe (foco estaba en el monitor desconectado);
+        // en ese caso, usar el primer output real disponible.
+        let out = if !out.is_empty() && names.contains(&out) { out } else { names.into_iter().next().unwrap_or_default() };
         // No ocultar el dock bajo la superposición de captura: esta ya lo cubre y recrearlo después
         // de la captura movía las ventanas (zona exclusiva) y volvía a mostrar el dock.
         let on = self.st.set.dock && !self.st.locked && !out.is_empty();
