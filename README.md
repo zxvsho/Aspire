@@ -2,7 +2,7 @@
 
 <img src=".github/assets/aspire-logo.svg" width="88" alt="Aspire Shell logo">
 
-# Aspire Shell v1.0.0
+# Aspire Shell
 
 A pixel-art desktop shell for Wayland, built for MangoWM.
 
