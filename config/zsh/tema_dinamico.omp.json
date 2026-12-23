@@ -29,7 +29,7 @@
           "trailing_diamond": "\ue0b4",
           "background": "blue",
           "foreground": "#2B2D3E",
-          "template": " \uf017{{ .CurrentDate | date .Format }} ",
+          "template": "{{ .CurrentDate | date .Format }} ",
           "properties": {
             "time_format": "15:04"
           }
