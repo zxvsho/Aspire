@@ -61,7 +61,7 @@ mod tests {
     fn yazi_current_row_uses_aspire_selection_colors() {
         let body = super::ALL.iter().find(|t| t.0 == "yazi").unwrap().3;
         assert!(body.contains("overall = { bg = \"{{bg}}\" }"));
-        assert!(body.contains("current = { fg = \"{{textHi}}\", bg = \"{{selection}}\", bold = true }"));
+        assert!(body.contains("current = { fg = \"{{accent}}\", bg = \"{{selection}}\", bold = true }"));
     }
 
     #[test]

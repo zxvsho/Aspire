@@ -204,7 +204,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         if hov {
             hovered = Some(i);
         }
-        ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, if on { t.red } else if hov { t.text_dim } else { t.border }).shadow(if hov { 2 } else { 0 }));
+        ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, if on { t.selected_fill_on(t.code_bg) } else if hov { t.text_dim } else { t.border }).shadow(if hov { 2 } else { 0 }));
         let inner = r.inset(3);
         match wl.thumbs.get(&i) {
             Some(Some(img)) => ui.cv.image(img, inner.x, inner.y, 1.0),
@@ -219,8 +219,9 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             ui.text_in(PX, R::new(band.x + 6, band.y, band.w - 8, band.h), "из палитры", t.text);
         }
         if on {
-            ui.cv.fill(R::new(inner.right() - 17, inner.y + 2, 15, 15), t.red);
-            ui.cv.icon("check", inner.right() - 13, inner.y + 6, 1, t.on_accent);
+            let fill = t.selected_fill_on(t.code_bg);
+            ui.cv.fill(R::new(inner.right() - 17, inner.y + 2, 15, 15), fill);
+            ui.cv.icon("check", inner.right() - 13, inner.y + 6, 1, t.selected_foreground(fill));
         }
         if wl.cur == i {
             ui.cv.outline(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), t.ember, 1);

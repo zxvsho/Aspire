@@ -1863,10 +1863,11 @@ pub fn fastfetch(cx: &Cx, p: &P) -> Res {
         return Err(std::io::Error::other("fastfetch/aspire.jsonc belongs to the user"));
     }
     let icon = dir.join("aspire-retro-icon.txt");
+    let sea = dir.join("sea.gif");
     // el perfil compacto (config.jsonc) lleva siempre el icono retro de aspire;
-    // el perfil hardware (aspire.jsonc) lleva siempre el logo del SO detectado.
+    // el perfil hardware (aspire.jsonc) lleva siempre el logo sea.gif.
     let compact = fastfetch_config(p, &icon, false);
-    let full_body = fastfetch_config(p, &icon, true);
+    let full_body = fastfetch_config(p, &sea, true);
     crate::config::write_atomic(&icon, &crate::recolor_art::aspire_retro_icon(p))?;
     crate::config::write_atomic(&target, &full_body)?;
     let legacy = dir.join("yami.jsonc");
@@ -2002,6 +2003,7 @@ fn fastfetch_config(p: &P, icon_path: &Path, full: bool) -> String {
     let logo = if full {
         J::O(vec![
             ("type", s("auto")),
+            ("source", s(icon_path.display().to_string())),
             ("padding", J::O(vec![("top", J::I(0)), ("left", J::I(1)), ("right", J::I(2))])),
         ])
     } else {

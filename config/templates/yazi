@@ -6,7 +6,7 @@ overall = { bg = "{{bg}}" }
 [mgr]
 cwd = { fg = "{{color4}}", bold = true }
 folder = { fg = "{{color4}}" }
-hovered = { fg = "{{onAccent}}", bg = "{{color4}}", bold = true }
+hovered = { fg = "{{accent}}", bg = "{{selection}}", bold = true }
 preview_hovered = { underline = true }
 find_keyword = { fg = "{{bg}}", bg = "{{color3}}", bold = true }
 find_position = { fg = "{{color4}}", bold = true }
@@ -29,14 +29,14 @@ inactive = { fg = "{{textDim}}", bg = "{{panel}}" }
 [mode]
 normal_main = { fg = "{{bg}}", bg = "{{color4}}", bold = true }
 normal_alt = { fg = "{{color4}}", bg = "{{surface}}" }
-select_main = { fg = "{{bg}}", bg = "{{color4}}", bold = true }
-select_alt = { fg = "{{color4}}", bg = "{{surface}}" }
+select_main = { fg = "{{accent}}", bg = "{{selection}}", bold = true }
+select_alt = { fg = "{{accent}}", bg = "{{surface}}", bold = true }
 unset_main = { fg = "{{bg}}", bg = "{{color4}}", bold = true }
 unset_alt = { fg = "{{color4}}", bg = "{{surface}}" }
 
 [indicator]
 parent = { reversed = true }
-current = { fg = "{{textHi}}", bg = "{{selection}}", bold = true }
+current = { fg = "{{accent}}", bg = "{{selection}}", bold = true }
 preview = { underline = true }
 
 [status]

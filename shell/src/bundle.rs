@@ -293,6 +293,18 @@ fn plan(b: &Value, theme_only: bool, yes: bool) -> Plan {
     let mut set = settings_value();
     let mut changed = vec![];
     remove_stale_yaml_colors(&mut set, &incoming);
+    // Al aplicar un tema guardado que no active YAML, desactiva el modo YAML previo
+    // para que los colores del tema antiguo no sigan vigentes al hacer click en otro tema.
+    if theme && incoming.get("useYaml").and_then(Value::as_bool) != Some(true) {
+        set.insert("useYaml".into(), Value::Bool(false));
+        let stale: Vec<String> = set.get("yamlColors").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        if let Some(colors) = set.get_mut("colors").and_then(Value::as_object_mut) {
+            for k in &stale {
+                colors.remove(k);
+            }
+        }
+        set.remove("yamlColors");
+    }
     for (k, v) in &incoming {
         // Los temas cambian solo la apariencia; las copias completas importan todo salvo la política de actualizaciones.
         if is_policy(k) || k == "wallpaper" || (theme && (!is_look(k) || k == "wallAccent")) || (!yes && RUNS.contains(&k.as_str())) {
