@@ -29,12 +29,12 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: test "${TAG_NAME#v}" = "$(cat VERSION)"
       - name: Release signing key
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           ASPIRE_RELEASE_SSH_KEY: ${{ secrets.ASPIRE_RELEASE_SSH_KEY }}
         run: |
           if [ -n "$ASPIRE_RELEASE_SSH_KEY" ]; then
-            install -m 600 /dev/stdin "$RUNNER_TEMP/aspire_release" <<<"$ASPIRE_RELEASE_SSH_KEY"
+            printf '%s\n' "$ASPIRE_RELEASE_SSH_KEY" > "$RUNNER_TEMP/aspire_release"
+            chmod 600 "$RUNNER_TEMP/aspire_release"
             echo "ASPIRE_SIGN_KEY=$RUNNER_TEMP/aspire_release" >> "$GITHUB_ENV"
             echo "signing enabled (keys/allowed_signers namespace aspire-release)"
           else
