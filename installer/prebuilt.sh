@@ -7,7 +7,7 @@
 
 PREBUILT=0 PREBUILT_DIR="" PREBUILT_ASSET=""
 # the newest glibc the archive asks for
-GLIBC_NEED=2.34
+GLIBC_NEED=2.35
 
 prebuilt_where() { printf '%s' "${PREBUILT_FROM:-${ASPIRE_PREBUILT_URL:-https://github.com/zxvsho/Aspire/releases/download/v$(cat "$ROOT/VERSION")}}"; }
 glibc_ok() {

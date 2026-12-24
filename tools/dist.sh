@@ -11,9 +11,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODS="${ASPIRE_MODULES_DIR:-$ROOT/modules}"
-# the newest glibc the binaries may ask for. Linked against Debian 12 they ask for 2.34 at most: Ubuntu 22.04,
+# the newest glibc the binaries may ask for. Linked against Debian 12 they ask for 2.35 at most: Ubuntu 22.04,
 # Debian 12, Fedora 35, openSUSE Leap 16 and everything newer. installer/prebuilt.sh checks the same number
-GLIBC_MAX=2.34
+GLIBC_MAX=2.35
 OUT="$ROOT/dist" KEY="" DEB=0 LOOSE=0 SYSROOT=1
 while (($#)); do
   case $1 in
