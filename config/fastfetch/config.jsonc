@@ -1,0 +1,80 @@
+{
+   "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
+  "logo": {
+    "width": 25,
+    "height": 12,
+    "padding": {
+      "top": 0,
+      "left": 1,
+      "right": 2
+    }
+  },
+  "display": {
+    "separator": ""
+  },
+  "modules": [
+    {
+      "type": "title",
+      "format": "{#1}╭───────────── {#}{user-name-colored}"
+    },
+    {
+      "type": "os",
+      "key": "{#separator}│   {#keys}SO: "
+    },
+    {
+      "type": "kernel",
+      "key": "{#separator}│   {#keys}Kernel: "
+    },
+    {
+      "type": "packages",
+      "key": "{#separator}│   {#keys}Paquetes: ",
+      "format": "{all}"
+    },
+    {
+      "type": "de",
+      "key": "{#separator}│   {#keys}Entorno: "
+    },
+    {
+      "type": "wm",
+      "key": "{#separator}│   {#keys}Compositor: "
+    },
+    {
+      "type": "wmtheme",
+      "key": "{#separator}│   {#keys}Tema: "
+    },
+    {
+      "type": "cpu",
+      "key": "{#separator}│   {#keys}CPU: "
+    },
+    {
+      "type": "gpu",
+      "key": "{#separator}│   {#keys}GPU: "
+    },
+    {
+      "type": "memory",
+      "key": "{#separator}│   {#keys}Memoria: "
+    },
+    {
+      "type": "swap",
+      "key": "{#separator}│   {#keys}SWAP: "
+    },
+    {
+      "type": "disk",
+      "key": "{#separator}│   {#keys}Disco (/) : ",
+      "folders": "/"
+    },
+    {
+      "type": "battery",
+      "key": "{#separator}│   {#keys}Batería: "
+    },
+    {
+      "type": "colors",
+      "key": "{#separator}│ ",
+      "symbol": "circle"
+    },
+    {
+      "type": "custom",
+      "format": "{#1}╰───────────────────────────────╯"
+    }
+  ]
+}
