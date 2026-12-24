@@ -31,11 +31,22 @@ jobs:
       - name: Release signing key
         env:
           ASPIRE_RELEASE_SSH_KEY: ${{ secrets.ASPIRE_RELEASE_SSH_KEY }}
+          ASPIRE_RELEASE_PASSPHRASE: ${{ secrets.ASPIRE_RELEASE_PASSPHRASE }}
         run: |
           if [ -n "$ASPIRE_RELEASE_SSH_KEY" ]; then
             printf '%s\n' "$ASPIRE_RELEASE_SSH_KEY" > "$RUNNER_TEMP/aspire_release"
             chmod 600 "$RUNNER_TEMP/aspire_release"
             echo "ASPIRE_SIGN_KEY=$RUNNER_TEMP/aspire_release" >> "$GITHUB_ENV"
+            if [ -n "$ASPIRE_RELEASE_PASSPHRASE" ]; then
+              {
+                echo '#!/bin/sh'
+                echo 'printf "%s\n" "$ASPIRE_RELEASE_PASSPHRASE"'
+              } > "$RUNNER_TEMP/askpass.sh"
+              chmod 700 "$RUNNER_TEMP/askpass.sh"
+              echo "SSH_ASKPASS=$RUNNER_TEMP/askpass.sh" >> "$GITHUB_ENV"
+              echo "SSH_ASKPASS_REQUIRE=force" >> "$GITHUB_ENV"
+              echo "ASPIRE_RELEASE_PASSPHRASE=$ASPIRE_RELEASE_PASSPHRASE" >> "$GITHUB_ENV"
+            fi
             echo "signing enabled (keys/allowed_signers namespace aspire-release)"
           else
             echo "no ASPIRE_RELEASE_SSH_KEY secret: assets will be unsigned"
