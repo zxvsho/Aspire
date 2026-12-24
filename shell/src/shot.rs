@@ -389,12 +389,11 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 "color-apps" | "color-apps-scroll" | "color-catalog" => 2,
                 _ => 0,
             };
-            // #27: итог перекраски — свой fastfetch, своя палитра starship, шаблоны с разным итогом
+            // #27: итог перекраски — своя палитра starship, шаблоны с разным итогом
             if st.color_page == 2 {
                 let tpl = |file: &str, output: &str, state: &str, keys: &[&str]| crate::restyle::Tpl { file: file.into(), output: output.into(), state: state.into(), keys: keys.iter().map(|k| k.to_string()).collect() };
                 st.set.templates_off = vec!["dunst".into()];
                 st.restyle = crate::restyle::Status {
-                    fetch: Some("~/.config/fastfetch/aspire.jsonc".into()),
                     starship: Some("catppuccin_mocha".into()),
                     tpls: vec![
                         tpl("equibop.css", "~/.config/equibop/themes/aspire.css", "ok", &[]),

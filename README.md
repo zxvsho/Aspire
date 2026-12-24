@@ -11,7 +11,7 @@ A pixel-art desktop shell for Wayland, built for MangoWM.
 </div>
 
 
-> **Development status:** Version 1.0.0 is the first independent Aspire Shell version. The GitHub Release and signed prebuilt binaries are not published yet; validate the installer, package builds, and a live MangoWM session before general use.
+> **Development status:** Version 1.0.0 is the first independent Aspire Shell version. The GitHub Release and prebuilt binaries are not published yet; validate the installer, package builds, and a live MangoWM session before general use.
 
 ### ▚ What it is
 
@@ -19,7 +19,7 @@ Aspire Shell is an independent project built by adapting the existing Yami Shell
 
 - **MangoWM only.** The shell talks to Mango through its `mmsg` IPC and maps monitors, tags, windows and actions into its Wayland widgets.
 - **One native binary.** No Electron, no WebView, no JavaScript runtime: everything is drawn by Aspire's own pixel graphics library (`aspire-px`) into shared-memory Wayland buffers.
-- **Everything in one palette.** The shell, its bar, its menus and the apps you choose read the same colours: GTK, Qt/KDE, kitty, foot, cava, btop, fastfetch, Firefox/Zen, Favnyr…
+- **One coherent palette.** The shell and selected apps share colours through supported integrations; htop and Yazi use the terminal's own ANSI palette, while Fastfetch keeps your config and runs through `aspire-fastfetch` with `sea.gif`.
 - **Bundled YAML schemes.** Base16/Base24 themes are installed with the shell and can be imported from Settings → Color → Themes; importing a scheme does not change the wallpaper.
 - **iwd networking.** Wi-Fi controls use iwd; NetworkManager is not the Wi-Fi backend.
 

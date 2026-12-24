@@ -107,7 +107,7 @@ impl App {
                 let on = !s.theme_enabled(id);
                 s.set_theme_app(id, on);
                 self.settings_changed();
-                if matches!(*id, "kitty" | "fastfetch") {
+                if *id == "kitty" {
                     self.terminal_recolor(id);
                 } else {
                     self.theme_rerun();
@@ -519,15 +519,6 @@ impl App {
                     self.settings_changed();
                     self.terminal_recolor("kitty");
                 }
-                "fetch_own" | "fetch_mini" | "fetch_full" => {
-                    s.set_theme_app("fastfetch", *k != "fetch_own");
-                    if *k != "fetch_own" {
-                        s.fetch_full = *k == "fetch_full";
-                    }
-                    self.settings_changed();
-                    self.terminal_recolor("fastfetch");
-                }
-                "fetch_preview" => self.fastfetch_preview(),
                 "lang" => {
                     s.lang = aspire_px::i18n::next(&s.lang).into();
                     self.settings_changed();

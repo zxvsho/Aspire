@@ -13,12 +13,12 @@
 #   ./install.sh --yes            no questions
 #   ./install.sh --dry-run        show the plan, change nothing
 #   ./install.sh --uninstall      remove Aspire Shell and restore what it replaced
-#   ./install.sh --update         rebuild from this tree, keep every setting, no sudo (`aspire-shell update`)
+#   ./install.sh --update         install the release binary when eligible, otherwise build; keep settings, no sudo
 #   ./install.sh --apply "files view …"   install exactly these modules (what the first-run setup runs)
 #
 # Choices: --lang en|ru|pt-BR|es|de|fr|uk|pl  --palette blood|ash|sakura|amber|venom|ice|dusk  --theme dark|light
-#   --look matte|glass|light|solid  --font sans|pixel  --fetch mini|full
-#   --restyle LIST (all, none, or: gtk qt cursor kitty foot alacritty ghostty fastfetch btop firefox mangohud cava starship)
+#   --look matte|glass|light|solid  --font sans|pixel
+#   --restyle LIST (all, none, or: gtk qt cursor kitty foot alacritty ghostty btop firefox mangohud cava starship)
 # Modules (with --full or --apply): files view play shot login games extras look
 #   --count is opt-in and requires ASPIRE_COUNT_URL to be set
 #   --zsh-login also makes Zsh the login shell (chsh; the previous shell is restored on uninstall)
@@ -105,7 +105,7 @@ MONOCRAFT_SHA256="67f88ff9e7c6560f6cf60fb062fd353a72f62dc2654462950c65b63ed53d97
 
 # ── flags ───────────────────────────────────────────────────────────────────
 need_arg() { (($2 >= 2)) || { echo "$1: missing value (see --help)" >&2; exit 2; }; }
-FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" FETCH_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=0 KEEP_BUILD=0 MONO="" PRINT_PKGS=0 FORCE=0 ZSH_LOGIN=0
+FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=0 KEEP_BUILD=0 MONO="" PRINT_PKGS=0 FORCE=0 ZSH_LOGIN=0
 while (($#)); do
   case "$1" in
     -y | --yes) YES=1 ;;
@@ -116,7 +116,6 @@ while (($#)); do
     --restyle) need_arg "$1" $#; RESTYLE="$2"; shift ;;
     --no-restyle) RESTYLE=none ;;
     --font) need_arg "$1" $#; FONT_OPT="$2"; shift ;;
-    --fetch) need_arg "$1" $#; FETCH_OPT="$2"; shift ;;
     --palette) need_arg "$1" $#; PALETTE="$2"; shift ;;
     --look) need_arg "$1" $#; LOOK_OPT="$2"; shift ;;
     --theme) need_arg "$1" $#; THEME_OPT="$2"; shift ;;
@@ -235,6 +234,7 @@ if ((UPDATE)); then
   plan_fetch    # modules.sh: each module's source, signature checked
   plan_build    # build.sh: the shell and the chosen apps
   plan_apps     # apps.sh: the modules' files (or out, when unticked)
+  plan_omp      # zsh.sh: Oh My Posh in the detected login shell
   plan_desktop  # desktop.sh: fonts, Mango config, everything from the palette
   plan_record   # desktop.sh: install record, packages-needed, counter, restart
   run_steps
@@ -252,6 +252,7 @@ if ((APPLY)); then
   plan_login
   plan_build
   plan_apps
+  plan_omp
   plan_apply_look
   plan_record
   run_steps
@@ -276,6 +277,7 @@ plan_build
 plan_apps
 plan_desktop
 plan_zsh
+plan_omp
 plan_record
 run_steps
 root_end        # root.sh

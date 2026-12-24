@@ -181,8 +181,7 @@ impl App {
                 let fonts = |s: &Settings| (s.font_ui.clone(), s.font_mono.clone(), s.font_pt, s.font_size, s.browser_font, s.browser_menus);
                 let cursor = |s: &Settings| (s.cursor.clone(), s.cursor_size);
                 let kitty = |s: &Settings| (s.theme_enabled("kitty"), s.kitty_pixel);
-                let fetch = |s: &Settings| (s.theme_enabled("fastfetch"), s.fetch_full);
-                let (kitty0, fetch0) = (kitty(&self.st.set), fetch(&self.st.set));
+                let kitty0 = kitty(&self.st.set);
                 let (f0, c0, pal0) = (fonts(&self.st.set), cursor(&self.st.set), self.palette_written.clone());
                 self.st.set = s;
                 self.set_saved = self.st.set.to_json();
@@ -199,9 +198,6 @@ impl App {
                 }
                 if kitty(&self.st.set) != kitty0 {
                     self.terminal_recolor("kitty");
-                }
-                if fetch(&self.st.set) != fetch0 {
-                    self.terminal_recolor("fastfetch");
                 }
             }
         }
@@ -291,22 +287,8 @@ impl App {
     }
 
     /// la paleta pasa al sistema del shell: fuera los colores del tema .yaml
-    /// (con clear_all también cualquier override de colores guardados: manda el control pulsado,
-    /// si no, preset/acento/fondo no se ven porque la paleta anterior los tapa)
     pub fn leave_yaml(&mut self, clear_all: bool) {
-        let s = &mut self.st.set;
-        if s.use_yaml {
-            s.use_yaml = false;
-            let keys: Vec<String> = s.yaml_colors.keys().cloned().collect();
-            for k in keys {
-                s.colors.remove(&k);
-            }
-        } else {
-            s.sync_yaml_colors();
-        }
-        if clear_all {
-            s.colors.clear();
-        }
+        self.st.set.leave_yaml(clear_all);
     }
 
     /// курсор сменили в настройках: recolor --cursor
@@ -331,7 +313,10 @@ impl App {
             return;
         }
         let tx = self.tx.clone();
-        let step = if matches!(app, "kitty" | "foot" | "alacritty" | "ghostty") { "--terminals" } else { "--fetch" };
+        let step = match app {
+            "kitty" | "foot" | "alacritty" | "ghostty" => "--terminals",
+            _ => return,
+        };
         std::thread::spawn(move || {
             crate::proc::recolor_run(&[step.as_ref()]);
             let _ = tx.send(Msg::Restyled);
@@ -360,29 +345,6 @@ impl App {
         self.open_settings_tab("shots");
     }
 
-    pub fn fastfetch_preview(&mut self) {
-        if !self.st.set.theme_enabled("fastfetch") || !crate::proc::have("fastfetch") {
-            return;
-        }
-        let exe = aspire_px::paths::self_exe();
-        let Some(exe) = exe.to_str() else { return };
-        if !self.write_settings_file() {
-            return;
-        }
-        self.close_modal();
-        let mut command = vec![exe.into(), "recolor".into(), "--fetch-preview".into()];
-        let args = if crate::proc::terminal() == "kitty" {
-            let mut args = vec!["kitty".into(), "--hold".into(), "--".into()];
-            args.append(&mut command);
-            args
-        } else {
-            // read держит окно открытым. Аргументы передаются отдельно от команды оболочки.
-            let mut args = vec!["sh".into(), "-c".into(), "\"$@\"; IFS= read -r _".into(), "sh".into()];
-            args.append(&mut command);
-            crate::proc::in_term(args)
-        };
-        Self::spawn(&args);
-    }
 
     /// процессы при шелле: ночной свет, модули-скрипты — по настройкам
     pub fn side_sync(&mut self) {

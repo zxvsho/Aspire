@@ -8,6 +8,68 @@ plan_zsh() {
   return 0
 }
 
+omp_shell() {
+  local login shell
+  if ((ZSH_LOGIN)); then
+    printf '%s\n' zsh
+    return 0
+  fi
+  login="$(getent passwd "$(id -un)" 2>/dev/null | awk -F: '{print $7; exit}')"
+  shell="${login:-${SHELL:-}}"
+  case "${shell##*/}" in
+    bash | zsh) printf '%s\n' "${shell##*/}" ;;
+    *) return 1 ;;
+  esac
+}
+
+plan_omp() {
+  on core || return 0
+  local shell
+  if ! shell="$(omp_shell)"; then
+    note "Oh My Posh setup skipped: the detected login shell is not Bash or Zsh"
+    return 0
+  fi
+  add "Oh My Posh: install and configure the Aspire prompt for $shell" do_oh_my_posh "$shell"
+}
+
+do_oh_my_posh() {
+  local shell=$1 install_script="$CACHE/oh-my-posh-install.sh" theme="$CFG/ohmyposh/aspire-dinamico.omp.json" rc init current saved
+  mkdir -p "$BIN" "$CFG/ohmyposh" "$STATE" || return 1
+  if ! command -v oh-my-posh >/dev/null 2>&1 && [[ ! -x $BIN/oh-my-posh ]]; then
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fLsS https://ohmyposh.dev/install.sh -o "$install_script" || { rm -f -- "$install_script"; return 1; }
+    bash "$install_script" -d "$BIN" || { rm -f -- "$install_script"; return 1; }
+    rm -f -- "$install_script"
+  fi
+  if [[ ! -e $theme ]]; then
+    install -Dm644 "$ROOT/config/zsh/tema_dinamico.omp.json" "$theme" || return 1
+    sha256sum "$theme" | cut -d' ' -f1 >"$STATE/ohmyposh-theme.sha256" || return 1
+  elif [[ -f $STATE/ohmyposh-theme.sha256 ]]; then
+    saved="$(<"$STATE/ohmyposh-theme.sha256")"
+    current="$(sha256sum "$theme" | cut -d' ' -f1)"
+    if [[ -n $saved && $saved == "$current" ]]; then
+      install -Dm644 "$ROOT/config/zsh/tema_dinamico.omp.json" "$theme" || return 1
+      sha256sum "$theme" | cut -d' ' -f1 >"$STATE/ohmyposh-theme.sha256" || return 1
+    else
+      note "Keeping your edited Oh My Posh theme at $theme"
+    fi
+  else
+    note "Keeping your existing Oh My Posh theme at $theme"
+  fi
+
+  rc="$HOME/.${shell}rc"
+  if [[ $shell == zsh ]] && grep -Fq 'oh-my-posh init zsh' "$rc" 2>/dev/null; then
+    return 0
+  fi
+  if [[ $shell == bash ]] && grep -Fq 'oh-my-posh init bash' "$rc" 2>/dev/null; then
+    return 0
+  fi
+  init="$(printf 'eval "$(oh-my-posh init %s --strict --config "${XDG_CONFIG_HOME:-$HOME/.config}/ohmyposh/aspire-dinamico.omp.json")"' "$shell")"
+  if ! grep -Fq '# ASPIRE: Oh My Posh prompt' "$rc" 2>/dev/null; then
+    printf '\n# ASPIRE: Oh My Posh prompt\nif command -v oh-my-posh >/dev/null 2>&1; then\n  %s\nfi\n# END ASPIRE: Oh My Posh prompt\n' "$init" >>"$rc" || return 1
+  fi
+  if [[ $shell == zsh ]]; then zsh -n "$rc"; else bash -n "$rc"; fi
+}
+
 zsh_save_original() {
   local file=$1 backup=$2 missing=$3
   [[ -e $backup || -e $missing ]] && return 0
@@ -129,4 +191,17 @@ restore_zsh_config() {
       note "Keeping your edited Zsh configuration at $target"
     fi
   fi
+}
+
+restore_omp() {
+  local file
+  for file in "$HOME/.bashrc" "$HOME/.zshrc"; do
+    [[ -f $file ]] || continue
+    _edit_safe "$file" awk '
+      $0 == "# ASPIRE: Oh My Posh prompt" { skip = 1; next }
+      $0 == "# END ASPIRE: Oh My Posh prompt" { skip = 0; next }
+      !skip { print }
+      END { if (skip) exit 2 }
+    '
+  done
 }

@@ -39,6 +39,10 @@ pub struct Sys {
     pub mem_used: f64,
     pub mem_total: f64,
     pub swap: f32,
+    /// swap en uso y total, GiB (para la fila de RAM del panel: sin esto un sistema
+    /// con presión de swap parece sano con solo mirar la RAM)
+    pub swap_used: f64,
+    pub swap_total: f64,
     pub temp: f32,
     pub gpu_temp: f32,
     pub gpu_load: f32,
@@ -318,7 +322,14 @@ impl Sys {
             }
             let st = get("SwapTotal:");
             if st > 0.0 {
-                self.swap = (1.0 - get("SwapFree:") / st) as f32;
+                let free = get("SwapFree:");
+                self.swap = (1.0 - free / st) as f32;
+                self.swap_used = (st - free) / 1048576.0;
+                self.swap_total = st / 1048576.0;
+            } else {
+                self.swap = 0.0;
+                self.swap_used = 0.0;
+                self.swap_total = 0.0;
             }
         }
         if let Some(p) = &self.temp_path {
@@ -342,10 +353,14 @@ impl Sys {
                 self.gpu_load = l;
             }
         }
-        if let (true, Some((tp, busy))) = (self.want_gpu, &self.gpu_sys) {
+        // AMD/Intel por sysfs: lecturas baratas cada segundo, como la temperatura —
+        // siempre que haya GPU, no solo con el módulo gpu en la barra o el panel abierto
+        // (si no, al abrir el panel la carga iba a 0 % y sin historial, a diferencia del resto).
+        // Solo nvidia-smi (un proceso) sigue gated por want_gpu más abajo.
+        if let Some((tp, busy)) = &self.gpu_sys {
             self.gpu_temp = fs::read_to_string(tp).ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0) / 1000.0;
             self.gpu_load = busy.as_ref().and_then(|b| fs::read_to_string(b).ok()).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0) / 100.0;
-        } else if let (true, Some((cur, max))) = (self.want_gpu, &self.gpu_freq) {
+        } else if let Some((cur, max)) = &self.gpu_freq {
             // Intel no tiene busy_percent: la frecuencia relativa mueve la carga y el gráfico.
             let read = |p: &String| fs::read_to_string(p).ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
             self.gpu_mhz = read(cur);
@@ -358,7 +373,9 @@ impl Sys {
         if self.gpu_sleep {
             self.gpu_temp = 0.0;
             self.gpu_load = 0.0;
-        } else if self.want_gpu && self.gpu_sys.is_none() && self.tick.is_multiple_of(3) {
+        // nvidia-smi solo con una NVIDIA de verdad (nv_pm): en Intel/AMD sin ella el
+        // proceso ni existe y se lanzaba en vano cada 3 s con el panel abierto
+        } else if self.want_gpu && self.nv_pm.is_some() && self.tick.is_multiple_of(3) {
             static GPU_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !GPU_BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -421,9 +438,9 @@ impl Sys {
         self.h_mem.push(self.mem);
         self.h_temp.push(self.temp);
         self.h_gpu.push(self.gpu_temp);
-        if self.want_gpu {
-            self.h_gpu_load.push(self.gpu_load);
-        }
+        // el historial de carga se llena siempre, como cpu/ram/temp: si no, el gráfico
+        // del panel arrancaba vacío en cada apertura
+        self.h_gpu_load.push(self.gpu_load);
         self.h_rx.push(self.rx as f32);
         self.h_tx.push(self.tx as f32);
     }
@@ -502,6 +519,7 @@ pub fn self_mem_mb() -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::Sys;
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
     #[test]
@@ -518,5 +536,32 @@ mod tests {
         assert_eq!(found.1, gt.join("rps_max_freq_mhz").to_string_lossy().into_owned());
 
         fs::remove_dir_all(card).unwrap();
+    }
+
+    #[test]
+    fn gpu_sysfs_is_sampled_and_recorded_without_want_gpu() {
+        // sin GPU sysfs en esta máquina (CI sin /sys gráfico) no hay nada que comprobar
+        let mut s = Sys::new();
+        if s.gpu_sys.is_none() && s.gpu_freq.is_none() {
+            return;
+        }
+        s.want_gpu = false;
+        let before = s.h_gpu_load.v.len();
+        s.sample();
+        // la carga de GPU se lee y se historía como cpu/ram/temp, sin depender del módulo gpu
+        assert_eq!(s.h_gpu_load.v.len(), before + 1);
+        assert_eq!(s.h_gpu_load.v.back(), Some(&s.gpu_load));
+        if s.gpu_freq.is_some() {
+            assert!(s.gpu_mhz > 0.0, "Intel freq not read without want_gpu");
+        }
+    }
+
+    #[test]
+    fn swap_is_reported_when_configured() {
+        let s = Sys::new();
+        if s.swap_total > 0.0 {
+            assert!(s.swap_used <= s.swap_total);
+            assert!((s.swap - (s.swap_used / s.swap_total) as f32).abs() < 0.02);
+        }
     }
 }

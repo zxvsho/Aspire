@@ -10,13 +10,11 @@ pub const ALL: &[(&str, &str, &str, &str)] = &[
     ("alacritty", "Alacritty", "import = [\"~/.config/alacritty/aspire-shell.toml\"]", include_str!("../../config/templates/alacritty")),
     ("wezterm", "WezTerm", "config.color_scheme = \"aspire\"", include_str!("../../config/templates/wezterm")),
     ("helix", "Helix", "theme = \"aspire\"", include_str!("../../config/templates/helix")),
-    ("neovim", "Neovim", ":colorscheme aspire", include_str!("../../config/templates/neovim")),
     ("zathura", "zathura", "include aspire", include_str!("../../config/templates/zathura")),
     ("tmux", "tmux", "source-file ~/.config/tmux/aspire.conf", include_str!("../../config/templates/tmux")),
     ("fuzzel", "fuzzel", "include=~/.config/fuzzel/aspire.ini", include_str!("../../config/templates/fuzzel")),
     ("vesktop", "Vesktop", "themes → aspire.theme.css", include_str!("../../config/templates/vesktop")),
     ("equibop", "Equibop", "themes → aspire.theme.css", include_str!("../../config/templates/equibop")),
-    ("yazi", "Yazi", "theme.toml", include_str!("../../config/templates/yazi")),
     ("zed", "Zed", "settings.json: \"theme\": \"Aspire Shell\"", include_str!("../../config/templates/zed")),
 ];
 
@@ -57,18 +55,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn yazi_current_row_uses_aspire_selection_colors() {
-        let body = super::ALL.iter().find(|t| t.0 == "yazi").unwrap().3;
-        assert!(body.contains("overall = { bg = \"{{bg}}\" }"));
-        assert!(body.contains("current = { fg = \"{{accent}}\", bg = \"{{selection}}\", bold = true }"));
-    }
-
-    #[test]
-    fn neovim_semantic_hues_use_the_terminal_ansi_slots() {
-        let body = super::ALL.iter().find(|t| t.0 == "neovim").unwrap().3;
-        assert!(body.contains("blue = \"{{color4}}\", magenta = \"{{color5}}\", cyan = \"{{color6}}\""));
-    }
 
     #[test]
     fn zed_theme_renders_as_valid_json_with_shell_ansi_colors() {

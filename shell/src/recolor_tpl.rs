@@ -304,13 +304,4 @@ mod tests {
         assert_eq!(directive("aspire-output:   "), None);
     }
 
-    #[test]
-    fn yazi_theme_uses_the_terminal_ansi_palette_for_accent_colors() {
-        let yazi = include_str!("../../config/templates/yazi");
-        assert!(yazi.contains("cwd = { fg = \"{{color4}}\", bold = true }"));
-        assert!(yazi.contains("hovered = { fg = \"{{accent}}\", bg = \"{{selection}}\", bold = true }"));
-        assert!(yazi.contains("find_keyword = { fg = \"{{bg}}\", bg = \"{{color3}}\", bold = true }"));
-        assert!(yazi.contains("{{accent}}"));
-    }
-
 }

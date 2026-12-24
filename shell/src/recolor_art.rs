@@ -317,22 +317,6 @@ pub fn app_icons(cx: &Cx, p: &P) -> Res {
     Ok(())
 }
 
-/// Pixel-art Aspire A used in the launcher, recolored from the active shell palette for Fastfetch.
-pub fn aspire_retro_icon(p: &P) -> String {
-    let pattern = &aspire_px::gfx::ASPIRE_A_ICON;
-    let stops = [p.g("accent"), p.g("bright"), p.g("accent"), p.g("accent"), p.g("accent"), p.g("bright"), p.g("accent")];
-    pattern.iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let color = stops[i];
-            let (r, g, b) = rgb(color);
-            let line = row.chars().map(|pixel| if pixel == '#' { "██" } else { "  " }).collect::<String>();
-            format!("\u{1b}[38;2;{r};{g};{b}m{line}\u{1b}[0m")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n"
-}
 
 #[cfg(test)]
 mod tests {
@@ -354,13 +338,4 @@ mod tests {
         assert!(!is_old_cursor("aspire-cursor"));
     }
 
-    #[test]
-    fn fastfetch_retro_icon_is_a_palette_colored_pixel_mark_not_the_wordmark() {
-        let p = crate::recolor_math::derive("#b35072", 1.0, false);
-        let icon = aspire_retro_icon(&p);
-        assert!(icon.contains("██████████"));
-        assert!(icon.contains("\u{1b}[38;2;"));
-        assert!(!icon.contains("ASPIRE"));
-        assert_eq!(aspire_px::gfx::icon7("aspire"), Some(&aspire_px::gfx::ASPIRE_A_ICON));
-    }
 }

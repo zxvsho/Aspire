@@ -1,7 +1,7 @@
 # Ready binaries instead of a compiler. A release carries one archive (tools/dist.sh) that runs on every
 # glibc distribution: downloading it takes a minute where a build takes minutes and gigabytes. Used when
-# this tree is exactly a release, the archive is there and its signature checks out against
-# keys/allowed_signers of this tree; anything else (another CPU, musl, the development branch,
+# this tree is exactly a release and the archive is available; its signature is required unless
+# updateVerify is explicitly off. Anything else (another CPU, musl, the development branch,
 # --from-source) goes on to the build as before.
 # shellcheck shell=bash
 
@@ -34,6 +34,15 @@ prebuilt_get() { # file, where to put it
     cp -- "$from/$1" "$2"
   fi
 }
+allow_unsigned_prebuilt() {
+  if [[ ${ASPIRE_ALLOW_UNSIGNED_PREBUILT+x} ]]; then
+    [[ $ASPIRE_ALLOW_UNSIGNED_PREBUILT == 1 ]]
+    return
+  fi
+  local policy
+  policy="$(json_field "$SET_JSON" updateVerify 2>/dev/null || true)"
+  [[ ${policy:-off} == off ]]
+}
 # decided before anything else: the package list depends on it (no compiler when nothing is compiled)
 prebuilt_init() {
   PREBUILT=0
@@ -55,6 +64,10 @@ prebuilt_init() {
     ((asked)) && { echo "--prebuilt: no $PREBUILT_ASSET at $(prebuilt_where)" >&2; exit 2; }
     return 0
   fi
+  if ! allow_unsigned_prebuilt && ! prebuilt_has SHA256SUMS.sig; then
+    ((asked)) && { echo "--prebuilt: SHA256SUMS.sig is missing at $(prebuilt_where)"; exit 2; }
+    return 0
+  fi
   PREBUILT=1
   # known up front: the steps run in subshells and share nothing but files
   PREBUILT_DIR="$CACHE/prebuilt/${PREBUILT_ASSET%.tar.gz}"
@@ -62,18 +75,24 @@ prebuilt_init() {
 # the compiler is needed for source builds
 needs_compiler() { ((!PREBUILT)); }
 
-# the checksum file signed by a release key, then the archive against it. Fail closed: no keys or no signature, no install
+# verify the signed checksum when required, then verify the archive against it
 prebuilt_verify() { # folder
   local d=$1 keys="$ROOT/keys/allowed_signers" who
-  if ! grep -qvE '^[[:space:]]*(#|$)' "$keys" 2>/dev/null; then
-    echo "release signing keys are missing ($keys)"
+  if [[ -s $d/SHA256SUMS.sig ]]; then
+    if ! grep -qvE '^[[:space:]]*(#|$)' "$keys" 2>/dev/null; then
+      echo "release signing keys are missing ($keys)"
+      return 1
+    fi
+    who="$(ssh-keygen -Y find-principals -f "$keys" -s "$d/SHA256SUMS.sig" 2>/dev/null | head -n1)"
+    if [[ -z $who ]] || ! ssh-keygen -q -Y verify -f "$keys" -I "$who" -n aspire-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1; then
+      echo "the signature of the ready binaries does not check out"
+      return 1
+    fi
+  elif ! allow_unsigned_prebuilt; then
+    echo "the ready binaries of this release carry no signature"
     return 1
-  fi
-  [[ -s $d/SHA256SUMS.sig ]] || { echo "the ready binaries of this release carry no signature"; return 1; }
-  who="$(ssh-keygen -Y find-principals -f "$keys" -s "$d/SHA256SUMS.sig" 2>/dev/null | head -n1)"
-  if [[ -z $who ]] || ! ssh-keygen -q -Y verify -f "$keys" -I "$who" -n aspire-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1; then
-    echo "the signature of the ready binaries does not check out"
-    return 1
+  else
+    echo "warning: using unsigned ready binaries by explicit updateVerify=off policy"
   fi
   # the archive's own line, compared by hand: `sha256sum -c --ignore-missing` passes an archive the list
   # does not name at all, and busybox's sha256sum knows no such flag

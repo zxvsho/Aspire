@@ -73,10 +73,11 @@ uninstall() {
   fi
   restore_zsh_login || warn "Could not restore the previous login shell; see the installer state before removing it"
   restore_zsh_config
+  restore_omp
   uninstall_login || warn "Could not restore the previous login manager; check the system login configuration"
   # Remove only Aspire-owned compositor snippets; never delete the user's compositor configuration.
   if [[ -n $aspire_bin ]]; then
-    # Revierte los cambios de recoloración correspondientes (gsettings, cursores, KDE/Qt, GTK, Kitty, Foot, Fastfetch, btop, cava, Starship, MangoHud y Firefox).
+    # Revierte los cambios de recoloración correspondientes (gsettings, cursores, KDE/Qt, GTK, Kitty, Foot, btop, cava, Starship, MangoHud y Firefox).
     "$aspire_bin" recolor --revert
   fi
   # Quita los fragmentos que Aspire añade a MangoWM, sin tocar el resto del usuario.
@@ -91,6 +92,7 @@ uninstall() {
   fi
   rm -f -- "$BIN/aspire-shell" "$BIN/aspire" "$STATE/install.json" "$STATE/no-monocraft" "$STATE/update.json" "$STATE/update-keys" \
     "$CFG/environment.d/60-aspire-path.conf" "$CFG/fontconfig/conf.d/50-aspire-pixel.conf"
+  if [[ -f $BIN/aspire-fastfetch ]] && grep -q '^# ASPIRE: user-config Fastfetch launcher$' "$BIN/aspire-fastfetch"; then rm -f -- "$BIN/aspire-fastfetch"; fi
   local data="${XDG_DATA_HOME:-$HOME/.local/share}"
   pkill -u "$me_uid" -f 'aspire-files --portal' 2>/dev/null
   pkill -u "$me_uid" -x aspire-agents 2>/dev/null

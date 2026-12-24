@@ -119,6 +119,8 @@ pub struct Job {
     accent: bool,
     /// esquema paleta desde fondos (#31): tonal | vibrant | content | muted | mono
     scheme: String,
+    /// modo claro/oscuro: el tono HCT del acento (40 claro / 80 oscuro, como en Material)
+    light: bool,
     /// tonos paleta de fondo a texto
     ramp: [u32; 6],
 }
@@ -138,6 +140,7 @@ impl Job {
             dim: s.wall_dim.clamp(0.0, 0.8),
             accent: accent_from_image(s),
             scheme: s.wall_scheme.clone(),
+            light: t.light,
             ramp: [t.bg.0, t.dim.0, t.blood.0, t.red.0, t.ember.0, t.text.0],
         }
     }
@@ -145,7 +148,7 @@ impl Job {
     pub fn key(&self) -> String {
         let m = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
         // y «paleta desde fondos»: activada en esa misma imagen — acento hay que recalcular
-        format!("{:?}|{m:?}|{}|{}x{}|{}|{}|{}|{}|{:x?}|{}|{}", self.path, self.own, self.w, self.h, self.cell, self.fit, self.tone, self.dim, self.ramp, self.accent, self.scheme)
+        format!("{:?}|{m:?}|{}|{}x{}|{}|{}|{}|{}|{:x?}|{}|{}|{}", self.path, self.own, self.w, self.h, self.cell, self.fit, self.tone, self.dim, self.ramp, self.accent, self.scheme, self.light)
     }
 }
 
@@ -176,7 +179,7 @@ pub fn prepare(j: &Job) -> Result<(Option<Img>, Option<u32>), String> {
         return Ok((Some(img), None));
     }
     let (sw, sh) = (src.width(), src.height());
-    let accent = if j.accent { dominant(&src.thumbnail(64, 64).to_rgba8(), &j.scheme) } else { None };
+    let accent = if j.accent { dominant(&src.thumbnail(64, 64).to_rgba8(), &j.scheme, j.light) } else { None };
     let (tw, th) = ((j.w / j.cell).max(1), (j.h / j.cell).max(1));
     let filt = image::imageops::FilterType::Triangle;
     let mut out = if j.fit {
@@ -281,67 +284,258 @@ fn dim(i: &mut RgbaImage, bg: C, k: f32) {
 /// esquemas paleta desde fondos (#31): id y nombre
 pub const SCHEMES: [(&str, &str); 5] = [("tonal", "tonal"), ("vibrant", "vibrante"), ("content", "como en imagen"), ("muted", "aturdida"), ("mono", "monocromo")];
 
-/// color principal imagen: tono más importante entre saturados y no oscuros,
-/// llevado a brillo en el que el acento se lee en paneles oscuros. Esquema decide qué tono pesa
-/// (vibrante — el más saturado) y hasta dónde llevarlo
-fn dominant(i: &RgbaImage, scheme: &str) -> Option<u32> {
-    let mut bins = [(0f32, [0f32; 3]); 24];
+/// color principal de la imagen, estilo Matugen (Material Color Utilities):
+/// tono de origen elegido en espacio HCT (CAM16) con puntuación √población × croma²
+/// (un color vivo minoritario puede mandar, como la preferencia por saturación de
+/// Matugen, sin que una mota diminuta tape al fondo), y acento primario del esquema
+/// a tono fijo (80 oscuro / 40 claro) con el croma del esquema (tonal = TonalSpot 36,
+/// vibrant 200, content = el de la imagen, muted = Neutral 12, mono = 0), recortado
+/// a la gamut sRGB bajando el croma. Sin candidatos (imagen gris o casi negra) no hay
+/// acento nuevo: None, como antes.
+fn dominant(i: &RgbaImage, scheme: &str, light: bool) -> Option<u32> {
+    #[derive(Clone, Copy, Default)]
+    struct Bin {
+        cos: f64,
+        sin: f64,
+        chroma: f64,
+        n: u32,
+    }
+    let cam = Cam16::new();
+    let mut bins = [Bin::default(); 24];
+    let mut total: u32 = 0;
     for p in i.pixels() {
-        let [r, g, b] = [p.0[0] as f32 / 255.0, p.0[1] as f32 / 255.0, p.0[2] as f32 / 255.0];
-        let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
-        let s = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
-        if mx < 0.15 || s < 0.2 {
+        if p.0[3] < 128 {
             continue;
         }
-        let h = hue(r, g, b, mx, mn);
-        let wt = if scheme == "vibrant" { s * s * s * s * mx } else { s * s * mx };
-        let bin = &mut bins[((h / 15.0) as usize).min(23)];
-        bin.0 += wt;
-        for (c, v) in bin.1.iter_mut().zip([r, g, b]) {
-            *c += v * wt;
+        let (h, c, t) = cam.srgb_to_hct(p.0[0], p.0[1], p.0[2]);
+        if c < 10.0 || !(12.0..=92.0).contains(&t) {
+            continue;
         }
+        let w = c * c;
+        let hr = h.to_radians();
+        let bin = &mut bins[((h / 15.0) as usize).min(23)];
+        bin.n += 1;
+        total += 1;
+        bin.cos += w * hr.cos();
+        bin.sin += w * hr.sin();
+        bin.chroma += c;
     }
-    let (wt, sum) = bins.iter().enumerate().map(|(k, _)| {
-        // cestas vecinas juntas: tono en frontera no se divide a la mitad
-        let (a, b, c) = (bins[(k + 23) % 24], bins[k], bins[(k + 1) % 24]);
-        (a.0 * 0.5 + b.0 + c.0 * 0.5, b)
-    }).max_by(|a, b| a.0.total_cmp(&b.0))?;
-    let total: f32 = bins.iter().map(|b| b.0).sum();
-    if wt < 0.5 || total < 1.0 || sum.0 <= 0.0 {
+    if total == 0 {
         return None;
     }
-    let [r, g, b] = sum.1.map(|v| v / sum.0);
-    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
-    let h = hue(r, g, b, mx, mn);
-    let s0 = (mx - mn) / mx.max(1e-3);
-    let (s, v) = match scheme {
-        "vibrant" => (s0.clamp(0.8, 1.0), mx.clamp(0.85, 0.96)),
-        "content" => (s0.clamp(0.3, 0.95), mx.clamp(0.6, 0.95)),
-        "muted" => (s0.clamp(0.22, 0.38), mx.clamp(0.66, 0.82)),
-        "mono" => (0.06, mx.clamp(0.7, 0.85)),
-        _ => (s0.clamp(0.55, 0.9), mx.clamp(0.7, 0.92)),
+    // cestas vecinas juntas: el tono en frontera no se parte en dos
+    let total = total as f64;
+    let (_, k) = bins.iter().enumerate().map(|(k, b)| {
+        let n = bins[(k + 23) % 24].n as f64 * 0.5 + b.n as f64 + bins[(k + 1) % 24].n as f64 * 0.5;
+        let mean_c = if b.n > 0 { b.chroma / b.n as f64 } else { 0.0 };
+        ((n / total).sqrt() * mean_c * mean_c, k)
+    }).max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let best = &bins[k];
+    if best.n < 8 {
+        return None;
+    }
+    let hue = best.sin.atan2(best.cos).to_degrees().rem_euclid(360.0);
+    let src_chroma = best.chroma / best.n as f64;
+    let chroma = match scheme {
+        "vibrant" => 200.0,
+        "content" => src_chroma.min(200.0),
+        "muted" => 12.0,
+        "mono" => 0.0,
+        _ => 36.0,
     };
-    Some(hsv(h, s, v))
+    let tone = if light { 40.0 } else { 80.0 };
+    Some(cam.hct_to_srgb(hue, chroma, tone))
 }
 
-fn hue(r: f32, g: f32, b: f32, mx: f32, mn: f32) -> f32 {
-    let d = (mx - mn).max(1e-6);
-    let h = if mx == r { (g - b) / d } else if mx == g { 2.0 + (b - r) / d } else { 4.0 + (r - g) / d };
-    (h * 60.0).rem_euclid(360.0)
+// ── CAM16 / HCT (formulación de Material Color Utilities, sin dependencias) ──
+// HCT = tono CAM16 + croma CAM16 + tono L* de CIE XYZ. La inversa busca J para el
+// tono pedido y baja el croma hasta entrar en gamut sRGB, como el solver de MCU.
+
+const SRGB2XYZ: [[f64; 3]; 3] = [[0.41233895, 0.35762064, 0.18051042], [0.2126, 0.7152, 0.0722], [0.01932141, 0.11916382, 0.95034411]];
+const CAM16_M: [[f64; 3]; 3] = [[0.401288, 0.650173, -0.051461], [-0.250268, 1.204414, 0.045854], [-0.002079, 0.048952, 0.953127]];
+const CAM16_WHITE: [f64; 3] = [95.047, 100.0, 108.883];
+const CAM16_LA: f64 = 200.0;
+const CAM16_CS: f64 = 0.69;
+const CAM16_N: f64 = 18.2649 / CAM16_LA;
+/// sistema oponente: (11a, 9b, A/Nbb+0.305) en función de (R', G', B')
+const CAM16_OPP: [[f64; 3]; 3] = [[11.0, -12.0, 1.0], [1.0, 1.0, -2.0], [2.0, 1.0, 0.05]];
+
+fn mul3(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    [m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2], m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]]
 }
 
-fn hsv(h: f32, s: f32, v: f32) -> u32 {
-    let c = v * s;
-    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let (r, g, b) = match (h / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    C::from_f(r + v - c, g + v - c, b + v - c).0 & 0xffffff
+fn inv3(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let (a, b, c) = (m[0][0], m[0][1], m[0][2]);
+    let (d, e, f) = (m[1][0], m[1][1], m[1][2]);
+    let (g, h, i) = (m[2][0], m[2][1], m[2][2]);
+    let (big_a, big_b, big_c) = (e * i - f * h, -(d * i - f * g), d * h - e * g);
+    let det = a * big_a + b * big_b + c * big_c;
+    [
+        [big_a / det, -(b * i - c * h) / det, (b * f - c * e) / det],
+        [big_b / det, (a * i - c * g) / det, -(a * f - c * d) / det],
+        [big_c / det, -(a * h - b * g) / det, (a * e - b * d) / det],
+    ]
+}
+
+fn solve3(m: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    let mut x = [[m[0][0], m[0][1], m[0][2], v[0]], [m[1][0], m[1][1], m[1][2], v[1]], [m[2][0], m[2][1], m[2][2], v[2]]];
+    for col in 0..3 {
+        let piv = (col..3).max_by(|&r1, &r2| x[r1][col].abs().total_cmp(&x[r2][col].abs())).unwrap_or(col);
+        x.swap(col, piv);
+        for r in 0..3 {
+            if r != col {
+                let f = x[r][col] / x[col][col];
+                for cc in col..4 {
+                    x[r][cc] -= f * x[col][cc];
+                }
+            }
+        }
+    }
+    [x[0][3] / x[0][0], x[1][3] / x[1][1], x[2][3] / x[2][2]]
+}
+
+fn tone_of_y(y: f64) -> f64 {
+    let yr = y / 100.0;
+    if yr <= 0.008856 { 903.3 * yr } else { 116.0 * yr.cbrt() - 16.0 }
+}
+
+struct Cam16 {
+    /// adaptación cromática D65 por canal (surround medio, F=1)
+    d: [f64; 3],
+    fl: f64,
+    aw: f64,
+    xyz2rgb: [[f64; 3]; 3],
+    m_inv: [[f64; 3]; 3],
+}
+
+impl Cam16 {
+    fn new() -> Cam16 {
+        let white_cone = mul3(&CAM16_M, CAM16_WHITE);
+        let d = white_cone.map(|w| (100.0 / w).min(1.0));
+        let fl = ((CAM16_CS * CAM16_CS * CAM16_LA * CAM16_N.sqrt()) / (100.0 * (CAM16_CS + 1.0)) + 50.0 / (CAM16_CS + 1.0)).powf(0.25);
+        let mut cam = Cam16 { d, fl, aw: 0.0, xyz2rgb: inv3(&SRGB2XYZ), m_inv: inv3(&CAM16_M) };
+        let rp = [cam.compress(cam.d[0] * white_cone[0]), cam.compress(cam.d[1] * white_cone[1]), cam.compress(cam.d[2] * white_cone[2])];
+        cam.aw = (2.0 * rp[0] + rp[1] + rp[2] / 20.0 - 0.305) * Self::nbb();
+        cam
+    }
+
+    fn nbb() -> f64 {
+        0.725 / CAM16_N.powf(0.2)
+    }
+    fn z() -> f64 {
+        1.48 + CAM16_N.sqrt()
+    }
+    fn chroma_k() -> f64 {
+        (1.64 - 0.29f64.powf(CAM16_N)).powf(0.73)
+    }
+
+    fn compress(&self, ra: f64) -> f64 {
+        let x = self.fl * ra / 100.0;
+        let ax = x.abs();
+        x.signum() * (400.0 * ax.powf(0.42) / (27.13 + ax.powf(0.42)) + 0.1) * CAM16_LA.powf(0.2)
+    }
+
+    fn expand(&self, rp: f64) -> f64 {
+        let x = rp / CAM16_LA.powf(0.2);
+        let ax = (x.abs() - 0.1).max(0.0);
+        x.signum() * (100.0 / self.fl) * (27.13 * ax / (400.0 - ax).max(1e-9)).powf(1.0 / 0.42)
+    }
+
+    fn adapted(&self, xyz: [f64; 3]) -> [f64; 3] {
+        let rgb = mul3(&CAM16_M, xyz);
+        [self.d[0] * rgb[0], self.d[1] * rgb[1], self.d[2] * rgb[2]]
+    }
+
+    /// XYZ (blanco Y=100) -> (J, C, h en grados)
+    fn forward(&self, xyz: [f64; 3]) -> (f64, f64, f64) {
+        let ra = self.adapted(xyz);
+        let rp = [self.compress(ra[0]), self.compress(ra[1]), self.compress(ra[2])];
+        let a = (2.0 * rp[0] + rp[1] + rp[2] / 20.0 - 0.305) * Self::nbb();
+        let j = if a > 0.0 && self.aw > 0.0 { 100.0 * (a / self.aw).powf(CAM16_CS * Self::z()) } else { 0.0 };
+        let oa = rp[0] + (-12.0 * rp[1] + rp[2]) / 11.0;
+        let ob = (rp[0] + rp[1] - 2.0 * rp[2]) / 9.0;
+        let h = ob.atan2(oa).to_degrees().rem_euclid(360.0);
+        let et = 0.25 * (h.to_radians() + 2.0).cos() + 0.95;
+        let denom = rp[0] + rp[1] + (21.0 / 20.0) * rp[2];
+        let t = if denom != 0.0 { (50000.0 / 13.0) * Self::nbb() * et * oa.hypot(ob) / denom } else { 0.0 };
+        let c = if t > 0.0 && j > 0.0 { t.powf(0.9) * (j / 100.0).sqrt() * Self::chroma_k() } else { 0.0 };
+        (j, c, h)
+    }
+
+    /// (J, C, h) -> XYZ: la magnitud oponente sale de igualar el denominador de t
+    fn inverse(&self, j: f64, c: f64, h: f64) -> [f64; 3] {
+        if j <= 0.0 {
+            return [0.0, 0.0, 0.0];
+        }
+        let hr = h.to_radians();
+        let et = 0.25 * (hr + 2.0).cos() + 0.95;
+        let a = self.aw * (j / 100.0).powf(1.0 / (CAM16_CS * Self::z()));
+        let s = a / Self::nbb() + 0.305;
+        let u = solve3(&CAM16_OPP, [0.0, 0.0, s]);
+        let rp = if c <= 0.0 {
+            u
+        } else {
+            let v = solve3(&CAM16_OPP, [11.0 * hr.cos(), 9.0 * hr.sin(), 0.0]);
+            let t = (c / ((j / 100.0).sqrt() * Self::chroma_k())).powf(1.0 / 0.9);
+            let k = (50000.0 / 13.0) * Self::nbb() * et;
+            let sum_u = u[0] + u[1] + (21.0 / 20.0) * u[2];
+            let sum_v = v[0] + v[1] + (21.0 / 20.0) * v[2];
+            let den = k / t - sum_v;
+            let m = if den != 0.0 { sum_u / den } else { 0.0 };
+            [u[0] + m * v[0], u[1] + m * v[1], u[2] + m * v[2]]
+        };
+        let ra = [self.expand(rp[0]), self.expand(rp[1]), self.expand(rp[2])];
+        let rgb = [ra[0] / self.d[0], ra[1] / self.d[1], ra[2] / self.d[2]];
+        mul3(&self.m_inv, rgb)
+    }
+
+    fn srgb_to_hct(&self, r: u8, g: u8, b: u8) -> (f64, f64, f64) {
+        let lin = |c: u8| {
+            let c = c as f64 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let xyz0 = mul3(&SRGB2XYZ, [lin(r), lin(g), lin(b)]);
+        let xyz = [100.0 * xyz0[0], 100.0 * xyz0[1], 100.0 * xyz0[2]];
+        let (_, c, h) = self.forward(xyz);
+        (h, c, tone_of_y(xyz[1]))
+    }
+
+    fn xyz_for_tone(&self, h: f64, c: f64, tone: f64) -> [f64; 3] {
+        let (mut lo, mut hi) = (0.0, 100.0);
+        for _ in 0..24 {
+            let mid = (lo + hi) / 2.0;
+            if tone_of_y(self.inverse(mid, c, h)[1]) < tone { lo = mid } else { hi = mid }
+        }
+        self.inverse((lo + hi) / 2.0, c, h)
+    }
+
+    fn in_gamut(&self, h: f64, c: f64, tone: f64) -> bool {
+        let lin = mul3(&self.xyz2rgb, self.xyz_for_tone(h, c, tone).map(|v| v / 100.0));
+        lin.iter().all(|&v| (-0.0001..=1.0001).contains(&v))
+    }
+
+    /// HCT -> sRGB 0xRRGGBB, bajando el croma hasta entrar en gamut (como MCU)
+    fn hct_to_srgb(&self, h: f64, c: f64, tone: f64) -> u32 {
+        if tone <= 0.0 {
+            return 0;
+        }
+        let mut c = if tone >= 100.0 { 0.0 } else { c };
+        if !self.in_gamut(h, c, tone) {
+            let (mut lo, mut hi) = (0.0, c);
+            for _ in 0..16 {
+                let mid = (lo + hi) / 2.0;
+                if self.in_gamut(h, mid, tone) { lo = mid } else { hi = mid }
+            }
+            c = lo;
+        }
+        let lin = mul3(&self.xyz2rgb, self.xyz_for_tone(h, c, tone).map(|v| v / 100.0));
+        let ch = |v: f64| {
+            let v = v.clamp(0.0, 1.0);
+            let s = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+            (255.0 * s).round().clamp(0.0, 255.0) as u32
+        };
+        (ch(lin[0]) << 16) | (ch(lin[1]) << 8) | ch(lin[2])
+    }
 }
 
 /// lado largo copia fondos que se queda en memoria (wall_park)
@@ -782,6 +976,7 @@ mod tests {
             dim: 0.0,
             accent: false,
             scheme: String::new(),
+            light: false,
             ramp: [0; 6],
         };
         assert!(super::prepare(&job).is_err());
@@ -818,6 +1013,7 @@ mod tests {
             dim: 0.0,
             accent: false,
             scheme: String::new(),
+            light: false,
             ramp: [0xff12_3456; 6],
         };
 
@@ -848,5 +1044,72 @@ mod tests {
             assert!(s.w >= 1 && s.h >= 1 && s.w <= 640 && s.h <= 640 && s.px.len() == (s.w * s.h) as usize);
             assert_eq!(s.px[0], 0xff10_2030);
         }
+    }
+
+    fn solid(rgb: u32) -> image::RgbaImage {
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]))
+    }
+
+    fn close(rgb: u32, want: u32, tol: i32) {
+        for sh in [16, 8, 0] {
+            let (got, exp) = (((rgb >> sh) & 255) as i32, ((want >> sh) & 255) as i32);
+            assert!((got - exp).abs() <= tol, "{rgb:06x} vs {want:06x} (tol {tol})");
+        }
+    }
+
+    #[test]
+    fn hct_roundtrip_keeps_srgb_colors() {
+        let cam = super::Cam16::new();
+        for rgb in [0xff0000u32, 0x00ff00, 0x0000ff, 0x3a6fd8, 0xe86a10, 0xf2c214, 0x808080] {
+            let (h, c, t) = cam.srgb_to_hct((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+            close(cam.hct_to_srgb(h, c, t), rgb, 1);
+        }
+    }
+
+    #[test]
+    fn wallpaper_schemes_match_matugen_primaries() {
+        // oráculo: matugen 4.2 (color/image, --prefer saturation); tolerancia porque
+        // el CAM16 de aquí sigue la especificación y el de matugen puede variar ±unos puntos
+        let cases = [
+            (0x3a6fd8, "tonal", false, 0xb0c6ff),
+            (0x3a6fd8, "tonal", true, 0x475d92),
+            (0x3a6fd8, "vibrant", true, 0x0058cc),
+            (0x3a6fd8, "muted", false, 0xc2c6d6),
+            (0xe86a10, "tonal", false, 0xffb690),
+            (0xf2c214, "vibrant", false, 0xf1c100),
+            (0xff0000, "tonal", false, 0xffb4a8),
+        ];
+        for (rgb, scheme, light, want) in cases {
+            let got = super::dominant(&solid(rgb), scheme, light).unwrap_or_else(|| panic!("no accent for {rgb:06x}"));
+            close(got, want, 12);
+        }
+    }
+
+    #[test]
+    fn wallpaper_accent_prefers_vivid_over_majority_grey_and_skips_grey_images() {
+        // 70 % gris azulado apagado + 30 % naranja vivo: manda el naranja (como matugen)
+        let mut img = image::RgbaImage::from_pixel(20, 20, image::Rgba([0x6b, 0x7c, 0x8d, 255]));
+        for y in 0..20 {
+            for x in 14..20 {
+                img.put_pixel(x, y, image::Rgba([0xe8, 0x6a, 0x10, 255]));
+            }
+        }
+        let got = super::dominant(&img, "tonal", false).unwrap_or_else(|| panic!("no accent"));
+        close(got, 0xffb690, 16);
+        // fondo apagado mayoritario + franja viva minoritaria: manda la franja
+        // (oráculo matugen --prefer saturation sobre la misma idea: #e3c46d)
+        let mut img = image::RgbaImage::from_pixel(20, 20, image::Rgba([0x2e, 0x5a, 0x66, 255]));
+        for y in 0..20 {
+            for x in 17..20 {
+                img.put_pixel(x, y, image::Rgba([0xf2, 0xc2, 0x14, 255]));
+            }
+        }
+        let got = super::dominant(&img, "tonal", false).unwrap_or_else(|| panic!("no accent"));
+        close(got, 0xe3c46d, 16);
+        assert_eq!(super::dominant(&solid(0x808080), "tonal", false), None);
+        // mono: gris claro sin tono (el matiz residual del blanco D65 es pequeño)
+        let mono = super::dominant(&solid(0x3a6fd8), "mono", false).unwrap_or_else(|| panic!("no mono accent"));
+        let (r, g, b) = (((mono >> 16) & 255) as i32, ((mono >> 8) & 255) as i32, (mono & 255) as i32);
+        assert!(r.max(g).max(b) - r.min(g).min(b) <= 16, "mono not grey: {mono:06x}");
     }
 }

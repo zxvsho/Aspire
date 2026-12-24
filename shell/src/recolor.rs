@@ -7,7 +7,7 @@
 //   recolor [palette.json]              paleta desde la shell (~/.local/state/aspire-shell/palette.json)
 //   recolor --accent '#c4161c' [--light]   sin la shell: mostrar los tonos desde el acento
 //   recolor --cursor-to DIR [--accent …]   cursor de pantalla de entrada en DIR
-//   recolor --cursor | --icons | --fonts | --terminals | --nvim | --kitty | --fetch | --profiles | --templates [--force NAME]
+//   recolor --cursor | --icons | --fonts | --terminals | --kitty | --profiles | --templates [--force NAME]
 //
 // Lo que salió de los programas y plantillas — en ~/.local/state/aspire-shell/restyle.json (restyle.rs lo muestra).
 
@@ -203,7 +203,7 @@ pub struct Cx {
 
 /// programas que se pueden recolorear; hasta 2.7 la clave se llamaba appThemes y elegía solo tres super
 /// permanentes
-const APPS: [&str; 14] = ["gtk", "qt", "kitty", "nvim", "vscode", "fastfetch", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship"];
+const APPS: [&str; 12] = ["gtk", "qt", "kitty", "vscode", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship"];
 const OPT_IN_OLD: [&str; 3] = ["foot", "cava", "starship"];
 
 fn env_dir(k: &str, fallback: PathBuf) -> PathBuf {
@@ -259,16 +259,12 @@ impl Cx {
         }
         let list = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<HashSet<String>>());
         let configured = st.get("themeApps").and_then(list);
-        let had_all_previous_apps = configured.as_ref().is_some_and(|set| APPS.iter().filter(|app| !matches!(**app, "nvim")).all(|app| set.contains(*app)));
         let mut apps = match (configured, st.get("appThemes").and_then(list)) {
             (Some(v), _) => v,
             (_, Some(old)) => APPS.iter().filter(|a| !OPT_IN_OLD.contains(a)).map(|a| a.to_string()).chain(old).collect(),
             _ => APPS.iter().map(|a| a.to_string()).collect(),
         };
         apps.remove("rio");
-        if had_all_previous_apps {
-            apps.insert("nvim".into());
-        }
         Cx { home, cfg, state, data, st, apps, screen: OnceCell::new() }
     }
 
@@ -385,9 +381,6 @@ pub fn run(args: &[String]) -> i32 {
     }
     let terminal = match first {
         Some("--kitty") => Some(("kitty", a::kitty_theme(&cx, &cx.palette(&[]), true))),
-        Some("--fetch") => Some(("fastfetch", a::fastfetch(&cx, &cx.palette(&[])))),
-        Some("--nvim") => Some(("nvim", a::neovim(&cx, &cx.palette(&[])))),
-        Some("--fetch-preview") => Some(("fastfetch", a::fastfetch_preview(&cx, &cx.palette(&[])))),
         _ => None,
     };
     if let Some((name, result)) = terminal {
@@ -432,7 +425,7 @@ pub fn run(args: &[String]) -> i32 {
              // hasta 3.0 la recoloración vivía en el script junto al estado
             let _ = std::fs::remove_file(cx.state.join("theme.py"));
             type Step = fn(&Cx, &P) -> Res;
-            let steps: [(&str, Step); 23] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("nvim", a::neovim), ("vscode", a::vscode), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("btop", a::btop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("firefox", a::firefox), ("favnyr", a::favnyr), ("fastfetch", a::fastfetch), ("cursor", cursor_recolor)];
+            let steps: [(&str, Step); 21] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("vscode", a::vscode), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("btop", a::btop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("firefox", a::firefox), ("favnyr", a::favnyr), ("cursor", cursor_recolor)];
              // una programa no debe romper las demás
             for (name, step) in steps {
                 report(name, step(&cx, &p));
@@ -472,8 +465,9 @@ mod tests {
     }
 
     #[test]
-    fn neovim_is_in_the_recolor_app_catalog() {
-        assert!(APPS.contains(&"nvim"));
+    fn removed_app_integrations_are_not_in_the_recolor_catalog() {
+        assert!(!APPS.contains(&"nvim"));
+        assert!(!APPS.contains(&"fastfetch"));
         assert!(APPS.contains(&"vscode"));
     }
 }

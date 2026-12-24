@@ -269,6 +269,8 @@ fn palette(y: &Sty, args: &[&str]) -> i32 {
         Some(&"wallpaper") => {
             // Acento derivado del fondo (#26): la shell lo extrae al volver a leer los ajustes y lo recalcula con cada imagen nueva.
             s.wall_accent = true;
+            // el fondo deja de ser la fuente del acento: fuera la paleta .yaml/guardada
+            s.leave_yaml(true);
             if crate::config::write_atomic(&crate::config::settings_path(), &s.to_json()).is_err() {
                 return 1;
             }
@@ -287,6 +289,8 @@ fn palette(y: &Sty, args: &[&str]) -> i32 {
             }
             // Selección manual: el fondo ya no modifica la paleta.
             s.wall_accent = false;
+            // preset/acento manual: fuera la paleta .yaml/guardada para que el cambio se vea de verdad
+            s.leave_yaml(true);
             if crate::config::write_atomic(&crate::config::settings_path(), &s.to_json()).is_err() {
                 return 1;
             }

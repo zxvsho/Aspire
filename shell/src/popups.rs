@@ -82,7 +82,7 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
         "control" => crate::control::size(st),
         "bright" => crate::control::bright_size(st),
         "bt" => (380, 44 + 40 + if st.bt.msg.is_empty() { 0 } else { 24 } + if st.bt.powered { st.bt.devices.len().clamp(1, 8) as i32 * 34 } else { 30 } + 50),
-        "sys" => (440, 44 + 4 * 74 + 40 + 50),
+        "sys" => (440, 44 + (3 + st.sys.has_gpu as i32) * 74 + 40 + 50),
         "tray" => (300, 66 + tray_items(st).count().clamp(1, 12) as i32 * 32),
         // clima: cabecera, ahora, cinco días, línea sobre frescura; sin ciudad — pista
         "weather" => match crate::weather::ready(st) {
@@ -612,12 +612,12 @@ fn sys(ui: &mut Ui, st: &State, b: R) {
     let mut y = head(ui, b, "cpu", "система", &crate::tf!("работает {} ч {} мин", "up {} h {} min", "em execução há {} h {} min", up / 3600, up / 60 % 60));
     let mut rows: Vec<(&str, &str, String, &str)> = vec![
         ("cpu", "процессор", format!("{:.0}%", s.cpu * 100.0), "cpu"),
-        ("ram", "память", crate::tf!("{:.1} / {:.0} ГБ", "{:.1} / {:.0} GB", "{:.1} / {:.0} GB", s.mem_used, s.mem_total), "ram"),
+        ("ram", "память", ram_summary(s.mem_used, s.mem_total, s.swap_total, s.swap), "ram"),
         ("temp", "температура", format!("{:.0}°C", s.temp), "temp"),
     ];
     // Sin tarjeta no hay fila: nvidia-smi suelto en el sistema respondía 0 % para siempre.
     if s.has_gpu {
-        rows.push(("temp", "видеокарта", gpu_summary(s.has_gpu, s.gpu_sleep, s.gpu_load, s.gpu_temp, s.gpu_mhz), "gpu_load"));
+        rows.push(("screen", "видеокарта", gpu_summary(s.has_gpu, s.gpu_sleep, s.gpu_load, s.gpu_temp, s.gpu_mhz), "gpu_load"));
     }
     for (icon, label, val, src) in rows {
         ui.cv.icon(icon, b.x, y + 3, 2, t.red);
@@ -633,6 +633,16 @@ fn sys(ui: &mut Ui, st: &State, b: R) {
     ui.cv.gauge(R::new(b.x + 90, y + 4, b.w - 150, 12), 24, s.disk, t.red, t.surface.lerp(t.border, 0.3), 2);
     ui.text_right(PX, R::new(b.x, y, b.w, 20), &format!("{:.0}%", s.disk * 100.0), t.text);
     ui.button(R::new(b.x, b.bottom() - 28, b.w, 28), "процессы", "cpu", Tone::Plain, false, true, Act::SysMon);
+}
+
+/// RAM del panel: usada/total más el % de swap en uso cuando hay swap — sin él, un
+/// sistema con la RAM al 50 % pero paginando a disco parecía sano en esta fila.
+fn ram_summary(used: f64, total: f64, swap_total: f64, swap: f32) -> String {
+    let mut v = crate::tf!("{:.1} / {:.0} ГБ", "{:.1} / {:.0} GB", "{:.1} / {:.0} GB", used, total);
+    if swap_total > 0.0 {
+        v += &format!(" · swap {:.0}%", swap * 100.0);
+    }
+    v
 }
 
 fn gpu_summary(has_gpu: bool, sleeping: bool, load: f32, temp: f32, mhz: f32) -> String {
@@ -728,5 +738,13 @@ mod tests {
     #[test]
     fn gpu_summary_includes_usage_and_temperature_when_available() {
         assert_eq!(super::gpu_summary(true, false, 0.57, 62.0, 0.0), "57%  62°C");
+    }
+
+    #[test]
+    fn ram_summary_shows_swap_only_when_there_is_swap() {
+        let with_swap = super::ram_summary(3.6, 7.45, 3.8, 0.53);
+        assert!(with_swap.contains("swap 53%"), "{with_swap}");
+        let no_swap = super::ram_summary(3.6, 7.45, 0.0, 0.0);
+        assert!(!no_swap.contains("swap"), "{no_swap}");
     }
 }

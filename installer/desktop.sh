@@ -105,11 +105,10 @@ do_dotfiles() {
   # shell settings: palette, language and, when chosen, the panel look
   local lk=""
   ((LOOK_SET)) && lk="${LOOK_GLASS[$look]} ${LOOK_LIFT[$look]} ${LOOK_INNER[$look]} ${LOOK_DIM[$look]}"
-  local fe="" th=""
-  ((FETCH_SET)) && fe="${FETCH_ID[$fetch]}"
+  local th=""
   ((THEME_SET)) && th="${THEME_ID[$theme]}"
   "$BIN/aspire-shell" config seed palette="${PAL_ID[$pal]}" accent= lang="$L" \
-    fontUi="$([[ ${FONT_ID[$font]} == pixel ]] || echo sans)" ${fe:+fetchFull="$([[ $fe == full ]] && echo true || echo false)"} \
+    fontUi="$([[ ${FONT_ID[$font]} == pixel ]] || echo sans)" \
     ${th:+light="$([[ $th == light ]] && echo true || echo false)"} ${lk:+look="$lk"} || return 1
   # what to restyle (themeApps, the cursor): recolor below and every later run keep to it
   restyle_json || return 1

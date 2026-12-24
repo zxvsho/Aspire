@@ -126,6 +126,14 @@ pub fn install_tag(set: &Settings, want: &str) -> Result<String, String> {
     Ok(crate::tf!("установлено: {}", "installed: {}", "instalado: {}", i.latest))
 }
 
+fn install_flags(i: &Info) -> &'static [&'static str] {
+    if i.sig == "nokeys" { &["--update", "--from-source"] } else { &["--update"] }
+}
+
+fn allow_unsigned_prebuilt(i: &Info) -> bool {
+    i.sig == "off"
+}
+
 /// сборка и установка коммита i.target из своего клона; прежние бинари — в откат
 pub(crate) fn build_install(i: &Info) -> Result<(), String> {
     require_enabled()?;
@@ -154,8 +162,9 @@ pub(crate) fn build_install(i: &Info) -> Result<(), String> {
     progress(&crate::tf!("сборка и установка (несколько минут)", "build and install (a few minutes)", "compilar e instalar (alguns minutos)"));
     let mut ch = Command::new("bash")
         .arg(dir.join("install.sh"))
-        .arg("--update")
+        .args(install_flags(i))
         .env("ASPIRE_UPDATE", "1")
+        .env("ASPIRE_ALLOW_UNSIGNED_PREBUILT", if allow_unsigned_prebuilt(i) { "1" } else { "0" })
         .env("YAMI_UPDATE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -494,4 +503,23 @@ pub fn stamp(dir: &Path, components: &str) -> Result<(), String> {
     let components = if components.is_empty() { old.components } else { components.to_string() };
     save_json(&stamp_path(), &Stamp { version, commit, dirty, repo, components, date: now() });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{allow_unsigned_prebuilt, install_flags, Info};
+
+    #[test]
+    fn unsigned_policy_uses_release_binaries_and_only_allows_unsigned_assets_when_explicit() {
+        let unchecked = Info { sig: "off".into(), ..Default::default() };
+        let no_keys = Info { sig: "nokeys".into(), ..Default::default() };
+        let signed = Info { sig: "good:aspire-release".into(), ..Default::default() };
+
+        assert_eq!(install_flags(&unchecked), &["--update"]);
+        assert!(allow_unsigned_prebuilt(&unchecked));
+        assert_eq!(install_flags(&no_keys), &["--update", "--from-source"]);
+        assert!(!allow_unsigned_prebuilt(&no_keys));
+        assert_eq!(install_flags(&signed), &["--update"]);
+        assert!(!allow_unsigned_prebuilt(&signed));
+    }
 }

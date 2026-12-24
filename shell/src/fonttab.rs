@@ -150,7 +150,6 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
 pub fn terminal_tab(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
     let kitty = s.theme_enabled("kitty");
-    let fetch = s.theme_enabled("fastfetch");
     let mut y = title(ui, b.x, b.y, b.w, "kitty");
     let width = (b.w - 16) / 3;
     let modes = |ui: &mut Ui, y, options: [(&str, &'static str, bool); 3]| {
@@ -175,17 +174,6 @@ pub fn terminal_tab(ui: &mut Ui, st: &State, b: R) {
         }
         ui.toggle(R::new(b.x, terminal_y, b.w, 40), name, hint, s.theme_enabled(id), Act::SThemeApp(id));
         terminal_y += 46;
-    }
-    y = terminal_y;
-    y = title(ui, b.x, y + 8, b.w, "fastfetch");
-    modes(ui, y, [("свой конфиг", "fetch_own", !fetch), ("aspire · короткий", "fetch_mini", fetch && !s.fetch_full), ("aspire · с железом", "fetch_full", fetch && s.fetch_full)]);
-    if fetch {
-        y += 38;
-        if st.restyle.fetch.is_some() {
-            ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), "свой config.jsonc активен; открыть fastfetch aspire можно кнопкой ниже", ui.t.text_dim, 2);
-            y += 42;
-        }
-        ui.button(R::new(b.x, y, b.w, 28), "открыть fastfetch aspire", "play", Tone::Plain, false, crate::proc::have("fastfetch"), Act::SCycle("fetch_preview"));
     }
 }
 

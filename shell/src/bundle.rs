@@ -28,7 +28,7 @@ fn is_look(k: &str) -> bool {
     const EXACT: &[&str] = &[
         "accent", "palette", "tint", "light", "glass", "lift", "inner", "dim", "blurShell", "blurTerm", "animations", "animSpeed", "animClose", "reveal", "revealGrain", "scanlines", "iconTheme", "iconPixel", "iconTint", "cursor", "cursorSize",
         "preset", "corners", "radius", "shadow", "colors", "yamlColors", "useYaml", "anims", "themeGtk4", "kittyPixel",
-        "curtainStyle", "curtainCell", "cpuStyle", "tempStyle", "trayMode", "menuIcon", "clockDate", "clockSeconds", "taskWidth", "widgets", "widgetContrast", "fetchFull", "winGap", "winLeft", "winRight", "winTop", "winBottom", "winBorder", "winRadius",
+        "curtainStyle", "curtainCell", "cpuStyle", "tempStyle", "trayMode", "menuIcon", "clockDate", "clockSeconds", "taskWidth", "widgets", "widgetContrast", "winGap", "winLeft", "winRight", "winTop", "winBottom", "winBorder", "winRadius",
         "mediaViz", "mediaView", "workspaces",
     ];
     // barOutputs, dockPins, wallDir y wallSkwd contienen monitores, programas, directorios y servicios propios de esta máquina.
@@ -288,9 +288,12 @@ fn remove_stale_yaml_colors(set: &mut Map<String, Value>, incoming: &Map<String,
 }
 
 fn plan(b: &Value, theme_only: bool, yes: bool) -> Plan {
+    plan_with_settings(b, theme_only, yes, settings_value())
+}
+
+fn plan_with_settings(b: &Value, theme_only: bool, yes: bool, mut set: Map<String, Value>) -> Plan {
     let theme = theme_only || b["kind"] == "theme";
     let incoming = b["settings"].as_object().cloned().unwrap_or_default();
-    let mut set = settings_value();
     let mut changed = vec![];
     remove_stale_yaml_colors(&mut set, &incoming);
     // Al aplicar un tema guardado que no active YAML, desactiva el modo YAML previo
@@ -910,6 +913,32 @@ mod tests {
         let bundle = serde_json::json!({"kind":"theme","settings":{"wallAccent":true}});
         let plan = super::plan(&bundle, false, false);
         assert_eq!(plan.set.get("wallAccent"), Some(&serde_json::Value::Bool(false)));
+    }
+
+    #[test]
+    fn applying_non_yaml_theme_replaces_active_yaml_colors() {
+        let existing = serde_json::Map::from_iter([
+            ("useYaml".into(), serde_json::json!(true)),
+            ("yamlColors".into(), serde_json::json!({"accent": "#fb4934", "bright": "#fb4934"})),
+            ("colors".into(), serde_json::json!({"accent": "#fb4934", "bright": "#fb4934", "custom": "#123456"})),
+        ]);
+        let bundle = serde_json::json!({
+            "kind": "theme",
+            "settings": {
+                "useYaml": false,
+                "palette": "sakura",
+                "accent": "#d9577c",
+                "colors": {"accent": "#d9577c", "bg": "#00172e"}
+            }
+        });
+
+        let plan = super::plan_with_settings(&bundle, false, false, existing);
+
+        assert_eq!(plan.set["useYaml"], false);
+        assert_eq!(plan.set["palette"], "sakura");
+        assert_eq!(plan.set["accent"], "#d9577c");
+        assert_eq!(plan.set["colors"]["accent"], "#d9577c");
+        assert!(plan.set.get("yamlColors").is_none());
     }
 
     #[test]

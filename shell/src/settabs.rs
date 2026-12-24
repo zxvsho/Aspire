@@ -156,11 +156,11 @@ fn template_installed(file: &str) -> bool {
 fn app_category(id: &str) -> &'static str {
     match id {
         "kitty" | "foot" | "alacritty" | "ghostty" | "wezterm" | "tmux" => "терминалы",
-        "nvim" | "helix" | "zed" | "vscode" => "редакторы",
+        "helix" | "zed" | "vscode" => "редакторы",
         "firefox" => "браузеры",
         "vesktop" | "equibop" => "мессенджеры",
         "favnyr" | "yazi" | "zathura" => "файлы и документы",
-        "btop" | "fastfetch" | "starship" | "cava" | "mangohud" => "система",
+        "btop" | "starship" | "cava" | "mangohud" => "система",
         "gtk" | "qt" => "интерфейс",
         "fuzzel" => "запуск программ",
         _ => "прочее",

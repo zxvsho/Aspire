@@ -6,6 +6,7 @@
 # shellcheck shell=bash
 
 plan_apps() {
+  on core && add "aspire-fastfetch: use your config.jsonc and sea.gif" do_aspire_fastfetch
   if ! on shot && may_drop && app_here aspire-shot; then add "$(t "скриншоты: убрать Aspire Shot (не выбран)" "screenshots: remove Aspire Shot (not chosen)" "capturas: remover o Aspire Shot (não escolhido)")" drop_app aspire-shot; fi
   # Aspire Agents are part of the shell: their portal and D-Bus files go with it.
   on core && add "$(t "службы шелла: пароли, показ экрана, флешки" "the shell's services: passwords, screen sharing, drives" "serviços do shell: senhas, compartilhar a tela, pendrives")" do_agents
@@ -17,6 +18,25 @@ plan_apps() {
   elif may_drop && app_here aspire-play; then add "$(t "плеер: убрать Aspire Play (не выбран)" "player: remove Aspire Play (not chosen)" "player: remover Aspire Play (não escolhido)")" drop_app aspire-play; fi
   return 0
 }
+
+do_aspire_fastfetch() {
+  local target="$BIN/aspire-fastfetch" asset="$CFG/aspire-shell/fastfetch/sea.gif" first
+  if [[ -e $target ]] && ! grep -q '^# ASPIRE: user-config Fastfetch launcher$' "$target" 2>/dev/null; then
+    note "Keeping your existing launcher at $target"
+    return 0
+  fi
+  install -Dm755 "$ROOT/config/fastfetch/aspire-fastfetch" "$target" || return 1
+  if [[ ! -e $asset ]]; then
+    install -Dm644 "$ROOT/config/fastfetch/sea.gif" "$asset" || return 1
+  elif ! cmp -s "$ROOT/config/fastfetch/sea.gif" "$asset"; then
+    note "Keeping your existing Fastfetch logo at $asset"
+  fi
+  if [[ -f $CFG/fastfetch/aspire.jsonc ]]; then
+    IFS= read -r first <"$CFG/fastfetch/aspire.jsonc" || true
+    [[ $first == '// ASPIRE: пишет aspire-shell recolor по палитре шелла' ]] && rm -f -- "$CFG/fastfetch/aspire.jsonc"
+  fi
+}
+
 # unticked modules go only when someone chose: a base install over an old one removes nothing
 may_drop() { ((UPDATE || FULL || APPLY)); }
 app_here() { [[ -e $BIN/$1 || -e ${XDG_DATA_HOME:-$HOME/.local/share}/applications/$1.desktop ]]; }

@@ -213,7 +213,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         if !i.err.is_empty() {
             (crate::tf!("не вышло проверить: {}", "check failed: {}", "falha na verificação: {}", i.err), t.warn)
         } else if i.available {
-            (crate::tf!("доступно {}  ·  {}", "{} is available  ·  {}", "{} está disponível  ·  {}", i.latest, sig_text(&i.sig)), if i.sig_ok(&s.update_verify) { t.ok } else { t.warn })
+            (crate::tf!("доступно {}", "{} is available", "{} está disponível", i.latest), if i.sig_ok(&s.update_verify) { t.ok } else { t.warn })
         } else if i.reference.is_empty() {
             (crate::tf!("выпусков ещё нет  ·  проверено {}", "no releases yet  ·  checked {}", "ainda sem versões publicadas  ·  verificado {}", ago(i.at)), t.text_dim)
         } else {

@@ -1,7 +1,7 @@
 // Resultado de la recoloración de programas y plantillas propias (#27). `aspire-shell recolor` lo escribe en
 // ~/.local/state/aspire-shell/restyle.json: la plantilla está registrada, cambiada a mano (no se sobrescribe), con un error tipográfico en
-// {{color}}, sin la línea aspire-output, con una ruta fuera de las carpetas permitidas; fastfetch con su config.jsonc,
-// starship con su paleta. La shell lo muestra en configuración → color → programas, aspire templates —
+// {{color}}, sin la línea aspire-output, con una ruta fuera de las carpetas permitidas; starship con su paleta.
+// La shell lo muestra en configuración → color → programas, aspire templates —
 // en el terminal. La carpeta de plantillas la compara la shell cada 5 s: si cambió — recolor --templates.
 
 use crate::app::*;
@@ -19,8 +19,6 @@ pub struct Tpl {
 
 #[derive(Clone, Default)]
 pub struct Status {
-    /// fastfetch: su config.jsonc no tocado, nuestro aspecto — en este archivo
-    pub fetch: Option<String>,
     /// starship: elegida su paleta (no aspire)
     pub starship: Option<String>,
     pub tpls: Vec<Tpl>,
@@ -33,7 +31,6 @@ pub fn load() -> Status {
     let s = |v: &serde_json::Value| v.as_str().unwrap_or("").chars().take(200).collect::<String>();
     let keys = |v: &serde_json::Value| v.as_array().map(|k| k.iter().filter_map(|x| x.as_str().map(|x| x.chars().take(40).collect())).take(8).collect()).unwrap_or_default();
     Status {
-        fetch: v["apps"]["fastfetch"]["file"].as_str().map(String::from),
         starship: v["apps"]["starship"]["palette"].as_str().map(String::from),
         tpls: v["templates"].as_array().map(|a| a.iter().take(64).map(|r| Tpl { file: s(&r["file"]), output: s(&r["output"]), state: s(&r["state"]), keys: keys(&r["keys"]) }).collect()).unwrap_or_default(),
     }
@@ -73,12 +70,9 @@ pub fn note(t: &Tpl) -> String {
     }
 }
 
-/// notas a programas: su config de fastfetch, su paleta starship
+/// notas a programas: su paleta starship
 pub fn app_notes(s: &Status) -> Vec<String> {
     let mut v = Vec::new();
-    if let Some(f) = &s.fetch {
-        v.push(crate::tf!("fastfetch: твой config.jsonc не тронут, вид aspire — в {} (fastfetch -c {})", "fastfetch: your config.jsonc is kept, aspire's look is in {} (fastfetch -c {})", "fastfetch: seu config.jsonc foi mantido, o visual do aspire está em {} (fastfetch -c {})", f, f));
-    }
     if let Some(p) = &s.starship {
         v.push(crate::tf!("starship: выбрана твоя палитра «{}»; цвета aspire рядом — palette = \"aspire\"", "starship: your palette “{}” stays chosen; aspire's colours are next to it: palette = \"aspire\"", "starship: sua paleta “{}” continua escolhida; as cores do aspire estão ao lado: palette = \"aspire\"", p));
     }

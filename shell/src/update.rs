@@ -1,5 +1,5 @@
 // Updates and rollback are managed by Aspire Shell, from Settings or `aspire-shell update`.
-// The updater checks signed Aspire releases and can build the selected version without sudo.
+// The updater can verify signed Aspire releases and build the selected version without sudo.
 // It uses keys shipped with the installed binary and keeps rollback binaries under
 // ~/.local/lib/aspire-shell/prev; installation state lives under ~/.local/state/aspire-shell.
 
@@ -659,6 +659,14 @@ pub(crate) fn spawn_detached(what: &[&str]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn off_policy_allows_unsigned_releases() {
+        let update = super::Info { sig: "unsigned".into(), ..Default::default() };
+        assert!(update.sig_ok("off"));
+        assert!(!update.sig_ok("auto"));
+        assert!(!update.sig_ok("require"));
+    }
+
     #[cfg(feature = "package-managed")]
     #[test]
     fn package_manager_owns_updates() {

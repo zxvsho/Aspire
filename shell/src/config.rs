@@ -376,8 +376,6 @@ pub struct Settings {
     pub binds: std::collections::BTreeMap<String, String>,
     /// propios comandos en combinaciones (spawn-sh)
     pub custom_binds: Vec<crate::keys::Custom>,
-    /// fastfetch con hardware (CPU, GPU, RAM, disco, pantalla); si no — corto
-    pub fetch_full: bool,
     /// distribuciones xkb separadas por comas («us,ru»); vacío — por idiomas del sistema (keys::auto_layout)
     pub kb_layout: String,
     /// cambio de distribución: opción xkb (grp:alt_shift_toggle) o vacío — sin combinación
@@ -500,9 +498,7 @@ pub const THEME_APPS: &[(&str, &str, &str)] = &[
     ("gtk", "GTK", "тема, шрифт, тёмная или светлая"),
     ("qt", "Qt и KDE", "qt6ct, kdeglobals"),
     ("kitty", "kitty", "строка include в kitty.conf"),
-    ("nvim", "Neovim", "colorscheme aspire-shell"),
     ("vscode", "VS Code", "theme extension for Code, VSCodium, Cursor and Windsurf"),
-    ("fastfetch", "fastfetch", "свой конфиг с логотипом"),
     ("btop", "btop", "тема aspire"),
     ("firefox", "Firefox", "меню: userChrome.css"),
     ("mangohud", "MangoHud", "только наш конфиг"),
@@ -695,7 +691,6 @@ impl Default for Settings {
             widget_contrast: true,
             binds: Default::default(),
             custom_binds: vec![],
-            fetch_full: false,
             kb_layout: String::new(),
             kb_switch: "grp:alt_shift_toggle".into(),
             game_fullscreen: false,
@@ -730,7 +725,7 @@ impl Default for Settings {
             update_check: true,
             update_every: 6,
             update_channel: "release".into(),
-            update_verify: "auto".into(),
+            update_verify: "off".into(),
             update_repo: String::new(),
         }
     }
@@ -936,6 +931,24 @@ impl Settings {
                 }
             }
             a.speed = if a.speed.is_finite() { a.speed.clamp(0.25, 3.0) } else { 1.0 };
+        }
+    }
+
+    /// La paleta pasa al sistema del shell: fuera los colores del tema .yaml
+    /// (con clear_all también cualquier override de colores guardados: manda el control pulsado,
+    /// si no, preset/acento/fondo no se ven porque la paleta anterior los tapa)
+    pub fn leave_yaml(&mut self, clear_all: bool) {
+        if self.use_yaml {
+            self.use_yaml = false;
+            let keys: Vec<String> = self.yaml_colors.keys().cloned().collect();
+            for k in keys {
+                self.colors.remove(&k);
+            }
+        } else {
+            self.sync_yaml_colors();
+        }
+        if clear_all {
+            self.colors.clear();
         }
     }
 
@@ -1146,12 +1159,12 @@ impl Settings {
     fn migrate_theme_apps(&mut self, raw: &str) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else { return };
         if let Some(old) = v.get("themeApps").and_then(|x| x.as_array()) {
-            let had_all_previous = THEME_APPS.iter().filter(|(id, _, _)| !matches!(*id, "nvim" | "favnyr" | "vscode")).all(|(id, _, _)| old.iter().any(|x| x.as_str() == Some(id)));
+            let had_all_previous = THEME_APPS.iter().filter(|(id, _, _)| !matches!(*id, "favnyr" | "vscode")).all(|(id, _, _)| old.iter().any(|x| x.as_str() == Some(id)));
             if had_all_previous {
-                self.theme_apps.push("nvim".into());
                 self.theme_apps.push("vscode".into());
             }
             self.theme_apps.retain(|app| app != "rio");
+            self.theme_apps.retain(|app| !matches!(app.as_str(), "nvim" | "fastfetch"));
             return;
         }
         if v.get("themeApps").is_some() {
@@ -1331,6 +1344,11 @@ mod tests {
     }
 
     #[test]
+    fn update_signature_checks_are_off_by_default() {
+        assert_eq!(Settings::default().update_verify, "off");
+    }
+
+    #[test]
     fn desktop_clock_widget_is_not_enabled_by_default() {
         assert!(!Settings::default().widgets.iter().any(|w| w.kind == "clock" && w.on));
     }
@@ -1443,13 +1461,15 @@ mod tests {
     }
 
     #[test]
-    fn existing_full_theme_selection_adds_neovim() {
+    fn existing_theme_selection_drops_removed_fastfetch_and_neovim_integrations() {
         let old = r#"{"themeApps":["gtk","qt","kitty","fastfetch","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
         let migrated = Settings::from_text(old);
-        assert!(migrated.theme_enabled("nvim"));
+        assert!(!migrated.theme_enabled("fastfetch"));
+        assert!(!migrated.theme_enabled("nvim"));
         assert!(migrated.theme_enabled("vscode"));
         let opted_out = r#"{"themeApps":["qt","kitty","fastfetch","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
         let opted_out = Settings::from_text(opted_out);
+        assert!(!opted_out.theme_enabled("fastfetch"));
         assert!(!opted_out.theme_enabled("nvim"));
         assert!(!opted_out.theme_enabled("vscode"));
     }

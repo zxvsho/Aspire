@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# ASPIRE: user-config Fastfetch launcher
+set -euo pipefail
+
+command -v fastfetch >/dev/null 2>&1 || { printf '%s\n' 'aspire-fastfetch: fastfetch is not installed' >&2; exit 127; }
+
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+config="$config_home/fastfetch/config.jsonc"
+logo="$config_home/fastfetch/sea.gif"
+[[ -r $logo ]] || logo="$config_home/aspire-shell/fastfetch/sea.gif"
+
+args=()
+[[ -r $config ]] && args+=(--config "$config")
+if [[ -r $logo ]]; then
+  args+=(--logo-type auto --logo "$logo")
+fi
+
+exec fastfetch "${args[@]}" "$@"
