@@ -7,7 +7,7 @@ use crate::app::App;
 /// curl to external services: HTTPS only, bounded by time and response size; identifies Aspire in User-Agent.
 pub fn curl(secs: u32, max: u64) -> std::process::Command {
     let mut c = std::process::Command::new("curl");
-    let ua = concat!("AspireShell/", env!("CARGO_PKG_VERSION"), " (https://github.com/zxvsho/aspire-shell)");
+    let ua = concat!("AspireShell/", env!("CARGO_PKG_VERSION"), " (https://github.com/zxvsho/Aspire)");
     c.args(["-q", "-s", "--proto", "=https", "--proto-redir", "=https", "-A", ua, "--max-time", &secs.to_string(), "--max-filesize", &max.to_string()]);
     c
 }

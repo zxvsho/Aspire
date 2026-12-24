@@ -26,7 +26,7 @@
 ## Identidad, aplicaciones y preferencias
 
 - Usa Aspire como marca, nombres de binarios y comandos `aspire-*`. El panel «Acerca de» muestra la marca Aspire; mantén los créditos y avisos legales de Yami en `README`/`LICENSE` donde correspondan.
-- Las actualizaciones deben consultar las Releases de `zxvsho/aspire-shell`, no instalar actualizaciones de Yami.
+- Las actualizaciones deben consultar las Releases de `zxvsho/Aspire`, no instalar actualizaciones de Yami.
 - Usa `aspire-logo.lua` de las configuraciones Aspire como identidad gráfica, adaptándolo si el formato o destino lo requiere.
 - Kitty sigue siendo la terminal predeterminada; Foot, Alacritty y Ghostty también aparecen en Ajustes cuando están instalados o configurados y pueden usar la paleta de Aspire Shell. Rio ya no es una terminal compatible ni aparece en sus categorías.
 - Instala Oh My Posh y aplica el tema `config/zsh/tema_dinamico.omp.json` a la shell detectada (Bash o Zsh); usa Zsh cuando el usuario elija la configuración/login shell de Zsh. Conserva la configuración existente de Fastfetch y usa `aspire-fastfetch` para aplicar `sea.gif` al ejecutar el perfil propio.

@@ -273,9 +273,7 @@ fn cube(ui: &mut Ui, st: &State, c: &WsCfg, s: &Slot, r: R, vert: bool, live: bo
         }
         if c.style != "dot" || !lk.active {
             let (l, face) = label(c, s);
-            let col = if lk.active && c.style == "badge" {
-                t.bg
-            } else if lk.active && c.style == "box" {
+            let col = if lk.active && (c.style == "badge" || c.style == "box") {
                 t.bg
             } else if lk.active && c.style != "line" {
                 on_acc

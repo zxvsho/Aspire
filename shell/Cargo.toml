@@ -1,6 +1,6 @@
 [package]
 name = "aspire-shell"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "A Wayland desktop shell for MangoWM"
 readme = "../README.md"

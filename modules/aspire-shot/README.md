@@ -2,7 +2,7 @@
 
 A screenshot tool for Wayland: the screen freezes, you select, mark up, copy or save, read the text
 or a QR code off it. Area and screen capture work with Wayland compositors that provide layer-shell
-and screencopy; selecting a window uses MangoWM's IPC. Part of the [Aspire Shell](https://github.com/zxvsho/aspire-shell),
+and screencopy; selecting a window uses MangoWM's IPC. Part of the [Aspire Shell](https://github.com/zxvsho/Aspire),
 and works on its own without the shell.
 
 | neutral look (`plain`) | pixel look (`aspire`) |
@@ -26,7 +26,7 @@ and works on its own without the shell.
 **One file** (x86_64, glibc 2.34 or newer) and `grim` and `wl-clipboard` from your distribution:
 
 ```sh
-curl -LO https://github.com/zxvsho/aspire-shell/releases/latest/download/aspire-shot
+curl -LO https://github.com/zxvsho/Aspire/releases/latest/download/aspire-shot
 chmod +x aspire-shot
 ./aspire-shot install
 ```
@@ -34,9 +34,9 @@ chmod +x aspire-shot
 No Rust and no root. `install` asks the language and the look, lists what it will change and writes
 into `~/.local` only after your yes (`--yes` takes the defaults).
 
-**From source** (Rust 1.89 or newer): `git clone https://github.com/zxvsho/aspire-shell`, then
+**From source** (Rust 1.89 or newer): `git clone https://github.com/zxvsho/Aspire`, then
 `cargo build --release --locked` and `target/release/aspire-shot install`. The drawing library,
-aspire-px, comes with the build from the [Aspire Shell](https://github.com/zxvsho/aspire-shell) repository.
+aspire-px, comes with the build from the [Aspire Shell](https://github.com/zxvsho/Aspire) repository.
 
 `aspire-shot deps` lists what it uses: grim and wl-clipboard; optional tesseract with the `eng` and
 `rus` data (text), zbar (QR), aspire-files or zenity («save as»). `aspire-shot uninstall` takes

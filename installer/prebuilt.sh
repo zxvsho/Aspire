@@ -9,7 +9,7 @@ PREBUILT=0 PREBUILT_DIR="" PREBUILT_ASSET=""
 # the newest glibc the archive asks for
 GLIBC_NEED=2.34
 
-prebuilt_where() { printf '%s' "${PREBUILT_FROM:-${ASPIRE_PREBUILT_URL:-https://github.com/zxvsho/aspire-shell/releases/download/v$(cat "$ROOT/VERSION")}}"; }
+prebuilt_where() { printf '%s' "${PREBUILT_FROM:-${ASPIRE_PREBUILT_URL:-https://github.com/zxvsho/Aspire/releases/download/v$(cat "$ROOT/VERSION")}}"; }
 glibc_ok() {
   local v
   v="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
@@ -41,7 +41,7 @@ allow_unsigned_prebuilt() {
   fi
   local policy
   policy="$(json_field "$SET_JSON" updateVerify 2>/dev/null || true)"
-  [[ ${policy:-off} == off ]]
+  [[ ${policy:-auto} == off ]]
 }
 # decided before anything else: the package list depends on it (no compiler when nothing is compiled)
 prebuilt_init() {

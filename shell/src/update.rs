@@ -39,7 +39,7 @@ pub(crate) fn tag_ref(tag: &str) -> String {
     format!("refs/tags/{tag}")
 }
 /// откуда ставит установщик по умолчанию; свой адрес — updateRepo
-pub const REPO: &str = "https://github.com/zxvsho/aspire-shell.git";
+pub const REPO: &str = "https://github.com/zxvsho/Aspire.git";
 const NOTE_ID: u32 = 9_400_001;
 
 /// Updates are disabled for package-managed installs, detected by the feature or marker file.

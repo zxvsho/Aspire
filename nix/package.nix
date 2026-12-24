@@ -25,7 +25,7 @@ let
       wayland
     ];
     meta = {
-      homepage = "https://github.com/zxvsho/aspire-shell";
+      homepage = "https://github.com/zxvsho/Aspire";
       license = lib.licenses.mit;
       platforms = lib.platforms.linux;
       description = "Lightweight pixel-art desktop shell for MangoWM";

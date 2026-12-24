@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ASPIRE: a MangoWM-only install. One command, from anywhere, as yourself (not root):
 #
-#   curl -fsSL https://raw.githubusercontent.com/zxvsho/aspire-shell/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/zxvsho/Aspire/main/install.sh | bash
 #
 # It installs MangoWM when needed, Aspire Shell and what the desktop cannot start without. Files, View, Play and Shot
 # are separate optional apps; a separate Extras choice adds htop, Yazi, TUI tools and Chromium.
@@ -41,7 +41,7 @@ declare +x ROOT_ASKPASS="${SUDO_ASKPASS:-}"
 unset SUDO_ASKPASS
 
 # ── bootstrap: started outside the repo (curl | bash) — fetch it and run from there ──
-ASPIRE_REPO="${ASPIRE_REPO:-${YAMI_REPO:-https://github.com/zxvsho/aspire-shell.git}}"
+ASPIRE_REPO="${ASPIRE_REPO:-${YAMI_REPO:-https://github.com/zxvsho/Aspire.git}}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
 if [[ ! -f $ROOT/shell/Cargo.toml || ! -f $ROOT/installer/ui.sh ]]; then
   SRC_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aspire-shell/src"

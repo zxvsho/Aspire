@@ -6,12 +6,12 @@
 
 A pixel-art desktop shell for Wayland, built for MangoWM.
 
-[Repository](https://github.com/zxvsho/aspire-shell) · [Yami upstream](https://github.com/Trendorin/yami) · [License](LICENSE)
+[Repository](https://github.com/zxvsho/Aspire) · [Yami upstream](https://github.com/Trendorin/yami) · [License](LICENSE)
 
 </div>
 
 
-> **Development status:** Version 1.0.0 is the first independent Aspire Shell version. The GitHub Release and prebuilt binaries are not published yet; validate the installer, package builds, and a live MangoWM session before general use.
+> **Version 1.1.0:** the release ships signed, ready-to-use binaries — the installer and the updater download them from GitHub Releases and verify the signature instead of compiling.
 
 ### ▚ What it is
 
@@ -34,7 +34,7 @@ Aspire Shell is an independent project built by adapting the existing Yami Shell
 - No browser engine and no background interpreter: the shell paints in-process and the helpers (`recolor`, screenshots, file dialogs) run on demand and exit.
 - Fresh settings use Aspire's bundled Retro 82 wallpaper; choose another image or turn off `wallEngine` to hand the background to an animated wallpaper app.
 - The wallpaper is decoded in a worker thread and handed over ready to draw; turning `wallEngine` off releases the decoded image.
-- Measured on this development snapshot: the shell keeps around 50 MiB RSS (~46 MiB PSS) and Aspire Agents around 42 MiB RSS (~38 MiB PSS); short samples did not show steady growth.
+- Measured on this development snapshot: the shell's real memory footprint is about 10 MiB of proportional memory (PSS), around 11 MiB including its two helpers (`playerctl` and `pactl`). The gross RSS sum is around 21 MiB, but it double-counts shared pages and overstates the physical total; MangoWM and other desktop components are not included. Short samples did not show steady growth.
 
 ### ▚ Apps in the box
 
@@ -56,7 +56,7 @@ Optional system applications can be selected as a group: `htop`, `yazi`, `wiremi
 Run the interactive installer from any shell (Bash is invoked to run the Bash-based installer):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zxvsho/aspire-shell/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/zxvsho/Aspire/main/install.sh | bash
 ```
 
 Add `--dry-run` to preview the installation without changing anything, or `--main` to install the development branch.

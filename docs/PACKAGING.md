@@ -29,7 +29,7 @@ The flake has the package (Aspire Shell and its integrated modules), a NixOS mod
 
 ```nix
 {
-  inputs.aspire.url = "github:zxvsho/aspire-shell";
+  inputs.aspire.url = "github:zxvsho/Aspire";
   inputs.aspire.inputs.nixpkgs.follows = "nixpkgs";
 
   # NixOS

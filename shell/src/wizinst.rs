@@ -27,7 +27,7 @@ pub enum Ev {
 
 /// имя ссылки на наш бинарь: под ним sudo запускает нас как askpass
 const ASKPASS_NAME: &str = "aspire-askpass";
-const REPO: &str = "https://github.com/zxvsho/aspire-shell.git";
+const REPO: &str = "https://github.com/zxvsho/Aspire.git";
 
 /// sudo запустил нас, чтобы узнать пароль: true — это он и был, больше ничего делать не надо
 pub fn askpass() -> bool {

@@ -725,7 +725,7 @@ impl Default for Settings {
             update_check: true,
             update_every: 6,
             update_channel: "release".into(),
-            update_verify: "off".into(),
+            update_verify: "auto".into(),
             update_repo: String::new(),
         }
     }
@@ -1344,8 +1344,8 @@ mod tests {
     }
 
     #[test]
-    fn update_signature_checks_are_off_by_default() {
-        assert_eq!(Settings::default().update_verify, "off");
+    fn update_signature_checks_are_on_by_default() {
+        assert_eq!(Settings::default().update_verify, "auto");
     }
 
     #[test]

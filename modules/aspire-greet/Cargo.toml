@@ -1,6 +1,6 @@
 [package]
 name = "aspire-greet"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "MangoWM login screen for Aspire Shell"
 license = "GPL-3.0-only"

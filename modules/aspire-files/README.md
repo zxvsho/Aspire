@@ -2,7 +2,7 @@
 
 A file manager for Wayland that is also the file dialog of every app. Its own renderer, no toolkit:
 one binary of a few megabytes, about ten megabytes of memory, open in a blink. Part of the
-[Aspire Shell](https://github.com/zxvsho/aspire-shell) shell, and works on its own on any Wayland compositor
+[Aspire Shell](https://github.com/zxvsho/Aspire) shell, and works on its own on any Wayland compositor
 (MangoWM, Sway, river, KDE, GNOME): no shell needed.
 
 | neutral look (`plain`) | pixel look (`aspire`) |
@@ -24,7 +24,7 @@ one binary of a few megabytes, about ten megabytes of memory, open in a blink. P
 **One file** (x86_64, glibc 2.34 or newer: every distribution of the last years):
 
 ```sh
-curl -LO https://github.com/zxvsho/aspire-shell/releases/latest/download/aspire-files
+curl -LO https://github.com/zxvsho/Aspire/releases/latest/download/aspire-files
 chmod +x aspire-files
 ./aspire-files install
 ```
@@ -37,13 +37,13 @@ what it will change and writes into `~/.local` only after your yes. `--yes` take
 **From source** (Rust 1.89 or newer):
 
 ```sh
-git clone https://github.com/zxvsho/aspire-shell
+git clone https://github.com/zxvsho/Aspire
 cd aspire-files
 cargo build --release --locked
 target/release/aspire-files install
 ```
 
-The drawing library, aspire-px, comes with the build from the [Aspire Shell](https://github.com/zxvsho/aspire-shell)
+The drawing library, aspire-px, comes with the build from the [Aspire Shell](https://github.com/zxvsho/Aspire)
 repository at the tag `Cargo.toml` names.
 
 `aspire-files deps` lists what it uses from the system: wayland and libxkbcommon; optional

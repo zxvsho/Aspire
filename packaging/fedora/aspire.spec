@@ -4,12 +4,12 @@
 %global __brp_strip %{nil}
 
 Name:           aspire
-Version:        1.0.0
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Lightweight pixel-art desktop shell for Wayland (MangoWM, sway, wlroots)
 License:        MIT
-URL:            https://github.com/zxvsho/aspire-shell
-Source0:        https://github.com/zxvsho/aspire-shell/releases/download/v%{version}/aspire-%{version}-x86_64-linux.tar.gz
+URL:            https://github.com/zxvsho/Aspire
+Source0:        https://github.com/zxvsho/Aspire/releases/download/v%{version}/aspire-%{version}-x86_64-linux.tar.gz
 ExclusiveArch:  x86_64
 
 %description

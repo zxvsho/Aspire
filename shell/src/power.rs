@@ -35,17 +35,6 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn power_menu_keeps_original_order_and_starts_on_lock() {
-        assert_eq!(ACTIONS.iter().map(|action| action.3).collect::<Vec<_>>(), ["lock", "sleep", "logout", "reboot", "poweroff"]);
-        assert_eq!(DEFAULT_SELECTION, 0);
-    }
-}
-
 impl App {
     pub fn power_do(&mut self, i: usize) {
         self.close_modal();
@@ -74,5 +63,16 @@ impl App {
             }
         }
         self.dirty(&SKind::Modal);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_menu_keeps_original_order_and_starts_on_lock() {
+        assert_eq!(ACTIONS.iter().map(|action| action.3).collect::<Vec<_>>(), ["lock", "sleep", "logout", "reboot", "poweroff"]);
+        assert_eq!(DEFAULT_SELECTION, 0);
     }
 }

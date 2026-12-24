@@ -386,7 +386,7 @@ installer writes them to `~/.local/state/aspire-shell/packages-needed`; `aspire 
 |---|---|---|
 | `updateCheck`, `updateEvery` | `true`, `6` | check by itself at login and every N hours (only a check and a card: installing is your click) |
 | `updateChannel` | `"release"` | `release` (tags) or `main` (every commit) |
-| `updateVerify` | `"off"` | `off`: tags install without signature checks; matching release binaries may also be used without a signature (SHA-256 checked, not authenticated); `auto`: check against installed keys when available and require signed binaries; `require`: only matching signed tags and binaries install |
+| `updateVerify` | `"auto"` | `auto`: once the installed version has keys in `keys/allowed_signers`, only tags signed by them install, and ready binaries must carry a valid signature; `require`: never unsigned; `off`: no signature check (unsigned archives may be used, SHA-256 still checked but not authenticated) |
 | `updateRepo` | `""` | another repository URL; empty: where the install came from |
 
 ### Keys

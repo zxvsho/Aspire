@@ -42,7 +42,7 @@ summary_install() {
   fi
   if [[ $FAM == nixos ]]; then
     printf '\n  %s%s%s\n' "$T" "$(t "NixOS: система — через flake (docs/PACKAGING.md):" "NixOS: the system goes through the flake (docs/PACKAGING.md):" "NixOS: o sistema vai pelo flake (docs/PACKAGING.md):")" "$R"
-    note "inputs.aspire.url = \"github:zxvsho/aspire-shell\";"
+    note "inputs.aspire.url = \"github:zxvsho/Aspire\";"
     note "imports = [ aspire.nixosModules.default ];  programs.aspire.enable = true;"
   fi
 

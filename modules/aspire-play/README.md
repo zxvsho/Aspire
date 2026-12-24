@@ -2,7 +2,7 @@
 
 A video and music player for Wayland: its own window and controls, and everything about formats
 left to libmpv, loaded at start: every container and codec ffmpeg knows, hardware decoding,
-subtitles, audio tracks, streams by URL. Part of the [Aspire Shell](https://github.com/zxvsho/aspire-shell)
+subtitles, audio tracks, streams by URL. Part of the [Aspire Shell](https://github.com/zxvsho/Aspire)
 shell, and works on its own on any Wayland compositor: no shell needed.
 
 | neutral look (`plain`) | pixel look (`aspire`) |
@@ -22,7 +22,7 @@ shell, and works on its own on any Wayland compositor: no shell needed.
 **One file** (x86_64, glibc 2.34 or newer) and libmpv from your distribution (`mpv` or `libmpv`):
 
 ```sh
-curl -LO https://github.com/zxvsho/aspire-shell/releases/latest/download/aspire-play
+curl -LO https://github.com/zxvsho/Aspire/releases/latest/download/aspire-play
 chmod +x aspire-play
 ./aspire-play install
 ```
@@ -31,10 +31,10 @@ No Rust and no root. `install` asks the language, the look and whether video and
 in it by default, lists what it will change and writes into `~/.local` only after your yes (`--yes`
 takes the defaults, `--all` says yes to every question).
 
-**From source** (Rust 1.89 or newer): `git clone https://github.com/zxvsho/aspire-shell`, then
+**From source** (Rust 1.89 or newer): `git clone https://github.com/zxvsho/Aspire`, then
 `cargo build --release --locked` and `target/release/aspire-play install`. libmpv is not needed to
 build: it is opened at run time. The drawing library, aspire-px, comes with the build from the
-[Aspire Shell](https://github.com/zxvsho/aspire-shell) repository.
+[Aspire Shell](https://github.com/zxvsho/Aspire) repository.
 
 It needs wayland, libxkbcommon and libmpv (`aspire-play deps`); `aspire-play uninstall` takes
 everything back.

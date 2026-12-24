@@ -6,7 +6,7 @@ version = "1.0.0"
 edition = "2021"
 description = "Canvas, styles, fonts, theme and immediate-mode UI shared by Aspire Shell and its modules"
 license = "GPL-3.0-only"
-repository = "https://github.com/zxvsho/aspire-shell"
+repository = "https://github.com/zxvsho/Aspire"
 publish = false
 
 [features]

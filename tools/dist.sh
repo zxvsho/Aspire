@@ -182,7 +182,7 @@ make_deb() { # package, stage.sh target
       printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: Aspire Shell <zxvsho@users.noreply.github.com>\n' "$pkg" "$VER"
       printf 'Installed-Size: %s\nDepends: %s\n' "$(du -sk "$dir" | cut -f1)" "$deps"
       [[ -n $recommends ]] && printf 'Recommends: %s\n' "$recommends"
-      printf 'Section: x11\nPriority: optional\nHomepage: https://github.com/zxvsho/aspire-shell\nDescription: %s, part of the Aspire desktop shell for Wayland\n' "$pkg"
+      printf 'Section: x11\nPriority: optional\nHomepage: https://github.com/zxvsho/Aspire\nDescription: %s, part of the Aspire desktop shell for Wayland\n' "$pkg"
     } >"$ctl/control"
     (cd "$dir" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 md5sum) >"$ctl/md5sums"
     local ctl_files=(control md5sums)

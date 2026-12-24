@@ -4,8 +4,8 @@ EAPI=8
 inherit xdg
 
 DESCRIPTION="Lightweight pixel-art desktop shell for Wayland (MangoWM, sway, wlroots)"
-HOMEPAGE="https://github.com/zxvsho/aspire-shell"
-SRC_URI="https://github.com/zxvsho/aspire-shell/releases/download/v${PV}/aspire-${PV}-x86_64-linux.tar.gz"
+HOMEPAGE="https://github.com/zxvsho/Aspire"
+SRC_URI="https://github.com/zxvsho/Aspire/releases/download/v${PV}/aspire-${PV}-x86_64-linux.tar.gz"
 S="${WORKDIR}/aspire-${PV}-x86_64-linux"
 
 LICENSE="MIT OFL-1.1"

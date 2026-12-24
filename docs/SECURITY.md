@@ -4,14 +4,14 @@ What aspire trusts, what it exposes, and what was checked (audits of 2026-11-03,
 
 ## Reporting a vulnerability
 
-Please do not post it in public issues: send a [private report on GitHub](https://github.com/zxvsho/aspire-shell/security/advisories/new). Only the maintainer sees it, the answer comes there, and the details are published once the fix is released.
+Please do not post it in public issues: send a [private report on GitHub](https://github.com/zxvsho/Aspire/security/advisories/new). Only the maintainer sees it, the answer comes there, and the details are published once the fix is released.
 
 ## The repository
 
 - `main` and the `stats` branch cannot be rewritten or deleted, release tags `v*` cannot be moved or deleted (repository rules with no exceptions, the owner included): a release's tag keeps pointing at the commit that was signed.
 - CI runs with a read-only token and sees no secrets on pull requests; a first pull request from someone new runs no workflow until the maintainer approves it. Third-party CI steps are pinned to a commit; Dependabot bumps them and reports vulnerable crates.
 - Before a release `tools/audit.sh` checks the lock files of the workspace and of every module against the RustSec advisory database (`cargo audit`); Dependabot sees each repository alone.
-- This guards the repository. Update tag signatures are optional by default; see «Updates» for the trade-off and the separate check on ready binaries.
+- This guards the repository; what you install is still checked by the release signature (see «Updates»).
 
 ## Surfaces
 
@@ -66,7 +66,7 @@ Please do not post it in public issues: send a [private report on GitHub](https:
 - The updater works in its own clone (`~/.local/share/aspire-shell/src`), runs git without prompts
   (`GIT_TERMINAL_PROMPT=0`, hooks off) and with a stall timeout; tags are fetched without
   `--force`, so a tag rewritten on the server does not replace one already seen.
-- Tag signatures: `updateVerify` defaults to `off`, so unsigned release tags can be installed; someone who gains push access can publish code that the updater will build or unsigned binaries that it will install. Choose `auto` or `require` in settings → updates to enable checks. Those modes use the trusted keys in `keys/allowed_signers` from the installed version, built into the program itself, so they do not depend on what the updater's clone holds. A signature only
+- Tag signatures: `updateVerify` defaults to `auto`. Once the installed version holds keys in `keys/allowed_signers`, a release whose tag is unsigned or signed by another key is refused, so someone who gains push access cannot ship an update the updater will install; set `off` in settings → updates to accept unsigned tags. The trusted keys come from the installed version, built into the program itself, so they do not depend on what the updater's clone holds. A signature only
   counts with a matching principal (`gpg.minTrustLevel=fully`, and «No principal matched» is
   refused even where an old git would exit 0). Releases are cut
   with `tools/release.sh`, which signs every tag it makes (the shell's, each module's, aspire-px's) and
