@@ -2,8 +2,18 @@
 # shellcheck shell=bash
 
 plan_zsh() {
-  ((!UPDATE && !APPLY)) || return 0
   on core || return 0
+  if [[ ${ZSH_CONFIG:-auto} == 0 ]]; then
+    return 0
+  fi
+  if [[ ${ZSH_CONFIG:-auto} == auto ]] && ((UPDATE || APPLY)); then
+    # En actualización/aplicación solo sincroniza si el usuario ya usa la configuración de Aspire o responde sí.
+    if [[ -f $HOME/.zshrc ]] && grep -q '^# ASPIRE: managed shell defaults' "$HOME/.zshrc" 2>/dev/null; then
+      add "$(t "Конфигурация Zsh" "Zsh configuration" "Configuração do Zsh")" do_zsh_config
+      return 0
+    fi
+    return 0
+  fi
   add "$(t "Конфигурация Zsh" "Zsh configuration" "Configuração do Zsh")" do_zsh_config
   return 0
 }
@@ -36,6 +46,8 @@ do_oh_my_posh() {
   local shell=$1 install_script="$CACHE/oh-my-posh-install.sh" theme="$CFG/ohmyposh/aspire-dinamico.omp.json" rc init current saved
   mkdir -p "$BIN" "$CFG/ohmyposh" "$STATE" || return 1
   if ! command -v oh-my-posh >/dev/null 2>&1 && [[ ! -x $BIN/oh-my-posh ]]; then
+    # Script oficial de instalación de Oh My Posh para Linux: https://ohmyposh.dev/install.sh
+    say "$(t "Установка Oh My Posh (официальный скрипт Linux)" "Installing Oh My Posh (official Linux script)" "Instalando Oh My Posh (script oficial para Linux)")"
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fLsS https://ohmyposh.dev/install.sh -o "$install_script" || { rm -f -- "$install_script"; return 1; }
     bash "$install_script" -d "$BIN" || { rm -f -- "$install_script"; return 1; }
     rm -f -- "$install_script"
@@ -146,9 +158,36 @@ do_zsh_login() {
   say "$(t "Zsh выбран основной shell; прежний shell сохранён для отката" "Zsh is now the login shell; the previous shell was saved for rollback" "Zsh agora é o shell de login; o shell anterior foi salvo para restauração")"
 }
 
+# Pregunta interactiva opcional por la configuración de Zsh (y convertirlo en shell de inicio) si no se indicó por bandera.
+ask_zsh_choices() {
+  on core || return 0
+  ((!YES && !DRY)) || return 0
+  [[ -t 0 && -t 1 ]] || return 0
+  if [[ ${ZSH_CONFIG:-auto} == auto ]]; then
+    local ans=""
+    printf '\n%s [Y/n]: ' "$(t "Использовать конфигурацию Zsh от Aspire?" "Use Aspire's Zsh configuration?" "Usar a configuração Zsh do Aspire?")"
+    read -r ans || ans=""
+    case "${ans,,}" in
+      n|no|н|нет) ZSH_CONFIG=0 ;;
+      *) ZSH_CONFIG=1 ;;
+    esac
+  fi
+  if [[ ${ZSH_CONFIG:-0} == 1 && $ZSH_LOGIN == 0 ]] && command -v zsh >/dev/null 2>&1; then
+    local cur_sh
+    cur_sh="$(getent passwd "$(id -un)" 2>/dev/null | awk -F: '{print $7; exit}')"
+    if [[ ${cur_sh##*/} != zsh ]]; then
+      local ans=""
+      printf '%s [y/N]: ' "$(t "Сделать Zsh основным shell (chsh)?" "Set Zsh as your login shell (chsh)?" "Definir Zsh como shell de login (chsh)?")"
+      read -r ans || ans=""
+      case "${ans,,}" in
+        y|yes|s|si|sí|д|да) ZSH_LOGIN=1 ;;
+      esac
+    fi
+  fi
+}
+
 plan_zsh_login() {
-  # La shell de inicio es decisión del usuario: solo con --zsh-login, nunca por defecto.
-  # Al final del plan (plan_record): la configuración de Zsh ya está instalada cuando corre.
+  # La shell de inicio es decisión del usuario: solo con --zsh-login o respuesta interactiva, nunca por defecto.
   ((ZSH_LOGIN)) || return 0
   ((!UPDATE && !APPLY)) || return 0
   on core || return 0

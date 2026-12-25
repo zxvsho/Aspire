@@ -9,7 +9,9 @@ use crate::fsx::{self, Sort};
 use crate::gfx::{BoxStyle, C, R};
 use crate::mime::{self};
 use crate::picons::{self, Special};
+use crate::places::DevKind;
 use crate::ui::{Cur, Tone};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
     // ── ventanas-pregunta ────────────────────────────────────────────────────────────
@@ -39,6 +41,93 @@ pub(crate) fn dissolve_dlg(ui: &mut Ui, fm: &Fm, born: Instant, r: R) {
     if k < 1.0 {
         ui.cv.dissolve_rect(R::new(r.x, r.y, r.w + 6, r.h + 6), k, 2);
     }
+}
+
+struct MoveLocation {
+    name: String,
+    path: PathBuf,
+    special: Special,
+}
+
+fn move_locations(fm: &Fm) -> (Vec<MoveLocation>, Vec<MoveLocation>) {
+    move_locations_for(&fm.side, &fm.side_hidden, &fm.devs)
+}
+
+fn move_locations_for(
+    side: &[crate::places::Place],
+    side_hidden: &[crate::places::Place],
+    devs: &[crate::places::Dev],
+) -> (Vec<MoveLocation>, Vec<MoveLocation>) {
+    let mut seen = Vec::new();
+    let mut places = Vec::new();
+    for place in side.iter().chain(side_hidden) {
+        if place.trash() || seen.contains(&place.path) {
+            continue;
+        }
+        seen.push(place.path.clone());
+        places.push(MoveLocation {
+            name: if place.user { place.name.clone() } else { crate::i18n::tr(&place.name).to_string() },
+            path: place.path.clone(),
+            special: place.sp,
+        });
+    }
+
+    let mut devices = Vec::new();
+    for device in devs {
+        let Some(path) = device.mount.as_ref() else { continue };
+        if seen.contains(path) {
+            continue;
+        }
+        seen.push(path.clone());
+        let special = match device.kind {
+            DevKind::Disk if path == Path::new("/") => Special::Root,
+            DevKind::Disk if device.removable => Special::Usb,
+            DevKind::Disk => Special::Drive,
+            DevKind::Phone => Special::Phone,
+            DevKind::Camera => Special::Camera,
+            DevKind::Net => Special::Net,
+        };
+        devices.push(MoveLocation { name: device.title(), path: path.clone(), special });
+    }
+    (places, devices)
+}
+
+fn move_locations_content_height(fm: &Fm) -> i32 {
+    let (places, devices) = move_locations(fm);
+    52 + places.len() as i32 * 28 + devices.len() as i32 * 28
+}
+
+pub(crate) fn move_locations_max(fm: &Fm, dialog_h: i32) -> i32 {
+    (move_locations_content_height(fm) - (dialog_h - 150).max(0)).max(0)
+}
+
+fn move_location_row(ui: &mut Ui, location: &MoveLocation, current: &Path, row: R) {
+    let t = ui.t;
+    let active = location.path == current;
+    let hovered = ui.hover(row);
+    if active {
+        ui.cv.pxbox(row, &BoxStyle::new(t.blood, C(0)));
+    } else if hovered {
+        ui.cv.pxbox(row, &BoxStyle::new(t.surface_hi, C(0)));
+    }
+    picons::draw(
+        &mut ui.cv,
+        &t,
+        mime::Kind::Dir,
+        location.special,
+        row.x + 6,
+        row.y + 5,
+        1,
+        picons::Look { dim: false, link: false, selected: active },
+    );
+    raw(
+        ui,
+        PX,
+        R::new(row.x + 28, row.y, row.w - 34, row.h),
+        &location.name,
+        if active { t.text_hi } else { t.text },
+    );
+    ui.zone(row, Act::MoveDir(location.path.clone()), Cur::Pointer);
 }
 
 pub(crate) fn buttons(ui: &mut Ui, r: R, list: &[(&str, &'static str, Tone)]) {
@@ -198,35 +287,64 @@ pub(crate) fn dialog(ui: &mut Ui, fm: &Fm, d: &Dlg, born: Instant, w: i32, h: i3
             buttons(ui, r, &[("отмена", "cancel", Tone::Plain), ("открыть", "ok", Tone::Primary)]);
             dissolve_dlg(ui, fm, born, r);
         }
-        Dlg::MoveTo { srcs, dir, rows, scroll, err } => {
-            let r = dlg_frame(ui, fm, born, w, h, 520, (h - 80).min(440), "folder", "переместить в…");
+        Dlg::MoveTo { srcs, dir, rows, scroll, locations_scroll, err } => {
+            let r = dlg_frame(ui, fm, born, w, h, (w - 32).min(820), (h - 32).min(560), "folder", "переместить в…");
             let what = if srcs.len() == 1 { srcs[0].file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { crate::tf!("файлов: {}", "{} files", "{} arquivos", srcs.len()) };
             raw(ui, PX, R::new(r.x + 16, r.y + 44, r.w - 32, 20), &what, t.text_dim);
-            // destino actual, en color de acento
             let dest = fsx::pretty(dir);
             ui.text_in(PX, R::new(r.x + 16, r.y + 66, r.w - 32, 20), &dest, t.red);
-            let lr = R::new(r.x + 12, r.y + 94, r.w - 24, r.h - 94 - 92);
+
+            let sidebar = R::new(r.x + 12, r.y + 94, 198, r.h - 150);
+            let main = R::new(sidebar.right() + 10, sidebar.y, r.right() - sidebar.right() - 22, sidebar.h);
+            ui.cv.pxbox(sidebar, &BoxStyle::new(t.bg.alpha(0.45), t.border));
+            ui.cv.pxbox(main, &BoxStyle::new(t.bg.alpha(0.45), t.border));
+
+            let (places, devices) = move_locations(fm);
+            ui.cv.push_clip(sidebar);
+            let mut sy = sidebar.y - *locations_scroll;
+            ui.text_in(PX, R::new(sidebar.x + 8, sy, sidebar.w - 16, 22), crate::i18n::tr("места"), t.text_faint);
+            sy += 22;
+            for location in &places {
+                let row = R::new(sidebar.x + 3, sy, sidebar.w - 6, 26);
+                if row.bottom() >= sidebar.y && row.y <= sidebar.bottom() {
+                    move_location_row(ui, location, dir, row.inter(&sidebar));
+                }
+                sy += 28;
+            }
+            sy += 8;
+            ui.text_in(PX, R::new(sidebar.x + 8, sy, sidebar.w - 16, 22), crate::i18n::tr("устройства"), t.text_faint);
+            sy += 22;
+            for location in &devices {
+                let row = R::new(sidebar.x + 3, sy, sidebar.w - 6, 26);
+                if row.bottom() >= sidebar.y && row.y <= sidebar.bottom() {
+                    move_location_row(ui, location, dir, row.inter(&sidebar));
+                }
+                sy += 28;
+            }
+            ui.cv.pop_clip();
+
+            let lr = R::new(main.x + 6, main.y + 6, main.w - 12, main.h - 12);
             ui.cv.push_clip(lr);
             let parent = dir.parent().map(|p| p.to_path_buf());
-            let mut entries: Vec<(String, usize)> = Vec::new();
+            let mut entries: Vec<(String, PathBuf, bool)> = Vec::new();
             if let Some(p) = &parent {
-                entries.push((format!(".. {}", fsx::pretty(p)), 0));
+                entries.push((format!(".. {}", fsx::pretty(p)), p.clone(), true));
             }
-            for (i, row) in rows.iter().enumerate() {
+            for row in rows {
                 let name = row.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                entries.push((name, i + usize::from(parent.is_some())));
+                entries.push((name, row.clone(), false));
             }
             let rh = 28;
             let mut y = lr.y - *scroll;
-            for (label, n) in &entries {
+            for (label, path, is_parent) in &entries {
                 if y + rh >= lr.y && y <= lr.bottom() {
                     let rowrect = R::new(lr.x, y, lr.w, rh - 2);
                     if ui.hover(rowrect) {
                         ui.cv.pxbox(rowrect, &BoxStyle::new(t.surface_hi, C(0)));
                     }
-                    ui.cv.icon(if *n == 0 { "up" } else { "folder" }, rowrect.x + 8, rowrect.y + 6, 2, t.red);
+                    ui.cv.icon(if *is_parent { "up" } else { "folder" }, rowrect.x + 8, rowrect.y + 6, 2, t.red);
                     raw(ui, PX, R::new(rowrect.x + 32, rowrect.y, rowrect.w - 40, rowrect.h), label, t.text);
-                    ui.zone(rowrect.inter(&lr), Act::MoveDir(*n), Cur::Pointer);
+                    ui.zone(rowrect.inter(&lr), Act::MoveDir(path.clone()), Cur::Pointer);
                 }
                 y += rh;
             }
@@ -331,6 +449,41 @@ pub(crate) fn props(ui: &mut Ui, fm: &Fm, born: Instant, w: i32, h: i32, paths: 
     }
     buttons(ui, r, &[("закрыть", "cancel", Tone::Primary)]);
     dissolve_dlg(ui, fm, born, r);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::places::{Dev, Place};
+
+    #[test]
+    fn move_destinations_include_hidden_places_and_mounted_devices_once() {
+        let place = Place {
+            id: "backup".into(),
+            name: "Backup".into(),
+            path: PathBuf::from("/media/backup"),
+            sp: Special::Star,
+            user: true,
+        };
+        let usb = Dev {
+            label: "Backup".into(),
+            mount: Some(PathBuf::from("/media/backup")),
+            removable: true,
+            ..Dev::default()
+        };
+        let root = Dev { mount: Some(PathBuf::from("/")), ..Dev::default() };
+        let removable = Dev { mount: Some(PathBuf::from("/mnt/removable")), removable: true, ..Dev::default() };
+        let unmounted = Dev::default();
+
+        let (places, devices) = move_locations_for(&[], &[place], &[usb, root, removable, unmounted]);
+
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].path, PathBuf::from("/media/backup"));
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].path, PathBuf::from("/"));
+        assert_eq!(devices[0].special, Special::Root);
+        assert_eq!(devices[1].special, Special::Usb);
+    }
 }
 
 pub(crate) fn settings(ui: &mut Ui, fm: &Fm, born: Instant, w: i32, h: i32) {

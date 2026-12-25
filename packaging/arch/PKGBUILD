@@ -2,7 +2,7 @@
 # Updates and modules are the package manager's: stage.sh --managed leaves the mark the shell looks for.
 pkgbase=aspire-bin
 pkgname=(aspire-shell-bin aspire-files-bin aspire-view-bin aspire-play-bin aspire-shot-bin)
-pkgver=1.1.0
+pkgver=1.2.0
 pkgrel=1
 pkgdesc='Lightweight pixel-art desktop shell for Wayland (MangoWM, sway, wlroots)'
 arch=(x86_64)

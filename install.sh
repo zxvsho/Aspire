@@ -21,6 +21,7 @@
 #   --restyle LIST (all, none, or: gtk qt cursor kitty foot alacritty ghostty btop firefox mangohud cava starship)
 # Modules (with --full or --apply): files view play shot login games extras look
 #   --count is opt-in and requires ASPIRE_COUNT_URL to be set
+#   --zsh / --no-zsh  install or skip Aspire's Zsh configuration (.zshrc)
 #   --zsh-login also makes Zsh the login shell (chsh; the previous shell is restored on uninstall)
 #   --no-ID leaves one out, --ID takes it. --no-sudo: the home folder only, no packages.
 # Rarely needed: --no-monocraft, --no-count, --keep-build, --no-anim, --print-packages,
@@ -105,7 +106,7 @@ MONOCRAFT_SHA256="67f88ff9e7c6560f6cf60fb062fd353a72f62dc2654462950c65b63ed53d97
 
 # ── flags ───────────────────────────────────────────────────────────────────
 need_arg() { (($2 >= 2)) || { echo "$1: missing value (see --help)" >&2; exit 2; }; }
-FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=0 KEEP_BUILD=0 MONO="" PRINT_PKGS=0 FORCE=0 ZSH_LOGIN=0
+FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=0 KEEP_BUILD=0 MONO="" PRINT_PKGS=0 FORCE=0 ZSH_CONFIG=auto ZSH_LOGIN=0
 while (($#)); do
   case "$1" in
     -y | --yes) YES=1 ;;
@@ -130,7 +131,9 @@ while (($#)); do
     --keep-build) KEEP_BUILD=1 ;;
     --no-monocraft) MONO=0 ;;
     --monocraft) MONO=1 ;;
-    --zsh-login) ZSH_LOGIN=1 ;;
+    --zsh) ZSH_CONFIG=1 ;;
+    --no-zsh) ZSH_CONFIG=0 ;;
+    --zsh-login) ZSH_LOGIN=1; ZSH_CONFIG=1 ;;
     --no-zsh-login) ZSH_LOGIN=0 ;;
     --uninstall) UNINSTALL=1 ;;
     --force) FORCE=1 ;;
@@ -234,6 +237,7 @@ if ((UPDATE)); then
   plan_fetch    # modules.sh: each module's source, signature checked
   plan_build    # build.sh: the shell and the chosen apps
   plan_apps     # apps.sh: the modules' files (or out, when unticked)
+  plan_zsh      # zsh.sh: sync Aspire Zsh config if opted in or already managed
   plan_omp      # zsh.sh: Oh My Posh in the detected login shell
   plan_desktop  # desktop.sh: fonts, Mango config, everything from the palette
   plan_record   # desktop.sh: install record, packages-needed, counter, restart
@@ -252,6 +256,7 @@ if ((APPLY)); then
   plan_login
   plan_build
   plan_apps
+  plan_zsh
   plan_omp
   plan_apply_look
   plan_record
@@ -266,6 +271,7 @@ paint
 [[ -t 1 ]] && printf '\e[H\e[J'
 banner $((YES))
 root_begin      # root.sh: the password once
+ask_zsh_choices
 plan_snapshot   # backup.sh: only over an installed Aspire
 
 # Keep the shared root shell through packages and services only (run_steps, root.sh).

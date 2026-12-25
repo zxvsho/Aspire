@@ -203,7 +203,7 @@ pub struct Cx {
 
 /// programas que se pueden recolorear; hasta 2.7 la clave se llamaba appThemes y elegía solo tres super
 /// permanentes
-const APPS: [&str; 12] = ["gtk", "qt", "kitty", "vscode", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship"];
+const APPS: [&str; 13] = ["gtk", "qt", "kitty", "vscode", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship", "favnyr"];
 const OPT_IN_OLD: [&str; 3] = ["foot", "cava", "starship"];
 
 fn env_dir(k: &str, fallback: PathBuf) -> PathBuf {
@@ -425,7 +425,7 @@ pub fn run(args: &[String]) -> i32 {
              // hasta 3.0 la recoloración vivía en el script junto al estado
             let _ = std::fs::remove_file(cx.state.join("theme.py"));
             type Step = fn(&Cx, &P) -> Res;
-            let steps: [(&str, Step); 21] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("vscode", a::vscode), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("btop", a::btop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("firefox", a::firefox), ("favnyr", a::favnyr), ("cursor", cursor_recolor)];
+            let steps: [(&str, Step); 22] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("vscode", a::vscode), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("btop", a::btop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("firefox", a::firefox), ("favnyr", a::favnyr), ("cursor", cursor_recolor), ("neovim", a::neovim)];
              // una programa no debe romper las demás
             for (name, step) in steps {
                 report(name, step(&cx, &p));
@@ -469,5 +469,6 @@ mod tests {
         assert!(!APPS.contains(&"nvim"));
         assert!(!APPS.contains(&"fastfetch"));
         assert!(APPS.contains(&"vscode"));
+        assert!(APPS.contains(&"favnyr"));
     }
 }

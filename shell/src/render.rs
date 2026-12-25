@@ -65,7 +65,7 @@ impl App {
             self.surfs.insert(id, s);
             return;
         };
-        if s.pool.as_ref().map(|p| p.len() < need).unwrap_or(true) {
+        if s.pool.as_ref().map(|p| p.len() < need || (p.len() > need.saturating_mul(2) && p.len() > 256 * 1024)).unwrap_or(true) {
             s.pool = SlotPool::new(need, &self.shm).ok();
         }
         let Some(pool) = s.pool.as_mut() else {

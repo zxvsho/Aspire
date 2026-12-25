@@ -190,6 +190,36 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     y += 46;
     ui.toggle(R::new(b.x, y, half, 40), "касание — щелчок", "лёгкое касание тачпада", s.touchpad_tap, Act::SBool("touchpad_tap"));
     ui.toggle(R::new(b.x + half + 12, y, half, 40), "естественная прокрутка", "тачпад листает, как телефон", s.touchpad_natural, Act::SBool("touchpad_natural"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("warp cursor", "Warp cursor", "Mover cursor"), &crate::tf!("warp_cursor", "warp_cursor", "warp_cursor"), s.mango_warp_cursor, Act::Comp("warp_cursor"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("focus on activate", "Focus on activate", "Foco ao ativar"), &crate::tf!("focus_on_activate", "focus_on_activate", "focus_on_activate"), s.mango_focus_on_activate, Act::Comp("focus_on_activate"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("cross monitor", "Cross monitor focus", "Foco entre monitores"), &crate::tf!("focus_cross_monitor", "focus_cross_monitor", "focus_cross_monitor"), s.mango_focus_cross_monitor, Act::Comp("focus_cross_monitor"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("cross tag", "Cross tag focus", "Foco entre espaços"), &crate::tf!("focus_cross_tag", "focus_cross_tag", "focus_cross_tag"), s.mango_focus_cross_tag, Act::Comp("focus_cross_tag"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("numlock on", "NumLock on start", "NumLock ao iniciar"), &crate::tf!("numlock_on", "numlock_on", "numlock_on"), s.mango_numlock, Act::Comp("numlock"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("disable while typing", "Disable while typing", "Desativar ao digitar"), &crate::tf!("trackpad_disable_while_typing", "trackpad_disable_while_typing", "trackpad_disable_while_typing"), s.mango_trackpad_dwt, Act::Comp("trackpad_dwt"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("mouse natural scroll", "Mouse natural scroll", "Rolagem natural mouse"), &crate::tf!("mouse_natural_scrolling", "mouse_natural_scrolling", "mouse_natural_scrolling"), s.mango_mouse_natural, Act::Comp("mouse_natural"));
+    y += 52;
+    y = title(ui, b.x, y, b.w, &crate::tf!("effects and borders", "Effects & borders", "Efeitos e bordas"));
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("window blur", "Window blur", "Desfoque de janelas"), &crate::tf!("blur", "blur", "blur"), s.mango_blur, Act::Comp("blur"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("layer blur", "Layer blur", "Desfoque de camadas"), &crate::tf!("blur_layer", "blur_layer", "blur_layer"), s.mango_blur_layer, Act::Comp("blur_layer"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("shadows", "Window shadows", "Sombras de janelas"), &crate::tf!("shadows", "shadows", "shadows"), s.mango_shadows, Act::Comp("shadows"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("smart gaps", "Smart gaps", "Gaps inteligentes"), &crate::tf!("smart_gaps", "smart_gaps", "smart_gaps"), s.mango_smart_gaps, Act::Comp("smart_gaps"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("no border single", "No border if single", "Sem borda (1 janela)"), &crate::tf!("no_border_when_single", "no_border_when_single", "no_border_when_single"), s.mango_no_border_single, Act::Comp("no_border_single"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("no radius single", "No radius if single", "Sem raio (1 janela)"), &crate::tf!("no_radius_when_single", "no_radius_when_single", "no_radius_when_single"), s.mango_no_radius_single, Act::Comp("no_radius_single"));
+    y += 52;
+    y = title(ui, b.x, y, b.w, &crate::tf!("windows behavior", "Window behavior", "Comportamento"));
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("floating snap", "Floating snap", "Encaixe flutuante"), &crate::tf!("enable_floating_snap", "enable_floating_snap", "enable_floating_snap"), s.mango_floating_snap, Act::Comp("floating_snap"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("drag tile to tile", "Drag tile to tile", "Arrastar entre ladrilhos"), &crate::tf!("drag_tile_to_tile", "drag_tile_to_tile", "drag_tile_to_tile"), s.mango_drag_tile, Act::Comp("drag_tile"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("new is master", "New window is master", "Nova janela é mestre"), &crate::tf!("new_is_master", "new_is_master", "new_is_master"), s.mango_new_is_master, Act::Comp("new_is_master"));
+    ui.toggle(R::new(b.x + half + 12, y, half, 40), &crate::tf!("single scratchpad", "Single scratchpad", "Scratchpad único"), &crate::tf!("single_scratchpad", "single_scratchpad", "single_scratchpad"), s.mango_single_scratchpad, Act::Comp("single_scratchpad"));
+    y += 46;
+    ui.toggle(R::new(b.x, y, half, 40), &crate::tf!("scroller center", "Scroller focus center", "Centralizar no scroller"), &crate::tf!("scroller_focus_center", "scroller_focus_center", "scroller_focus_center"), s.mango_scroller_center, Act::Comp("scroller_center"));
 }
 
 impl App {
@@ -250,6 +280,78 @@ impl App {
                 match *key {
                     "anim" => {
                         self.st.set.mango_anim = !self.st.set.mango_anim;
+                        self.settings_changed();
+                    }
+                    "blur" => {
+                        self.st.set.mango_blur = !self.st.set.mango_blur;
+                        self.settings_changed();
+                    }
+                    "blur_layer" => {
+                        self.st.set.mango_blur_layer = !self.st.set.mango_blur_layer;
+                        self.settings_changed();
+                    }
+                    "shadows" => {
+                        self.st.set.mango_shadows = !self.st.set.mango_shadows;
+                        self.settings_changed();
+                    }
+                    "no_border_single" => {
+                        self.st.set.mango_no_border_single = !self.st.set.mango_no_border_single;
+                        self.settings_changed();
+                    }
+                    "no_radius_single" => {
+                        self.st.set.mango_no_radius_single = !self.st.set.mango_no_radius_single;
+                        self.settings_changed();
+                    }
+                    "smart_gaps" => {
+                        self.st.set.mango_smart_gaps = !self.st.set.mango_smart_gaps;
+                        self.settings_changed();
+                    }
+                    "warp_cursor" => {
+                        self.st.set.mango_warp_cursor = !self.st.set.mango_warp_cursor;
+                        self.settings_changed();
+                    }
+                    "focus_cross_monitor" => {
+                        self.st.set.mango_focus_cross_monitor = !self.st.set.mango_focus_cross_monitor;
+                        self.settings_changed();
+                    }
+                    "focus_cross_tag" => {
+                        self.st.set.mango_focus_cross_tag = !self.st.set.mango_focus_cross_tag;
+                        self.settings_changed();
+                    }
+                    "focus_on_activate" => {
+                        self.st.set.mango_focus_on_activate = !self.st.set.mango_focus_on_activate;
+                        self.settings_changed();
+                    }
+                    "floating_snap" => {
+                        self.st.set.mango_floating_snap = !self.st.set.mango_floating_snap;
+                        self.settings_changed();
+                    }
+                    "drag_tile" => {
+                        self.st.set.mango_drag_tile = !self.st.set.mango_drag_tile;
+                        self.settings_changed();
+                    }
+                    "new_is_master" => {
+                        self.st.set.mango_new_is_master = !self.st.set.mango_new_is_master;
+                        self.settings_changed();
+                    }
+                    "single_scratchpad" => {
+                        self.st.set.mango_single_scratchpad = !self.st.set.mango_single_scratchpad;
+                        self.settings_changed();
+                    }
+                    "scroller_center" => {
+                        self.st.set.mango_scroller_center = !self.st.set.mango_scroller_center;
+                        self.settings_changed();
+                    }
+                    "numlock" => {
+                        self.st.set.mango_numlock = !self.st.set.mango_numlock;
+                        self.settings_changed();
+                    }
+                    "trackpad_dwt" => {
+                        self.st.set.mango_trackpad_dwt = !self.st.set.mango_trackpad_dwt;
+                        self.settings_changed();
+                    }
+                    "mouse_natural" => {
+                        self.st.set.mango_mouse_natural = !self.st.set.mango_mouse_natural;
                         self.settings_changed();
                     }
                     "anim_kind" => {

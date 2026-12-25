@@ -81,7 +81,7 @@ impl App {
                     self.open_window_menu(id, &out, x, y)
                 }
                 MMB => self.st.wm.close_window(id),
-                _ => self.st.wm.toggle_minimize(id),
+                _ => self.st.wm.focus_window(id),
             },
             Act::Tray(svc) => {
                 let Some(it) = self.st.tray.iter().find(|t| t.service == svc) else { return };

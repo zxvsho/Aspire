@@ -295,7 +295,7 @@ pub enum Dlg {
     Props { paths: Vec<PathBuf>, gen: u32, du: Option<((u64, u64, u64), bool)>, stop: Arc<AtomicBool>, free: Option<(u64, u64)> },
     OpenWith { mime: &'static str, files: Vec<PathBuf>, f: Field, sel: usize, remember: bool, scroll: i32 },
     /// «переместить в…»: navegar subcarpetas hasta la carpeta destino y mover los objetos allí
-    MoveTo { srcs: Vec<PathBuf>, dir: PathBuf, rows: Vec<PathBuf>, scroll: i32, err: String },
+    MoveTo { srcs: Vec<PathBuf>, dir: PathBuf, rows: Vec<PathBuf>, scroll: i32, locations_scroll: i32, err: String },
     Settings,
     Errors(Vec<String>),
     /// подключение к серверу или телефону: адрес, логин, домен, пароль; `field` — где курсор;

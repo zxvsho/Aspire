@@ -64,6 +64,7 @@ struct Out {
     configured: bool,
     dirty: bool,
     frame_pending: bool,
+    frame_at: Option<Instant>,
     anim: bool,
 }
 
@@ -242,7 +243,7 @@ impl App {
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         layer.commit();
-        self.surfs.push(Out { id, layer, wl: o, w: 0, h: 0, scale: 1.0, frac, vp, pool: None, zones: vec![], configured: false, dirty: true, frame_pending: false, anim: false });
+        self.surfs.push(Out { id, layer, wl: o, w: 0, h: 0, scale: 1.0, frac, vp, pool: None, zones: vec![], configured: false, dirty: true, frame_pending: false, frame_at: None, anim: false });
     }
 
     fn tick(&mut self) {
@@ -279,6 +280,11 @@ impl App {
 
     fn flush(&mut self) {
         for i in 0..self.surfs.len() {
+            // Si MangoWM omite un frame callback (p. ej. monitor despertando), no bloquear el greeter indefinidamente.
+            if self.surfs[i].frame_pending && self.surfs[i].frame_at.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
+                self.surfs[i].frame_pending = false;
+                self.surfs[i].frame_at = None;
+            }
             let s = &self.surfs[i];
             if s.dirty && s.configured && !s.frame_pending {
                 self.draw(i);
@@ -367,6 +373,7 @@ impl App {
         if s.anim {
             surf.frame(&self.qh, surf.clone());
             s.frame_pending = true;
+            s.frame_at = Some(Instant::now());
         }
         let _ = buffer.attach_to(&surf);
         surf.commit();
@@ -599,9 +606,14 @@ impl App {
         let (x, y) = e.position;
         match e.kind {
             PointerEventKind::Enter { serial } => {
+                self.wake();
                 self.enter_serial = serial;
                 self.cursor_now = None;
                 self.ptr = Some((id, x, y));
+                if self.kb_on != Some(id) {
+                    self.kb_on = Some(id);
+                    self.dirty_all();
+                }
                 self.set_cursor(Shape::Default);
             }
             PointerEventKind::Leave { .. } => {
@@ -620,6 +632,10 @@ impl App {
             }
             PointerEventKind::Press { button, .. } => {
                 self.wake();
+                if self.kb_on != Some(id) {
+                    self.kb_on = Some(id);
+                    self.dirty_all();
+                }
                 if button == 0x110 || button == 0x111 {
                     self.press = self.zone_at(id, x, y).map(|z| (id, z.act));
                 }
@@ -646,6 +662,7 @@ impl CompositorHandler for App {
         let leaving = self.leaving.is_some();
         for s in self.surfs.iter_mut().filter(|s| s.layer.wl_surface() == surf) {
             s.frame_pending = false;
+            s.frame_at = None;
             // чёрный кадр ухода показан: больше не рисовать, выходить
             if leaving && !s.dirty {
                 self.left = true;
@@ -690,11 +707,14 @@ impl LayerShellHandler for App {
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, l: &LayerSurface, c: LayerSurfaceConfigure, _: u32) {
         for s in self.surfs.iter_mut().filter(|s| &s.layer == l) {
-            s.w = c.new_size.0 as i32;
-            s.h = c.new_size.1 as i32;
-            s.configured = true;
+            if c.new_size.0 > 0 && c.new_size.1 > 0 {
+                s.w = c.new_size.0 as i32;
+                s.h = c.new_size.1 as i32;
+                s.configured = true;
+            }
             s.dirty = true;
             s.frame_pending = false;
+            s.frame_at = None;
         }
         self.flush();
     }

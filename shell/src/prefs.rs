@@ -75,8 +75,27 @@ fn mango_settings_fragment(s: &Settings, bg: &str, border: &str, accent: &str, f
     let dur = |base: i32| (base as f32 * sp).round() as i32;
     // Mango не анимирует свои layer-поверхности: их плавно анимирует Aspire Shell.
     c += &format!(
-        "animations = {}\nanimation_type_open = \"{kind}\"\nanimation_type_close = \"{kind}\"\nanimation_duration_move = {}\nanimation_duration_open = {}\nanimation_duration_tag = {}\nanimation_duration_close = {}\nanimation_duration_focus = {}\nanimation_curve_open = [0.46, 1.0, 0.29, 1.1]\nanimation_curve_move = [0.46, 1.0, 0.29, 1]\nanimation_curve_tag = [0.46, 1.0, 0.29, 1]\nanimation_curve_close = [0.08, 0.92, 0, 1]\nanimation_curve_focus = [0.46, 1.0, 0.29, 1]\nlayer_animations = 0\nlayer_animation_type_open = \"none\"\nlayer_animation_type_close = \"none\"\nblur = {}\nblur_layer = {}\nfocused_opacity = 1.0\nunfocused_opacity = {}\n",
-        b(anim), dur(500), dur(400), dur(350), dur(800), dur(400), b(!s.lite), b(!s.lite), if s.lite { "1.0" } else { "0.9" }
+        "animations = {}\nanimation_type_open = \"{kind}\"\nanimation_type_close = \"{kind}\"\nanimation_duration_move = {}\nanimation_duration_open = {}\nanimation_duration_tag = {}\nanimation_duration_close = {}\nanimation_duration_focus = {}\nanimation_curve_open = [0.46, 1.0, 0.29, 1.1]\nanimation_curve_move = [0.46, 1.0, 0.29, 1]\nanimation_curve_tag = [0.46, 1.0, 0.29, 1]\nanimation_curve_close = [0.08, 0.92, 0, 1]\nanimation_curve_focus = [0.46, 1.0, 0.29, 1]\nlayer_animations = 0\nlayer_animation_type_open = \"none\"\nlayer_animation_type_close = \"none\"\nblur = {}\nblur_layer = {}\nshadows = {}\nno_border_when_single = {}\nno_radius_when_single = {}\nsmart_gaps = {}\nwarp_cursor = {}\nfocus_cross_monitor = {}\nfocus_cross_tag = {}\nfocus_on_activate = {}\nenable_floating_snap = {}\ndrag_tile_to_tile = {}\nnew_is_master = {}\nsingle_scratchpad = {}\nscroller_focus_center = {}\nnumlock_on = {}\ntrackpad_disable_while_typing = {}\nmouse_natural_scrolling = {}\nfocused_opacity = 1.0\nunfocused_opacity = {}\n",
+        b(anim), dur(500), dur(400), dur(350), dur(800), dur(400),
+        b(s.mango_blur && !s.lite),
+        b(s.mango_blur_layer && !s.lite),
+        b(s.mango_shadows && !s.lite),
+        b(s.mango_no_border_single),
+        b(s.mango_no_radius_single),
+        b(s.mango_smart_gaps),
+        b(s.mango_warp_cursor),
+        b(s.mango_focus_cross_monitor),
+        b(s.mango_focus_cross_tag),
+        b(s.mango_focus_on_activate),
+        b(s.mango_floating_snap),
+        b(s.mango_drag_tile),
+        b(s.mango_new_is_master),
+        b(s.mango_single_scratchpad),
+        b(s.mango_scroller_center),
+        b(s.mango_numlock),
+        b(s.mango_trackpad_dwt),
+        b(s.mango_mouse_natural),
+        if s.lite { "1.0" } else { "0.9" }
     );
     c
 }

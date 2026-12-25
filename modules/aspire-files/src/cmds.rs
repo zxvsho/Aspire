@@ -90,7 +90,7 @@ impl Fm {
                 if !t.is_empty() && !self.v().trash {
                     let dir0 = dir.clone();
                     let rows = crate::fsx::subdirs(&dir0);
-                    self.dlg = Some((Dlg::MoveTo { srcs: t, dir: dir0, rows, scroll: 0, err: String::new() }, Instant::now()));
+                    self.dlg = Some((Dlg::MoveTo { srcs: t, dir: dir0, rows, scroll: 0, locations_scroll: 0, err: String::new() }, Instant::now()));
                 }
             }
             Cmd::Rename => self.start_rename(),

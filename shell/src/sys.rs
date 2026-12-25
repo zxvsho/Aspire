@@ -46,7 +46,9 @@ pub struct Sys {
     pub temp: f32,
     pub gpu_temp: f32,
     pub gpu_load: f32,
-    /// Intel (i915/xe): frecuencia actual y máxima en MHz; no hay busy_percent y sirven de carga
+    /// Intel (i915/xe): frecuencia actual y máxima en MHz. La carga sale de la
+    /// residencia en RC6 (tiempo fuera de reposo profundo = actividad, como el busy
+    /// de btop); sin ese contador, de la frecuencia normalizada entre mínima y máxima
     pub gpu_mhz: f32,
     pub gpu_max_mhz: f32,
     pub rx: f64,
@@ -75,8 +77,10 @@ pub struct Sys {
     gpu_rx: Option<std::sync::mpsc::Receiver<(f32, f32)>>,
     /// AMD (amdgpu): temperatura y carga desde /sys, sin procesos
     gpu_sys: Option<(String, Option<String>)>,
-    /// Intel (i915/xe): frecuencia actual y máxima; sin busy_percent sirven de carga
-    gpu_freq: Option<(String, String)>,
+    /// Intel (i915/xe): (actual, máxima, mínima, rc6_residency_ms) en MHz/ms
+    gpu_freq: Option<(String, String, Option<String>, Option<String>)>,
+    /// última lectura de rc6_residency_ms y cuándo fue (para el busy entre muestras)
+    prev_rc6: Option<(u64, std::time::Instant)>,
     /// power/runtime_status de la tarjeta NVIDIA: en un portátil duerme (RTD3) y nvidia-smi la despertaría
     nv_pm: Option<String>,
     /// la NVIDIA discreta duerme: no se consultan sus sensores
@@ -213,22 +217,44 @@ pub fn drm_cards() -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// Intel: frecuencia actual y máxima (i915 y xe). No hay gpu_busy_percent; la frecuencia
-/// relativa es la señal de actividad que sí se puede leer sin privilegios.
-fn find_intel_freq_in(cards: impl IntoIterator<Item = std::path::PathBuf>) -> Option<(String, String)> {
+/// Intel: frecuencia actual/máxima/mínima y contador rc6 (i915 y xe), si existen.
+fn find_intel_freq_in(cards: impl IntoIterator<Item = std::path::PathBuf>) -> Option<(String, String, Option<String>, Option<String>)> {
     for card in cards {
         let cands = [card.join("gt/gt0/rps_cur_freq_mhz"), card.join("device/tile0/gt0/freq0/cur_freq")];
         for cur in cands {
-            let max = if cur.ends_with("rps_cur_freq_mhz") { cur.with_file_name("rps_max_freq_mhz") } else { cur.with_file_name("max_freq") };
+            let (max_name, min_name) = if cur.ends_with("rps_cur_freq_mhz") { ("rps_max_freq_mhz", "rps_min_freq_mhz") } else { ("max_freq", "min_freq") };
+            let max = cur.with_file_name(max_name);
             if cur.exists() && max.exists() {
-                return Some((cur.to_string_lossy().into(), max.to_string_lossy().into()));
+                let dir = cur.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                let min = dir.join(min_name);
+                let rc6_here = dir.join("rc6_residency_ms");
+                let rc6_up = dir.parent().map(|d| d.join("rc6_residency_ms")).unwrap_or_default();
+                let rc6 = [rc6_here, rc6_up].into_iter().find(|p| p.exists());
+                return Some((
+                    cur.to_string_lossy().into(),
+                    max.to_string_lossy().into(),
+                    min.exists().then(|| min.to_string_lossy().into()),
+                    rc6.map(|p| p.to_string_lossy().into()),
+                ));
             }
         }
     }
     None
 }
 
-fn find_intel_freq() -> Option<(String, String)> {
+/// Carga por frecuencia: 0 en la mínima, 1 en la máxima. Sin mínima conocida (o sin
+/// rango) cae al cociente simple cur/max. Solo es el respaldo: manda el busy por RC6.
+fn intel_freq_load(cur: f32, min: f32, max: f32) -> f32 {
+    if max > min {
+        ((cur - min) / (max - min)).clamp(0.0, 1.0)
+    } else if max > 0.0 {
+        (cur / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn find_intel_freq() -> Option<(String, String, Option<String>, Option<String>)> {
     find_intel_freq_in(drm_cards())
 }
 
@@ -360,12 +386,26 @@ impl Sys {
         if let Some((tp, busy)) = &self.gpu_sys {
             self.gpu_temp = fs::read_to_string(tp).ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0) / 1000.0;
             self.gpu_load = busy.as_ref().and_then(|b| fs::read_to_string(b).ok()).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0) / 100.0;
-        } else if let Some((cur, max)) = &self.gpu_freq {
-            // Intel no tiene busy_percent: la frecuencia relativa mueve la carga y el gráfico.
+        } else if let Some((cur, max, minp, rc6p)) = &self.gpu_freq {
+            // Intel no tiene busy_percent: la actividad real es el tiempo FUERA de RC6
+            // entre muestras (como el busy de btop); la frecuencia normalizada es el respaldo.
+            // El cociente cur/max a pelo daba ~25-58 % en reposo porque la mínima no es 0.
             let read = |p: &String| fs::read_to_string(p).ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
             self.gpu_mhz = read(cur);
             self.gpu_max_mhz = read(max);
-            self.gpu_load = if self.gpu_max_mhz > 0.0 { (self.gpu_mhz / self.gpu_max_mhz).clamp(0.0, 1.0) } else { 0.0 };
+            let min = minp.as_ref().map(&read).unwrap_or(0.0);
+            self.gpu_load = intel_freq_load(self.gpu_mhz, min, self.gpu_max_mhz);
+            let rc6_now = rc6p.as_ref().and_then(|p| fs::read_to_string(p).ok()).and_then(|v| v.trim().parse::<u64>().ok());
+            if let (Some(now6), Some((prev6, t0))) = (rc6_now, self.prev_rc6) {
+                let dt = t0.elapsed().as_millis() as u64;
+                if dt > 0 {
+                    let in_rc6 = now6.saturating_sub(prev6).min(dt);
+                    self.gpu_load = (dt - in_rc6) as f32 / dt as f32;
+                }
+            }
+            if let (Some(n6), Some(t1)) = (rc6_now, self.at) {
+                self.prev_rc6 = Some((n6, t1));
+            }
         } else if self.want_gpu && self.tick.is_multiple_of(3) {
             // спящую дискретку (ноутбук, RTD3) не будим: nvidia-smi раз в 3 с не дал бы ей уснуть
             self.gpu_sleep = self.nv_pm.as_ref().and_then(|p| fs::read_to_string(p).ok()).map(|v| v.trim() == "suspended").unwrap_or(false);
@@ -530,10 +570,14 @@ mod tests {
         fs::create_dir_all(&gt).unwrap();
         fs::write(gt.join("rps_cur_freq_mhz"), "600\n").unwrap();
         fs::write(gt.join("rps_max_freq_mhz"), "1200\n").unwrap();
+        fs::write(gt.join("rps_min_freq_mhz"), "100\n").unwrap();
+        fs::write(gt.join("rc6_residency_ms"), "42\n").unwrap();
 
         let found = super::find_intel_freq_in([card.clone()]).unwrap();
         assert_eq!(found.0, gt.join("rps_cur_freq_mhz").to_string_lossy().into_owned());
         assert_eq!(found.1, gt.join("rps_max_freq_mhz").to_string_lossy().into_owned());
+        assert_eq!(found.2.as_deref(), Some(gt.join("rps_min_freq_mhz").to_string_lossy().as_ref()));
+        assert_eq!(found.3.as_deref(), Some(gt.join("rc6_residency_ms").to_string_lossy().as_ref()));
 
         fs::remove_dir_all(card).unwrap();
     }
@@ -554,6 +598,17 @@ mod tests {
         if s.gpu_freq.is_some() {
             assert!(s.gpu_mhz > 0.0, "Intel freq not read without want_gpu");
         }
+    }
+
+    #[test]
+    fn intel_freq_load_normalizes_between_min_and_max() {
+        assert_eq!(super::intel_freq_load(100.0, 100.0, 1200.0), 0.0);
+        assert_eq!(super::intel_freq_load(1200.0, 100.0, 1200.0), 1.0);
+        assert!((super::intel_freq_load(650.0, 100.0, 1200.0) - 0.5).abs() < 1e-6);
+        assert_eq!(super::intel_freq_load(50.0, 100.0, 1200.0), 0.0);
+        // sin mínima conocida cae al cociente simple
+        assert!((super::intel_freq_load(600.0, 0.0, 1200.0) - 0.5).abs() < 1e-6);
+        assert_eq!(super::intel_freq_load(600.0, 0.0, 0.0), 0.0);
     }
 
     #[test]

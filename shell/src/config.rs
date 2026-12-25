@@ -322,6 +322,25 @@ pub struct Settings {
     pub mango_anim: bool,
     pub mango_anim_kind: String,
     pub mango_anim_speed: f32,
+    /// Ajustes extra de MangoWM (pestaña «compositor»): efectos, foco, layouts y entrada.
+    pub mango_blur: bool,
+    pub mango_blur_layer: bool,
+    pub mango_shadows: bool,
+    pub mango_no_border_single: bool,
+    pub mango_no_radius_single: bool,
+    pub mango_smart_gaps: bool,
+    pub mango_warp_cursor: bool,
+    pub mango_focus_cross_monitor: bool,
+    pub mango_focus_cross_tag: bool,
+    pub mango_focus_on_activate: bool,
+    pub mango_floating_snap: bool,
+    pub mango_drag_tile: bool,
+    pub mango_new_is_master: bool,
+    pub mango_single_scratchpad: bool,
+    pub mango_scroller_center: bool,
+    pub mango_numlock: bool,
+    pub mango_trackpad_dwt: bool,
+    pub mango_mouse_natural: bool,
     /// Asigna programas a espacios: «app_id=tag» separado por comas (se escribe como tags en aspire-rule.toml).
     pub app_tags: String,
 
@@ -663,6 +682,24 @@ impl Default for Settings {
             mango_anim: true,
             mango_anim_kind: "slide".into(),
             mango_anim_speed: 1.0,
+            mango_blur: true,
+            mango_blur_layer: true,
+            mango_shadows: false,
+            mango_no_border_single: false,
+            mango_no_radius_single: false,
+            mango_smart_gaps: false,
+            mango_warp_cursor: true,
+            mango_focus_cross_monitor: false,
+            mango_focus_cross_tag: false,
+            mango_focus_on_activate: true,
+            mango_floating_snap: true,
+            mango_drag_tile: true,
+            mango_new_is_master: true,
+            mango_single_scratchpad: true,
+            mango_scroller_center: false,
+            mango_numlock: true,
+            mango_trackpad_dwt: true,
+            mango_mouse_natural: false,
             app_tags: String::new(),
             dock: true,
             dock_side: "bottom".into(),
@@ -1161,7 +1198,11 @@ impl Settings {
         if let Some(old) = v.get("themeApps").and_then(|x| x.as_array()) {
             let had_all_previous = THEME_APPS.iter().filter(|(id, _, _)| !matches!(*id, "favnyr" | "vscode")).all(|(id, _, _)| old.iter().any(|x| x.as_str() == Some(id)));
             if had_all_previous {
-                self.theme_apps.push("vscode".into());
+                for app in ["vscode", "favnyr"] {
+                    if !self.theme_apps.iter().any(|enabled| enabled == app) {
+                        self.theme_apps.push(app.into());
+                    }
+                }
             }
             self.theme_apps.retain(|app| app != "rio");
             self.theme_apps.retain(|app| !matches!(app.as_str(), "nvim" | "fastfetch"));
@@ -1467,11 +1508,13 @@ mod tests {
         assert!(!migrated.theme_enabled("fastfetch"));
         assert!(!migrated.theme_enabled("nvim"));
         assert!(migrated.theme_enabled("vscode"));
+        assert!(migrated.theme_enabled("favnyr"));
         let opted_out = r#"{"themeApps":["qt","kitty","fastfetch","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
         let opted_out = Settings::from_text(opted_out);
         assert!(!opted_out.theme_enabled("fastfetch"));
         assert!(!opted_out.theme_enabled("nvim"));
         assert!(!opted_out.theme_enabled("vscode"));
+        assert!(!opted_out.theme_enabled("favnyr"));
     }
 
 

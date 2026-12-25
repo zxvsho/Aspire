@@ -53,7 +53,23 @@ impl CompositorHandler for App {
             }
         }
     }
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
+        let Some(entered_name) = self.outputs.info(output).and_then(|i| i.name) else { return };
+        let Some(id) = self.surf_of(surface) else { return };
+        let moved = self
+            .surfs
+            .get(&id)
+            .filter(|s| !s.closing && matches!(s.kind, SKind::Bar | SKind::Wall) && !s.output.is_empty() && s.output != entered_name)
+            .map(|s| s.output.clone());
+        if let Some(expected) = moved {
+            // El compositor movió una barra o un fondo a otro monitor (p. ej. al apagarse el externo).
+            // Se destruye para no duplicarla; solo se recrea si la salida esperada sigue activa.
+            self.destroy(id);
+            if self.output_names().contains(&expected) && self.output_obj(&expected).as_ref() != Some(output) {
+                self.ensure_output_surfaces();
+            }
+        }
+    }
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
 }
 
@@ -63,11 +79,30 @@ impl OutputHandler for App {
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.ensure_output_surfaces();
+        // Tras encender/reconectar un monitor, garantiza que los fondos se repinten aunque el compositor reutilice la caché.
+        for s in self.surfs.values_mut() {
+            if s.kind == SKind::Wall {
+                s.dirty = true;
+                s.frame_pending = false;
+                s.drawn = 0;
+            }
+        }
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.ensure_output_surfaces();
+        for s in self.surfs.values_mut() {
+            if s.kind == SKind::Wall {
+                s.dirty = true;
+                s.frame_pending = false;
+                s.drawn = 0;
+            }
+        }
     }
-    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, o: wl_output::WlOutput) {
+        let stale: Vec<u32> = self.surfs.iter().filter(|(_, s)| s.wl_out.as_ref() == Some(&o)).map(|(i, _)| *i).collect();
+        for id in stale {
+            self.destroy(id);
+        }
         self.ensure_output_surfaces();
     }
 }

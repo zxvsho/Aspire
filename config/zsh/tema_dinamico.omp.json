@@ -14,8 +14,8 @@
           "style": "diamond",
           "leading_diamond": "\ue0b6",
           "trailing_diamond": "",
-          "background": "magenta",
-          "foreground": "#2B2D3E",
+          "background": "blue",
+          "foreground": "black",
           "template": " \ue795 {{ .Path }} ",
           "properties": {
             "style": "folder",
@@ -25,11 +25,11 @@
         {
           "type": "time",
           "style": "diamond",
-          "leading_diamond": "<magenta,#FFB08D>\ue0b0</><#FFB08D,#F5E27A>\ue0b0</><#F5E27A,#A8E08A>\ue0b0</><#A8E08A,cyan>\ue0b0</><cyan,#9ED8F0>\ue0b0</><#9ED8F0,blue>\ue0b0</>",
+          "leading_diamond": "<blue,magenta>\ue0b0</>",
           "trailing_diamond": "\ue0b4",
-          "background": "blue",
-          "foreground": "#2B2D3E",
-          "template": "{{ .CurrentDate | date .Format }} ",
+          "background": "magenta",
+          "foreground": "black",
+          "template": " {{ .CurrentDate | date .Format }} ",
           "properties": {
             "time_format": "15:04"
           }
@@ -38,11 +38,11 @@
           "type": "exit",
           "style": "plain",
           "background": "transparent",
-          "foreground": "#A8C8A0",
+          "foreground": "blue",
           "template": " \u276f",
           "properties": {
             "always_enabled": true,
-            "error_color": "#FF6B6B"
+            "error_color": "red"
           }
         }
       ]
@@ -50,7 +50,7 @@
   ],
   "transient_prompt": {
     "background": "transparent",
-    "foreground": "#A8C8A0",
+    "foreground": "blue",
     "template": "\u276f "
   }
 }

@@ -11,7 +11,7 @@ A pixel-art desktop shell for Wayland, built for MangoWM.
 </div>
 
 
-> **Version 1.1.0:** the release ships signed, ready-to-use binaries — the installer and the updater download them from GitHub Releases and verify the signature instead of compiling.
+> **Version 1.2.0:** the release ships signed, ready-to-use binaries — the installer and the updater download them from GitHub Releases and verify the signature instead of compiling.
 
 ### ▚ What it is
 

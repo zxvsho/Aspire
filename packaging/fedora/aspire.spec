@@ -4,7 +4,7 @@
 %global __brp_strip %{nil}
 
 Name:           aspire
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Lightweight pixel-art desktop shell for Wayland (MangoWM, sway, wlroots)
 License:        MIT

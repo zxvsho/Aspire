@@ -7,7 +7,7 @@
 use crate::app::{App, Modal, Msg, SKind, State};
 use crate::config;
 use crate::font::PX;
-use crate::gfx::{BoxStyle, Img, R};
+use crate::gfx::{BoxStyle, C, Img, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use std::collections::HashMap;
@@ -173,6 +173,10 @@ fn tile_rect(i: usize, top: usize) -> Option<R> {
     Some(R::new(GX + c * (TW + GAP), GY + r * (TH + GAP), TW, TH))
 }
 
+fn selection_accent(t: &aspire_px::theme::Theme) -> C {
+    aspire_px::theme::scale_v(t.red, if t.light { 0.82 } else { 1.3 })
+}
+
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
     let wl = &st.walls;
@@ -224,7 +228,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
             ui.cv.icon("check", inner.right() - 13, inner.y + 6, 1, t.selected_foreground(fill));
         }
         if wl.cur == i {
-            ui.cv.outline(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), t.ember, 1);
+            ui.cv.outline(R::new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), selection_accent(&t), 1);
         }
         ui.zone(r, Act::WallPick(i), Cur::Pointer);
     }
@@ -553,6 +557,16 @@ mod tests {
         assert_eq!(window(5, 30, SPARE), 12..30);
         assert_eq!(window(9, 3, SPARE), 3..3);
         assert_eq!(window(5, 100, 0), 20..36);
+    }
+
+    #[test]
+    fn wallpaper_focus_outline_uses_the_accent_not_yaml_bright() {
+        let mut t = aspire_px::theme::Theme::new(0xc4161c, 1.0, 1.0, 0.0, 1.0, false);
+        let colors = serde_json::json!({"accent": "#83a598", "bright": "#fb4934"});
+        t.override_colors(colors.as_object().unwrap());
+
+        assert_eq!(selection_accent(&t), aspire_px::theme::scale_v(t.red, 1.3));
+        assert_ne!(selection_accent(&t), t.ember);
     }
 
     #[test]

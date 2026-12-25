@@ -114,6 +114,8 @@ pub struct Surf {
     /// Huella del último fotograma enviado (0 si aún no hay ninguno); no vuelve a enviar un fotograma idéntico.
     /// La barra se redibuja cada segundo, aunque normalmente solo cambia una vez por minuto.
     pub drawn: u64,
+    /// Objeto wl_output actual al que se vinculó la superficie; permite detectar si el compositor recreó la salida.
+    pub wl_out: Option<wl_output::WlOutput>,
 }
 
 pub struct LockSurf {
@@ -895,6 +897,7 @@ impl App {
                 scale: 1.0,
                 frac,
                 drawn: 0,
+                wl_out: out,
             },
         );
         if over_curtain {
@@ -947,7 +950,11 @@ impl App {
             if self.kb_surf == Some(id) {
                 self.kb_surf = None;
             }
+            let was_modal = s.kind == SKind::Modal;
             self.drop_press(id);
+            if was_modal {
+                aspire_px::trim_heap();
+            }
         }
     }
 
@@ -1003,8 +1010,23 @@ impl App {
 
     pub fn ensure_output_surfaces(&mut self) {
         let names = self.output_names();
-        // Elimina las superficies de monitores que ya no existen.
-        let gone: Vec<u32> = self.surfs.iter().filter(|(_, s)| !names.contains(&s.output)).map(|(i, _)| *i).collect();
+        // Elimina las superficies de monitores que ya no existen o cuyo wl_output fue reemplazado por el compositor.
+        let gone: Vec<u32> = self
+            .surfs
+            .iter()
+            .filter(|(_, s)| {
+                if !names.contains(&s.output) {
+                    return true;
+                }
+                if matches!(s.kind, SKind::Bar | SKind::Wall) && !s.output.is_empty() {
+                    if let (Some(bound), Some(cur)) = (&s.wl_out, self.output_obj(&s.output)) {
+                        return bound != &cur;
+                    }
+                }
+                false
+            })
+            .map(|(i, _)| *i)
+            .collect();
         for id in gone {
             self.destroy(id);
         }

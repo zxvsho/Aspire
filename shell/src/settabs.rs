@@ -657,6 +657,195 @@ pub(crate) fn tab_shots(ui: &mut Ui, st: &State, b: R) {
     }
 }
 
+/// Lectura perezosa (sin caché en `State`) de información estática del equipo desde `/proc` y `/sys`.
+/// Solo se ejecuta al dibujar la pestaña «характеристики», por lo que no aumenta el uso de RAM en reposo.
+fn read_trimmed(path: &str) -> Option<String> {
+    let s = std::fs::read_to_string(path).ok()?;
+    let t = s.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+fn parse_cpu_model(cpuinfo: &str) -> (Option<String>, usize) {
+    let mut model = None;
+    let mut cores = None;
+    for line in cpuinfo.lines() {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let key = k.trim();
+        let val = v.trim();
+        if model.is_none() && matches!(key, "model name" | "Hardware" | "cpu model") && !val.is_empty() {
+            model = Some(val.to_string());
+        } else if cores.is_none() && key == "cpu cores" {
+            cores = val.parse::<usize>().ok().filter(|n| *n > 0);
+        }
+        if model.is_some() && cores.is_some() {
+            break;
+        }
+    }
+    (model, cores.unwrap_or(0))
+}
+
+fn parse_os_release(content: &str) -> Option<String> {
+    let mut fallback = None;
+    for line in content.lines() {
+        if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
+            let v = v.trim().trim_matches('"');
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        } else if fallback.is_none() {
+            if let Some(v) = line.strip_prefix("NAME=") {
+                let v = v.trim().trim_matches('"');
+                if !v.is_empty() {
+                    fallback = Some(v.to_string());
+                }
+            }
+        }
+    }
+    fallback
+}
+
+fn dmi_device() -> Option<String> {
+    let valid = |s: &str| {
+        let l = s.to_ascii_lowercase();
+        !s.is_empty()
+            && !l.contains("default string")
+            && !l.contains("to be filled")
+            && !l.contains("system product name")
+            && !l.contains("system manufacturer")
+            && l != "none"
+    };
+    let vendor = read_trimmed("/sys/class/dmi/id/sys_vendor").filter(|s| valid(s));
+    let product = read_trimmed("/sys/class/dmi/id/product_name").filter(|s| valid(s));
+    match (vendor, product) {
+        (Some(v), Some(p)) if p.to_ascii_lowercase().starts_with(&v.to_ascii_lowercase()) => Some(p),
+        (Some(v), Some(p)) => Some(format!("{v} {p}")),
+        (Some(v), None) => Some(v),
+        (None, Some(p)) => Some(p),
+        (None, None) => None,
+    }
+}
+
+fn gpu_driver() -> Option<String> {
+    for entry in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let uevent = entry.path().join("device/uevent");
+        let Ok(content) = std::fs::read_to_string(uevent) else { continue };
+        let mut driver = None;
+        let mut slot = None;
+        for line in content.lines() {
+            if let Some(v) = line.strip_prefix("DRIVER=") {
+                driver = Some(v.trim().to_string());
+            } else if let Some(v) = line.strip_prefix("PCI_SLOT_NAME=") {
+                slot = Some(v.trim().to_string());
+            }
+        }
+        if let Some(d) = driver.filter(|d| !d.is_empty()) {
+            return Some(match slot {
+                Some(s) => format!("{d} ({s})"),
+                None => d,
+            });
+        }
+    }
+    None
+}
+
+fn format_uptime(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3600;
+    let mins = (secs % 3600) / 60;
+    if days > 0 {
+        format!("{days} d {hours} h {mins} min")
+    } else if hours > 0 {
+        format!("{hours} h {mins} min")
+    } else {
+        format!("{mins} min")
+    }
+}
+
+fn info_row(ui: &mut Ui, x: i32, y: i32, w: i32, label: &str, value: &str) -> i32 {
+    let t = ui.t;
+    ui.text_in(PX, R::new(x, y, 168, 22), label, t.text_faint);
+    ui.text_in(PX, R::new(x + 178, y, w - 178, 22), value, t.text);
+    y + 24
+}
+
+pub(crate) fn tab_sysinfo(ui: &mut Ui, st: &State, b: R) {
+    let t = ui.t;
+    let mut y = title(ui, b.x, b.y, b.w, "характеристики системы");
+
+    // Lectura bajo demanda: no se guarda nada en `State`, cero consumo adicional de RAM.
+    let (cpu_model, physical_cores) = std::fs::read_to_string("/proc/cpuinfo").ok().map(|s| parse_cpu_model(&s)).unwrap_or((None, 0));
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let cores_txt = if physical_cores > 0 && physical_cores != threads {
+        format!("{physical_cores} / {threads}")
+    } else {
+        format!("{threads}")
+    };
+
+    // Procesador
+    y = info_row(ui, b.x, y, b.w, "процессор", cpu_model.as_deref().unwrap_or("—"));
+    let cpu_state = if st.sys.temp > 0.0 {
+        format!("{cores_txt} · {:.0}% · {:.0}°C", st.sys.cpu, st.sys.temp)
+    } else {
+        format!("{cores_txt} · {:.0}%", st.sys.cpu)
+    };
+    y = info_row(ui, b.x, y, b.w, "ядра и загрузка", &cpu_state);
+    ui.cv.gauge(R::new(b.x, y, b.w, 10), 28, (st.sys.cpu / 100.0).clamp(0.0, 1.0), t.red, t.surface.lerp(t.border, 0.3), 2);
+    y += 22;
+
+    // Memoria RAM y swap (reutiliza los valores ya muestreados en `st.sys`)
+    let ram_txt = if st.sys.mem_total > 0.0 {
+        format!("{:.1} / {:.1} GiB ({:.0}%)", st.sys.mem_used, st.sys.mem_total, st.sys.mem)
+    } else {
+        "—".to_string()
+    };
+    y = info_row(ui, b.x, y, b.w, "оперативная память", &ram_txt);
+    ui.cv.gauge(R::new(b.x, y, b.w, 10), 28, (st.sys.mem / 100.0).clamp(0.0, 1.0), t.red, t.surface.lerp(t.border, 0.3), 2);
+    y += 20;
+    if st.sys.swap_total > 0.0 {
+        let swap_txt = format!("{:.1} / {:.1} GiB ({:.0}%)", st.sys.swap_used, st.sys.swap_total, st.sys.swap);
+        y = info_row(ui, b.x, y, b.w, "подкачка (swap)", &swap_txt);
+    }
+
+    y += 10;
+    y = title(ui, b.x, y, b.w, "устройство и система");
+
+    let device = dmi_device();
+    let os = std::fs::read_to_string("/etc/os-release").ok().and_then(|s| parse_os_release(&s));
+    let kernel = read_trimmed("/proc/sys/kernel/osrelease");
+    let host = read_trimmed("/proc/sys/kernel/hostname");
+    let uptime = read_trimmed("/proc/uptime")
+        .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
+        .map(|s| format_uptime(s.max(0.0) as u64));
+
+    if let Some(dev) = device.as_deref() {
+        y = info_row(ui, b.x, y, b.w, "устройство", dev);
+    }
+    y = info_row(ui, b.x, y, b.w, "система", os.as_deref().unwrap_or("Linux"));
+    y = info_row(ui, b.x, y, b.w, "ядро", kernel.as_deref().unwrap_or("—"));
+    y = info_row(ui, b.x, y, b.w, "архитектура", std::env::consts::ARCH);
+    if let Some(h) = host.as_deref() {
+        y = info_row(ui, b.x, y, b.w, "имя хоста", h);
+    }
+    if let Some(drv) = gpu_driver() {
+        let gpu_txt = if st.sys.has_gpu && !st.sys.gpu_sleep && st.sys.gpu_temp > 0.0 {
+            format!("{drv} · {:.0}°C · {:.0}%", st.sys.gpu_temp, st.sys.gpu_load)
+        } else {
+            drv
+        };
+        y = info_row(ui, b.x, y, b.w, "видеокарта", &gpu_txt);
+    }
+    y = info_row(ui, b.x, y, b.w, "диск /", &format!("{:.0}%", st.sys.disk));
+    if let Some(up) = uptime.as_deref() {
+        y = info_row(ui, b.x, y, b.w, "время работы", up);
+    }
+    let _ = info_row(ui, b.x, y, b.w, "оболочка", &format!("aspire-shell {} · {:.1} MB", env!("CARGO_PKG_VERSION"), st.rss));
+}
+
 pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
     let mut y = b.y;

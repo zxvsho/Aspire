@@ -864,6 +864,9 @@ impl App {
             }
         }
         let Some(img) = self.st.wall.as_ref() else { return };
+        if self.st.modal != Some(crate::app::Modal::Settings) && self.st.wall_pv.take().is_some() {
+            aspire_px::trim_heap();
+        }
         if self.st.wall_parked || self.st.locked || self.st.curtain.is_some() || img.w.max(img.h) <= PARK {
             return;
         }

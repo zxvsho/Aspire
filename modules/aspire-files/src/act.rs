@@ -45,8 +45,8 @@ pub enum Act {
     Dlg(&'static str),
     DlgField,
     DlgApp(usize),
-    /// fila del selector «переместить в…» (0 = carpeta padre, si existe)
-    MoveDir(usize),
+    /// carpeta de destino o lugar de la barra lateral del selector «переместить в…»
+    MoveDir(PathBuf),
     DlgBit(u32),
     /// propiedades: hacer clic sobre un valor lo copia (#2)
     DlgCopy(String),

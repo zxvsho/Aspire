@@ -1173,11 +1173,12 @@ fn tasks_width(st: &State, out: &str, max: i32) -> i32 {
     fit * iw + (fit - 1) * tg
 }
 
-/// Ventanas del espacio: la activa conserva el fondo de selección del tema y el texto en blanco;
-/// las inactivas usan el texto claro del tema y las minimizadas se atenúan con un icono.
+/// Ventanas del espacio: la activa conserva el fondo de selección del tema y usa el texto oscuro
+/// (`t.bg`, igual que el número del área de trabajo activa); las inactivas usan el texto claro
+/// del tema y las minimizadas se atenúan con un icono.
 fn focused_task_colors(t: &aspire_px::theme::Theme) -> (crate::gfx::C, crate::gfx::C) {
     let fill = t.selection;
-    (fill, t.text_hi)
+    (fill, t.bg)
 }
 
 fn tasks(ui: &mut Ui, st: &State, out: &str, area: R) {
@@ -1313,8 +1314,22 @@ impl App {
             .surfs
             .iter()
             .filter(|(_, s)| s.kind == SKind::Bar && !s.closing)
+            .filter(|(_, s)| match (&s.wl_out, self.output_obj(&s.output)) {
+                (Some(bound), Some(cur)) => bound == &cur,
+                _ => true,
+            })
             .map(|(id, s)| (*id, s.output.clone()))
             .collect();
+        let stale_bars: Vec<u32> = self
+            .surfs
+            .iter()
+            .filter(|(_, s)| s.kind == SKind::Bar && !s.closing)
+            .filter(|(_, s)| matches!((&s.wl_out, self.output_obj(&s.output)), (Some(bound), Some(cur)) if bound != &cur))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stale_bars {
+            self.destroy(id);
+        }
         let mut seen = std::collections::HashSet::new();
         let wanted: Vec<String> = names.iter().filter(|n| !self.st.bar_hidden && self.bar_on(n) && seen.insert((*n).clone())).cloned().collect();
         let (drop_ids, missing) = reconcile_bars(&bar_rows, &wanted);
@@ -1414,17 +1429,18 @@ pub fn shown_on(list: &[String], present: &[String], out: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn focused_task_keeps_selection_fill_with_white_text() {
+    fn focused_task_keeps_selection_fill_with_dark_text() {
         let mut theme = aspire_px::theme::Theme::new(0x3788b3, 1.0, 0.55, 0.0, 1.0, false);
         theme.selection = crate::gfx::C::hex(0x35262a);
+        theme.bg = crate::gfx::C::hex(0x0d0e11);
         theme.text_hi = crate::gfx::C::hex(0xffffff);
         theme.text = crate::gfx::C::hex(0xe6d8d0);
 
         let (fill, foreground) = super::focused_task_colors(&theme);
 
-        // El fondo no cambia (selección del tema); el texto de la activa va en blanco.
+        // El fondo no cambia (selección del tema); el texto de la activa usa t.bg (igual que el workspace activo).
         assert_eq!(fill, theme.selection);
-        assert_eq!(foreground, theme.text_hi);
+        assert_eq!(foreground, theme.bg);
     }
 
     #[test]

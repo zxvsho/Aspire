@@ -421,8 +421,22 @@ impl App {
             self.fm.run(Cmd::Zoom(if d < 0.0 { 1 } else { -1 }));
             return;
         }
-        if let Some((Dlg::MoveTo { scroll, .. }, _)) = &mut self.fm.dlg {
-            *scroll = (*scroll + (d * 60.0) as i32).max(0);
+        if matches!(self.fm.dlg.as_ref(), Some((Dlg::MoveTo { .. }, _))) {
+            let dw = (self.w - 32).min(820);
+            let dh = (self.h - 32).min(560);
+            let left = (self.w - dw) / 2;
+            let top = (self.h - dh) / 2;
+            if y as i32 >= top + 94 && y as i32 <= top + dh - 56 {
+                let locations_max = crate::dialogs::move_locations_max(&self.fm, dh);
+                if let Some((Dlg::MoveTo { scroll, locations_scroll, .. }, _)) = &mut self.fm.dlg {
+                    if x as i32 >= left + 220 {
+                        *scroll = (*scroll + (d * 60.0) as i32).max(0);
+                    } else {
+                        *locations_scroll = (*locations_scroll + (d * 60.0) as i32)
+                            .clamp(0, locations_max);
+                    }
+                }
+            }
             return;
         }
         if let Some((Dlg::OpenWith { scroll, .. }, _)) = &mut self.fm.dlg {
@@ -562,14 +576,13 @@ impl App {
                     fm.dlg_ok();
                 }
             }
-            Act::MoveDir(n) => {
-                if let Some((Dlg::MoveTo { dir, rows, scroll, err, .. }, _)) = &mut fm.dlg {
-                    let parent = dir.parent().map(|p| p.to_path_buf());
-                    let target = if n == 0 { parent } else { rows.get(n - usize::from(parent.is_some())).cloned() };
-                    if let Some(t) = target {
-                        *dir = t;
+            Act::MoveDir(target) => {
+                if target.is_dir() {
+                    if let Some((Dlg::MoveTo { dir, rows, scroll, locations_scroll, err, .. }, _)) = &mut fm.dlg {
+                        *dir = target.clone();
                         *rows = crate::fsx::subdirs(dir);
                         *scroll = 0;
+                        *locations_scroll = 0;
                         err.clear();
                     }
                 }

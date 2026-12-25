@@ -84,9 +84,9 @@ impl Fm {
             Dlg::Conflict { reply, all, .. } => {
                 let _ = reply.send((ops::Resolve::Rename, all));
             }
-            Dlg::MoveTo { srcs, dir, rows, scroll, .. } => match crate::cmds::move_to_targets(&srcs, &dir) {
+            Dlg::MoveTo { srcs, dir, rows, scroll, locations_scroll, .. } => match crate::cmds::move_to_targets(&srcs, &dir) {
                 Ok(list) => self.job(ops::Kind::Move, list, dir, String::new()),
-                Err(e) => self.dlg = Some((Dlg::MoveTo { srcs, dir, rows, scroll, err: crate::i18n::tr(e).to_string() }, born)),
+                Err(e) => self.dlg = Some((Dlg::MoveTo { srcs, dir, rows, scroll, locations_scroll, err: crate::i18n::tr(e).to_string() }, born)),
             },
             Dlg::Props { stop, .. } => stop.store(true, std::sync::atomic::Ordering::Relaxed),
             Dlg::Settings | Dlg::Errors(_) | Dlg::Server { .. } | Dlg::Unlock { .. } => {}

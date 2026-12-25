@@ -147,12 +147,30 @@ pub fn load_base16_named(path: &Path) -> Result<(Option<String>, BTreeMap<String
     if let Some(c) = base(&y, "base0b") { colors.insert("ok".into(), c.clone()); colors.insert("green".into(), c.clone()); }
     if let Some(c) = base(&y, "base0a") { colors.insert("warn".into(), c.clone()); colors.insert("yellow".into(), c.clone()); }
 
-    // colores base24 opcionales (brillantes)
-    if let Some(c) = base(&y, "base10") { colors.insert("bright".into(), c.clone()); colors.insert("red_bright".into(), c); }
-    else if let Some(c) = colors.get("danger") { colors.insert("bright".into(), c.clone()); }
+    // colores base24 opcionales (brillantes): en la spec base24 base10 es fondo más oscuro
+    // (p. ej. Dracula #1e2029) y base12 es rojo brillante; evitamos que un fondo oscuro entre en `bright`.
+    let is_dark_bg = |hex: &str| -> bool {
+        let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0);
+        let lin = |x: u32| {
+            let x = x as f32 / 255.0;
+            if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin((v >> 16) & 0xff) + 0.7152 * lin((v >> 8) & 0xff) + 0.0722 * lin(v & 0xff) < 0.08
+    };
+    if let Some(c) = base(&y, "base12") {
+        colors.insert("bright".into(), c.clone());
+        colors.insert("red_bright".into(), c);
+    } else if let Some(c) = base(&y, "base10").filter(|c| !is_dark_bg(c)) {
+        colors.insert("bright".into(), c.clone());
+        colors.insert("red_bright".into(), c);
+    } else if let Some(c) = colors.get("danger") {
+        colors.insert("bright".into(), c.clone());
+    }
     if let Some(c) = base(&y, "base14") { colors.insert("green_bright".into(), c.clone()); }
     else if let Some(c) = colors.get("ok") { colors.insert("green_bright".into(), c.clone()); }
     if let Some(c) = base(&y, "base0c") { colors.insert("cyan".into(), c.clone()); }
+    if let Some(c) = base(&y, "base0d") { colors.insert("blue".into(), c.clone()); }
+    if let Some(c) = base(&y, "base0e") { colors.insert("magenta".into(), c.clone()); }
 
     // textHi: contraste sobre la selección. Su fondo es la mezcla acento×fondo (oscura
     // aunque el acento sea claro): decidir por el acento ponía texto casi negro sobre
