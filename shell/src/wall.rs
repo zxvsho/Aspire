@@ -30,18 +30,36 @@ pub fn default_wallpaper_path() -> PathBuf {
     aspire_px::paths::data_dir().join("aspire-shell/wallpapers/aspire-retro.png")
 }
 
+/// FNV-1a64 del fondo por defecto anterior (Retro sin icono): una copia materializada
+/// intacta con esa huella se renueva al fondo actual; una editada por el usuario, no.
+const PREV_DEFAULT_WALLPAPER_FNV: u64 = 0xb4e1_27bd_3536_b196;
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
 fn materialize_default_wallpaper(path: &Path) -> Result<(), String> {
-    if path != default_wallpaper_path() || path.is_file() {
+    if path != default_wallpaper_path() {
         return Ok(());
+    }
+    if path.is_file() {
+        let outdated = std::fs::read(path)
+            .map(|bytes| bytes.len() != DEFAULT_WALLPAPER.len() && fnv1a64(&bytes) == PREV_DEFAULT_WALLPAPER_FNV)
+            .unwrap_or(false);
+        if !outdated {
+            return Ok(());
+        }
     }
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().ok_or_else(|| "wallpaper path has no parent directory".to_string())?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    if path.is_file() {
-        return Ok(());
-    }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.tmp-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let write = (|| {
@@ -58,6 +76,13 @@ fn materialize_default_wallpaper(path: &Path) -> Result<(), String> {
 
 pub fn decodable(p: &Path) -> bool {
     p.extension().is_some_and(|e| IMAGES.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
+}
+
+/// vídeos que el motor propio anima vía ffmpeg (mp4/webm/mov/mkv/avi)
+pub const VIDEOS: &[&str] = &["mp4", "webm", "mov", "mkv", "avi"];
+
+pub fn is_video(p: &Path) -> bool {
+    p.extension().is_some_and(|e| VIDEOS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
 }
 
 /// «como portada»: el mayor trozo del centro de la imagen sw×sh con proporciones tw×th — x, y, ancho, alto
@@ -107,6 +132,7 @@ fn next_of(list: &[(&'static str, &str)], id: &str) -> &'static str {
 }
 
 /// todo de lo que depende la imagen lista; misma clave — no hay nada que recalcular
+#[derive(Clone)]
 pub struct Job {
     path: PathBuf,
     own: bool,
@@ -160,26 +186,161 @@ fn decode(path: &Path) -> Result<image::DynamicImage, String> {
         .map_err(|e| e.to_string())
 }
 
-/// imagen lista y (si se pidió) acento desde ella
-pub fn prepare(j: &Job) -> Result<(Option<Img>, Option<u32>), String> {
-    materialize_default_wallpaper(&j.path)?;
-    let src = decode(&j.path).map_err(|error| {
-        let name = j.path.file_name().unwrap_or_default().to_string_lossy();
-        format!("{}: {name} ({error})", crate::tf!("не удалось загрузить фон", "Could not load wallpaper", "Não foi possível carregar o papel de parede"))
-    })?;
-    let bg = C(j.ramp[0]);
-    if !j.own {
-        // generadas ya en paleta y a cuarto de pantalla: solo atenuación
-        let mut i = src.into_rgba8();
-        composite_background(&mut i, bg);
-        dim(&mut i, bg, j.dim);
-        let img = crate::icons::from_rgba(&i);
-        drop(i);
-        aspire_px::trim_heap();
-        return Ok((Some(img), None));
+/// cadencia de la animación de vídeo propia (el filtro fps de ffmpeg recorta a esto)
+const ANIM_FPS_MS: u64 = 42;
+
+fn gif_delay_ms(frame: &image::Frame) -> u32 {
+    let (numerator, denominator) = frame.delay().numer_denom_ms();
+    let raw = numerator.checked_div(denominator).unwrap_or(0);
+    if raw == 0 {
+        // la especificación GIF trata 0 como 100 ms
+        100
+    } else {
+        raw.max(20)
     }
+}
+
+/// Primer fotograma de un vídeo vía ffmpeg, ya escalado/recortado a tw×th («llenar»)
+fn video_first_frame(path: &Path, tw: u32, th: u32) -> Result<image::DynamicImage, String> {
+    use std::io::Read;
+    let vf = format!("scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}");
+    let mut child = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("ffmpeg no disponible ({e})"))?;
+    let frame_bytes = (tw as usize).saturating_mul(th as usize).saturating_mul(4);
+    let mut raw = vec![0u8; frame_bytes];
+    let read = child.stdout.take().map(|mut pipe| pipe.read_exact(&mut raw)).transpose();
+    let _ = child.wait();
+    read.map_err(|e| e.to_string())?;
+    image::RgbaImage::from_raw(tw, th, raw)
+        .map(image::DynamicImage::ImageRgba8)
+        .ok_or_else(|| "ffmpeg no pudo decodificar el vídeo".to_string())
+}
+
+/// ¿Cuántos fotogramas tiene el GIF? (pasada de conteo para saber si anima)
+fn gif_frame_count(path: &Path) -> usize {
+    use image::AnimationDecoder;
+    let Ok(reader) = image::ImageReader::open(path).and_then(image::ImageReader::with_guessed_format) else { return 0 };
+    let Ok(decoder) = image::codecs::gif::GifDecoder::new(reader.into_inner()) else { return 0 };
+    decoder.into_frames().count()
+}
+
+/// Resultado de preparar un fondo: un fotograma listo y, si anima, el trabajo
+/// para el hilo de animación (que decodifica en streaming, sin guardarlos todos).
+pub struct Prepared {
+    pub frame: Option<Img>,
+    pub accent: Option<u32>,
+    pub anim: Option<Job>,
+}
+
+impl Prepared {
+    fn single(img: Img) -> Prepared {
+        Prepared { frame: Some(img), accent: None, anim: None }
+    }
+
+    pub fn first(self) -> Option<Img> {
+        self.frame
+    }
+}
+
+/// Hilo de animación propia: decodifica fotograma a fotograma (ffmpeg en bucle o GIF)
+/// y los manda por Msg::WallFrame a su cadencia. Memoria constante (un fotograma en
+/// vuelo); termina cuando la generación deja de ser la vigente.
+fn run_anim(job: Job, gen: u64, counter: std::sync::Arc<std::sync::atomic::AtomicU64>, tx: calloop::channel::Sender<crate::app::Msg>) {
+    use std::io::Read;
+    use std::time::Duration;
+    let bg = C(job.ramp[0]);
+    let (tw, th) = ((job.w / job.cell).max(1), (job.h / job.cell).max(1));
+    let alive = |counter: &std::sync::atomic::AtomicU64| counter.load(std::sync::atomic::Ordering::SeqCst) == gen;
+    'outer: while alive(&counter) {
+        if is_video(&job.path) {
+            // ffmpeg en bucle continuo: decodifica/escalado ya al tamaño de pantalla (tw×th),
+            // no al tamaño original del vídeo. hwaccel auto es best-effort (fallback abajo).
+            let vf = format!("fps={:.4},scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}", 1000.0 / ANIM_FPS_MS as f64);
+            let frame_bytes = (tw as usize).saturating_mul(th as usize).saturating_mul(4);
+            let mut spawned = None;
+            for hw in [true, false] {
+                let mut cmd = std::process::Command::new("ffmpeg");
+                if hw {
+                    cmd.args(["-hwaccel", "auto"]);
+                }
+                cmd.args(["-v", "error", "-stream_loop", "-1", "-i"])
+                    .arg(&job.path)
+                    .args(["-an", "-sn", "-dn", "-vf", &vf, "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null());
+                let mut child = match cmd.spawn() {
+                    Ok(child) => child,
+                    Err(_) => continue,
+                };
+                let mut pipe = match child.stdout.take() {
+                    Some(pipe) => pipe,
+                    None => { let _ = child.kill(); let _ = child.wait(); continue; }
+                };
+                // prueba leer el primer frame para confirmar que este modo funciona
+                let mut first = vec![0u8; frame_bytes];
+                if pipe.read_exact(&mut first).is_err() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    continue;
+                }
+                spawned = Some((child, pipe, first));
+                break;
+            }
+            let Some((mut child, mut pipe, mut raw)) = spawned else { return };
+            loop {
+                if !alive(&counter) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return;
+                }
+                if let Some(img) = image::RgbaImage::from_raw(tw, th, raw) {
+                    let done = process_own(image::DynamicImage::ImageRgba8(img), &job, bg);
+                    if tx.send(crate::app::Msg::WallFrame(gen, done)).is_err() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(ANIM_FPS_MS));
+                raw = vec![0u8; frame_bytes];
+                if pipe.read_exact(&mut raw).is_err() {
+                    break; // EOF o error: se reabre fuera (con -stream_loop no debería pasar)
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            continue 'outer;
+        }
+        // GIF: iterar los fotogramas y volver a abrir al terminar (bucle)
+        let Ok(file) = std::fs::File::open(&job.path) else { return };
+        let Ok(decoder) = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file)) else { return };
+        use image::AnimationDecoder;
+        for frame in decoder.into_frames() {
+            if !alive(&counter) {
+                return;
+            }
+            let Ok(frame) = frame else { continue 'outer };
+            let delay = gif_delay_ms(&frame);
+            let done = process_own(image::DynamicImage::ImageRgba8(frame.into_buffer()), &job, bg);
+            if tx.send(crate::app::Msg::WallFrame(gen, done)).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(u64::from(delay)));
+        }
+    }
+}
+
+/// un fotograma propio listo: ajuste a pantalla, tono, compuesto y atenuación
+fn process_own(src: image::DynamicImage, j: &Job, bg: C) -> Img {
     let (sw, sh) = (src.width(), src.height());
-    let accent = if j.accent { dominant(&src.thumbnail(64, 64).to_rgba8(), &j.scheme, j.light) } else { None };
     let (tw, th) = ((j.w / j.cell).max(1), (j.h / j.cell).max(1));
     let filt = image::imageops::FilterType::Triangle;
     let mut out = if j.fit {
@@ -193,6 +354,11 @@ pub fn prepare(j: &Job) -> Result<(Option<Img>, Option<u32>), String> {
         let mut o = RgbaImage::from_pixel(tw, th, image::Rgba([(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 255]));
         image::imageops::overlay(&mut o, &pic, ((tw - rw) / 2) as i64, ((th - rh) / 2) as i64);
         o
+    } else if sw == tw && sh == th {
+        // ya al tamaño destino (p. ej. fotograma de vídeo): sin recorte ni filtrado
+        let mut o = src.to_rgba8();
+        tone(&mut o, j);
+        o
     } else {
         // resize_to_fill recorta y reduce directamente desde el formato decodificado.
         let resized = src.resize_to_fill(tw, th, filt);
@@ -205,9 +371,42 @@ pub fn prepare(j: &Job) -> Result<(Option<Img>, Option<u32>), String> {
     dim(&mut out, bg, j.dim);
     let img = crate::icons::from_rgba(&out);
     drop(out);
+    img
+}
+
+/// imagen lista y (si se pidió) acento desde ella; si anima (GIF de varios fotogramas
+/// o vídeo), el primer fotograma listo + el trabajo para el hilo de animación
+pub fn prepare(j: &Job) -> Result<Prepared, String> {
+    materialize_default_wallpaper(&j.path)?;
+    let bg = C(j.ramp[0]);
+    let fail = |error: String| {
+        let name = j.path.file_name().unwrap_or_default().to_string_lossy();
+        format!("{}: {name} ({error})", crate::tf!("не удалось загрузить фон", "Could not load wallpaper", "Não foi possível carregar o papel de parede"))
+    };
+    if !j.own {
+        // generadas ya en paleta y a cuarto de pantalla: solo atenuación
+        let src = decode(&j.path).map_err(fail)?;
+        let mut i = src.into_rgba8();
+        composite_background(&mut i, bg);
+        dim(&mut i, bg, j.dim);
+        let img = crate::icons::from_rgba(&i);
+        drop(i);
+        aspire_px::trim_heap();
+        return Ok(Prepared::single(img));
+    }
+    let (tw, th) = ((j.w / j.cell).max(1), (j.h / j.cell).max(1));
+    let (first, anim) = if is_video(&j.path) {
+        (video_first_frame(&j.path, tw, th).map_err(fail)?, true)
+    } else {
+        let src = decode(&j.path).map_err(fail)?;
+        let animated = gif_frame_count(&j.path) > 1;
+        (src, animated)
+    };
+    let accent = if j.accent { dominant(&first.thumbnail(64, 64).to_rgba8(), &j.scheme, j.light) } else { None };
+    let img = process_own(first, j, bg);
     // devolver al sistema tanto el decodificado como la imagen temporal RGBA
     aspire_px::trim_heap();
-    Ok((Some(img), accent))
+    Ok(Prepared { frame: Some(img), accent, anim: anim.then(|| j.clone()) })
 }
 
 fn composite_background(img: &mut RgbaImage, bg: C) {
@@ -715,9 +914,11 @@ impl App {
     pub fn sync_wall(&mut self) {
         if !self.st.set.wall_engine {
             self.wall_job += 1;
+            self.wall_anim.store(self.wall_job, std::sync::atomic::Ordering::SeqCst);
             self.wall_key.clear();
             self.wall_reload = false;
             self.st.wall = None;
+            self.st.wall_anim = false;
             self.st.wall_pv = None;
             self.st.wall_parked = false;
             self.st.wall_error = None;
@@ -743,6 +944,7 @@ impl App {
         }
         self.wall_key = full;
         self.wall_job += 1;
+        self.wall_anim.store(self.wall_job, std::sync::atomic::Ordering::SeqCst);
         let (n, tx) = (self.wall_job, self.tx.clone());
         let ljob = (lmode == "pixel").then(|| Job::new(&self.st.set, &self.st.t, w, h, None));
         // un hilo fondo con cola «última tarea»: cambios rápidos no generan hilos decodando 4K
@@ -774,7 +976,7 @@ impl App {
                 // pantalla inicio — misma imagen (o propia: greetWall); PNG se escribe después de enviar
                 let login = if req.lmode == "desktop" && crate::login::wanted(&req.key) {
                     match &prepared {
-                        Ok((Some(img), _)) => Some(img.clone()),
+                        Ok(p) => p.frame.clone(),
                         _ => None,
                     }
                 } else {
@@ -794,11 +996,11 @@ impl App {
         cv.notify_one();
     }
 
-    pub fn wall_ready(&mut self, n: u64, prepared: Result<(Option<Img>, Option<u32>), String>) {
+    pub fn wall_ready(&mut self, n: u64, prepared: Result<Prepared, String>) {
         if n != self.wall_job {
             return;
         }
-        let (img, accent) = match prepared {
+        let prepared = match prepared {
             Ok(result) => {
                 self.st.wall_error = None;
                 result
@@ -807,12 +1009,18 @@ impl App {
                 self.st.wall_error = Some(error.clone());
                 self.wall_key.clear();
                 self.wall_reload = false;
+                self.st.wall_anim = false;
+                self.wall_anim.store(n, std::sync::atomic::Ordering::SeqCst);
                 self.toast_note(&crate::tf!("обои", "Wallpaper", "Papel de parede"), &error);
                 self.dirty(&SKind::Modal);
                 return;
             }
         };
-        self.st.wall = img.map(std::rc::Rc::new);
+        let Prepared { frame, accent, anim } = prepared;
+        // detener animación anterior y fijar la nueva generación
+        self.wall_anim.store(n, std::sync::atomic::Ordering::SeqCst);
+        self.st.wall_anim = anim.is_some();
+        self.st.wall = frame.map(std::rc::Rc::new);
         self.st.wall_pv = self.st.wall.as_ref().map(|i| std::rc::Rc::new(shrink(i, PV_MAX)));
         self.st.wall_parked = false;
         self.wall_reload = false;
@@ -830,6 +1038,15 @@ impl App {
         self.dirty(&SKind::Modal);
         // nuevos fondos: widgets en ellos — en tono
         self.widget_contrast();
+        if let Some(job) = anim {
+            let counter = self.wall_anim.clone();
+            let tx = self.tx.clone();
+            let gen = n;
+            let _ = std::thread::Builder::new().name("wall-anim".into()).spawn(move || {
+                run_anim(job, gen, counter, tx);
+                aspire_px::trim_heap();
+            });
+        }
         let s = &mut self.st.set;
         if let (Some(a), true) = (accent, accent_from_image(s)) {
             let hex = format!("#{a:06x}");
@@ -843,8 +1060,27 @@ impl App {
 
     /// fondos ya en compositor: no hace falta imagen completa (1080p — 8 MB, 4K — 33 MB). Queda copia
     /// no más PARK puntos por lado larga: preview pestaña, medición widgets, primer frame
+    /// fotograma siguiente del fondo animado propio (streaming)
+    pub fn wall_frame(&mut self, n: u64, frame: crate::gfx::Img) {
+        if n != self.wall_job || !self.st.wall_anim {
+            return;
+        }
+        self.st.wall = Some(std::rc::Rc::new(frame));
+        self.st.wall_stamp = self.st.wall_stamp.wrapping_add(1);
+        // no actualizar wall_pv en cada fotograma: ahorro de trabajo/RAM
+        for s in self.surfs.values_mut() {
+            if matches!(s.kind, SKind::Wall) {
+                s.dirty = true;
+            }
+        }
+    }
+
     /// bloqueo y cortina. Completa recalcula wall_need, cuando vuelva a hacer falta
     pub fn wall_park(&mut self) {
+        // fondo animado: se queda el fotograma actual (aparcado/encogido pelearía con el stream)
+        if self.st.wall_anim {
+            return;
+        }
         // algunos compositores (en particular MangoWM con el fondo superpuesto) no envían frame callback
         // para la capa Background: liberamos el enorme pool de SHM cinco segundos después de enviar el cuadro
         let elapsed = self.wall_at.elapsed().as_secs();
@@ -1020,10 +1256,86 @@ mod tests {
             ramp: [0xff12_3456; 6],
         };
 
-        let (Some(img), _) = super::prepare(&job).unwrap() else { panic!("expected wallpaper image") };
+        let Some(img) = super::prepare(&job).unwrap().first() else { panic!("expected wallpaper image") };
         assert_eq!(img.px[0], 0xff12_3456);
         assert_eq!(img.px[1], 0xff89_1a2b);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn animated_gif_prepares_first_frame_and_anim_job() {
+        let dir = std::env::temp_dir().join(format!("aspire-wall-gif-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("anim.gif");
+        {
+            let file = std::fs::File::create(&path).unwrap();
+            let mut encoder = image::codecs::gif::GifEncoder::new(file);
+            for color in [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]] {
+                let delay = image::Delay::from_saturating_duration(std::time::Duration::from_millis(100));
+                let frame = image::Frame::from_parts(image::RgbaImage::from_pixel(8, 8, image::Rgba(color)), 0, 0, delay);
+                encoder.encode_frame(frame).unwrap();
+            }
+        }
+        let job = super::Job {
+            own: true,
+            path: path.clone(),
+            w: 8,
+            h: 8,
+            cell: 1,
+            fit: false,
+            tone: String::new(),
+            dim: 0.0,
+            accent: false,
+            scheme: String::new(),
+            light: false,
+            ramp: [0xff000000; 6],
+        };
+        let prepared = super::prepare(&job).unwrap();
+        assert!(prepared.anim.is_some(), "animated gif should request streaming anim");
+        let img = prepared.frame.expect("first frame");
+        assert_eq!((img.w, img.h), (8, 8));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn animated_video_prepares_first_frame_and_anim_job() {
+        let dir = std::env::temp_dir().join(format!("aspire-wall-video-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("anim.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64:d=1:r=24", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !made || !path.is_file() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return; // sin ffmpeg no hay nada que comprobar
+        }
+        assert!(super::is_video(&path));
+        let job = super::Job {
+            own: true,
+            path: path.clone(),
+            w: 16,
+            h: 16,
+            cell: 1,
+            fit: false,
+            tone: String::new(),
+            dim: 0.0,
+            accent: false,
+            scheme: String::new(),
+            light: false,
+            ramp: [0xff000000; 6],
+        };
+        let prepared = super::prepare(&job).unwrap();
+        assert!(prepared.anim.is_some(), "animated video should request streaming anim");
+        let img = prepared.frame.expect("first frame");
+        assert_eq!((img.w, img.h), (16, 16));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

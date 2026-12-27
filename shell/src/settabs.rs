@@ -101,25 +101,11 @@ pub(crate) fn tab_color(ui: &mut Ui, st: &State, b: R) {
     }
 }
 
-/// Una app del catálogo: gestionada por recolor (themeApps), plantilla del catálogo o
-/// programa de terminal que toma los colores de la paleta ANSI sin archivo propio.
+/// Una app del catálogo: gestionada por recolor (themeApps) o mediante una plantilla.
 enum AppRow {
     Managed(&'static str),
     Template(usize),
-    Ansi,
 }
-
-/// Programas TUI que se ven con la paleta ANSI de la terminal (kitty/foot): se listan cuando
-/// están instalados para que se sepa que también usan los colores de la shell.
-const ANSI_APPS: &[(&str, &str, &str)] = &[
-    ("yazi", "Yazi", "файлы и документы"),
-    ("htop", "htop", "система"),
-    ("battop", "battop", "система"),
-    ("peaclock", "peaclock", "система"),
-    ("wiremix", "wiremix", "система"),
-    ("impala", "Impala", "система"),
-    ("bluetui", "bluetui", "система"),
-];
 
 /// Fila del catálogo de apps: categoría, nombre, pista y qué hace el interruptor.
 struct AppEntry {
@@ -134,6 +120,7 @@ fn app_installed(id: &str) -> bool {
     let cfg = aspire_px::paths::config_dir();
     let home = aspire_px::paths::home();
     match id {
+        "omp" => crate::proc::have("oh-my-posh") || cfg.join("ohmyposh/aspire-dinamico.omp.json").is_file(),
         "gtk" => cfg.join("gtk-3.0").is_dir() || cfg.join("gtk-4.0").is_dir(),
         "qt" => cfg.join("qt6ct").is_dir() || cfg.join("kdeglobals").exists(),
         "vscode" => crate::recolor_apps::vscode_installed(),
@@ -152,41 +139,32 @@ fn template_installed(file: &str) -> bool {
     })
 }
 
-/// Categoría de una app por su id o nombre de plantilla.
-fn app_category(id: &str) -> &'static str {
+/// Categorías de integración que se exponen en el panel de color.
+fn app_category(id: &str) -> Option<&'static str> {
     match id {
-        "kitty" | "foot" | "alacritty" | "ghostty" | "wezterm" | "tmux" => "терминалы",
-        "helix" | "zed" | "vscode" => "редакторы",
-        "firefox" => "браузеры",
-        "vesktop" | "equibop" => "мессенджеры",
-        "favnyr" | "yazi" | "zathura" => "файлы и документы",
-        "btop" | "starship" | "cava" | "mangohud" => "система",
-        "gtk" | "qt" => "интерфейс",
-        "fuzzel" => "запуск программ",
-        _ => "прочее",
+        "kitty" | "foot" | "alacritty" | "ghostty" | "wezterm" | "tmux" | "starship" | "omp" => Some("терминалы"),
+        "helix" | "zed" | "vscode" => Some("редакторы"),
+        "gtk" | "qt" => Some("интерфейс"),
+        _ => None,
     }
 }
 
-/// Apps del catálogo que están instaladas, por categorías; las plantillas que ya cubre themeApps no se repiten.
+/// Apps instaladas que usan directamente la paleta; no repite plantillas cubiertas por themeApps.
 fn app_entries() -> Vec<AppEntry> {
-    const ORDER: &[&str] = &["терминалы", "редакторы", "браузеры", "мессенджеры", "файлы и документы", "система", "интерфейс", "запуск программ", "прочее"];
+    const ORDER: &[&str] = &["терминалы", "редакторы", "интерфейс"];
     let mut v: Vec<AppEntry> = vec![];
     for (id, name, hint) in crate::config::THEME_APPS {
+        let Some(cat) = app_category(id) else { continue };
         if app_installed(id) {
-            v.push(AppEntry { cat: app_category(id), name: name.to_string(), hint: hint.to_string(), row: AppRow::Managed(id) });
+            v.push(AppEntry { cat, name: name.to_string(), hint: hint.to_string(), row: AppRow::Managed(id) });
         }
     }
     for (i, (file, app, hint, _)) in crate::catalog::ALL.iter().enumerate() {
+        let Some(cat) = app_category(file) else { continue };
         if crate::config::THEME_APPS.iter().any(|(id, _, _)| id == file) || !template_installed(file) {
             continue;
         }
-        v.push(AppEntry { cat: app_category(file), name: app.to_string(), hint: hint.to_string(), row: AppRow::Template(i) });
-    }
-    // programas de terminal que solo necesitan la paleta ANSI (ya la reciben de kitty/foot)
-    for (bin, name, cat) in ANSI_APPS {
-        if crate::proc::have(bin) && !v.iter().any(|e| e.name == *name) {
-            v.push(AppEntry { cat, name: name.to_string(), hint: "цвета терминала ANSI".to_string(), row: AppRow::Ansi });
-        }
+        v.push(AppEntry { cat, name: app.to_string(), hint: hint.to_string(), row: AppRow::Template(i) });
     }
     v.sort_by_key(|e| ORDER.iter().position(|c| *c == e.cat).unwrap_or(ORDER.len()));
     v
@@ -222,25 +200,19 @@ fn app_themes(ui: &mut Ui, st: &State, b: R, tw: i32) {
                 ui.toggle(R::new(b.x, y, b.w, 40), &e.name, &e.hint, on, Act::STplPick(i));
                 y += 46;
             }
-            // sin archivo propio: los colores llegan por la paleta ANSI de la terminal
-            AppRow::Ansi => {
-                ui.cv.fill(R::new(b.x + 4, y + 10, 4, 4), t.ok);
-                ui.text_in(PX, R::new(b.x + 14, y, b.w - 14, 20), &e.name, t.text);
-                ui.text_in(PX, R::new(b.x + 14, y + 18, b.w - 14, 16), &e.hint, t.text_faint);
-                y += 40;
-            }
         }
     }
-    // propio config fastfetch, propia paleta starship (#27): aspire no los sobreescribe y lo dice
+    // propia paleta starship (#27): aspire no la sobreescribe y lo dice
     for n in crate::restyle::app_notes(&st.restyle) {
         ui.wrap(PX, R::new(b.x, y, b.w, 40), &n, t.text_dim, 2);
         y += 40;
     }
     y += 6;
     y = title(ui, b.x, y, b.w, "свои шаблоны");
-    ui.button(R::new(b.x, y, 220, 28), "папка шаблонов", "folder", Tone::Plain, false, true, Act::SCycle("templates_open"));
+    ui.button(R::new(b.x, y, 220, 28), &crate::tf!("добавить шаблон", "add template", "adicionar modelo"), "folder", Tone::Plain, false, true, Act::SCycle("templates_open"));
     ui.button(R::new(b.x + 230, y, 220, 28), "перекрасить сейчас", "reboot", Tone::Plain, false, true, Act::SCycle("theme_rerun"));
-    y += 40;
+    ui.text_in(PX, R::new(b.x, y + 30, b.w, 18), &crate::tf!("откроет папку для добавления или редактирования шаблонов", "opens the folder to add or edit templates", "abre a pasta para adicionar ou editar modelos"), t.text_faint);
+    y += 54;
     // что вышло у каждого шаблона в последний раз (restyle.json)
     crate::restyle::draw(ui, st, b, y);
 }
@@ -372,9 +344,10 @@ pub(crate) fn tab_look(ui: &mut Ui, st: &State, b: R) {
     ui.slider(R::new(b.x, y, half, 40), "пиксельность", lvl as f32 / 3.0, PIXEL_LEVELS[lvl], 4, Act::SSlider("pixel_level", 0.0, 3.0, 3));
     ui.toggle(R::new(b.x + half + 20, y, half, 40), "лёгкий режим", "без размытия и анимаций", s.lite, Act::SBool("lite"));
     y += 48;
-    // размытие рисует композитор (ext-background-effect), каждый кадр
-    ui.toggle(R::new(b.x, y, half, 26), "размытие под панелями", "", s.blur_shell, Act::SBool("blur_shell"));
-    ui.toggle(R::new(b.x + half + 20, y, half, 26), "размытие под терминалами", "", s.blur_term, Act::SBool("blur_term"));
+    // размытие рисует композитор (ext-background-effect), каждый кадр; en modo ligero se apaga
+    let blur_ok = !s.lite;
+    ui.toggle(R::new(b.x, y, half, 26), "размытие под панелями", if s.lite { "apagado por modo ligero" } else { "" }, s.blur_shell && blur_ok, Act::SBool("blur_shell"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 26), "размытие под терминалами", if s.lite { "apagado por modo ligero" } else { "" }, s.blur_term && blur_ok, Act::SBool("blur_term"));
     y += 38;
     // анимации — своя вкладка (animtab.rs); развёртка — только шелл
     ui.toggle(R::new(b.x, y, b.w, 26), "строки развёртки на панелях шелла (как на старом мониторе)", "", s.scanlines, Act::SBool("scanlines"));
@@ -434,10 +407,11 @@ pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {
     y += 32;
     let files = match s.default_files.as_str() {
         "system" => "система",
-        "favnyr" => "Favnyr",
         _ => "Aspire Files",
     };
     opt_btn(ui, R::new(lx, y, half, 26), "файлы", files, Act::SCycle("default_files"));
+    let editor = st.apps.iter().find(|app| app.id == s.default_editor).map(|app| app.name.as_str()).unwrap_or("система");
+    opt_btn(ui, R::new(rx, y, half, 26), &crate::tf!("редактор", "editor", "editor"), editor, Act::SCycle("default_editor"));
     y += 38;
     y = title(ui, b.x, y, b.w, "простой");
     let mins = |m: u32| if m == 0 { "никогда".to_string() } else { crate::tf!("{m} мин", "{m} min", "{m} min") };
@@ -459,7 +433,7 @@ pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {
     let hint = if pending {
         crate::tf!("подтверди запрос в окне авторизации", "Confirm the administrator request", "Confirme a solicitação do administrador")
     } else if blocked {
-        crate::tf!("программная блокировка сохраняется", "Software block persists", "Bloqueio por software persistente")
+        crate::tf!("блокировка сохраняется", "Software block persists", "Bloqueio por software persistente")
     } else {
         crate::tf!("для блокировки нужны права администратора", "Administrator authorization required", "É necessária autorização do administrador")
     };
@@ -597,10 +571,10 @@ pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
     ui.text_in(PX, R::new(b.x, y, b.w, 20), "пишется в ~/.config/mango/aspire-shell.toml (подключён из config.toml)", t.text_faint);
     y += 30;
     y = title(ui, b.x, y, b.w, "мышь и тачпад");
-    ui.toggle(R::new(b.x, y, b.w, 40), "фокус за мышью", "окно под курсором получает клавиатуру; без него — по щелчку", s.focus_follows_mouse, Act::SBool("focus_follows_mouse"));
+    ui.toggle(R::new(b.x, y, b.w, 40), "фокус за мышью", "фокус следует за курсором; иначе — щелчок", s.focus_follows_mouse, Act::SBool("focus_follows_mouse"));
     y += 46;
     ui.toggle(R::new(b.x, y, half, 40), "касание — щелчок", "лёгкое касание тачпада", s.touchpad_tap, Act::SBool("touchpad_tap"));
-    ui.toggle(R::new(b.x + half + 20, y, half, 40), "естественная прокрутка", "тачпад листает, как телефон", s.touchpad_natural, Act::SBool("touchpad_natural"));
+    ui.toggle(R::new(b.x + half + 20, y, half, 40), "естественная прокрутка", "прокрутка следует за пальцами", s.touchpad_natural, Act::SBool("touchpad_natural"));
     y += 50;
     y = title(ui, b.x, y, b.w, "плавающие окна");
     ui.toggle(R::new(b.x, y, half, 40), "фото и видео", "Telegram, aspire-view, mpv…", s.float_media, Act::SBool("float_media"));
@@ -766,54 +740,45 @@ fn format_uptime(secs: u64) -> String {
     }
 }
 
-fn info_row(ui: &mut Ui, x: i32, y: i32, w: i32, label: &str, value: &str) -> i32 {
+#[allow(clippy::too_many_arguments)]
+fn stat_card(ui: &mut Ui, r: R, icon: &str, label: &str, value: &str, sub: &str, ratio: f32, col: crate::gfx::C) {
     let t = ui.t;
-    ui.text_in(PX, R::new(x, y, 168, 22), label, t.text_faint);
-    ui.text_in(PX, R::new(x + 178, y, w - 178, 22), value, t.text);
-    y + 24
+    ui.cv.pxbox(r, &BoxStyle::new(t.surface, t.border).bevel(true));
+    ui.cv.fill(R::new(r.x + 2, r.y + 2, 3, r.h - 4), col);
+    ui.cv.icon(icon, r.x + 12, r.y + 10, 2, col);
+    ui.text_in(PX, R::new(r.x + 32, r.y + 7, r.w - 40, 20), label, t.text_faint);
+    ui.text_in(PX, R::new(r.x + 12, r.y + 30, r.w - 22, 22), value, t.text_hi);
+    if !sub.is_empty() {
+        ui.text_in(PX, R::new(r.x + 12, r.y + 50, r.w - 22, 18), sub, t.text_dim);
+    }
+    let bar = R::new(r.x + 12, r.bottom() - 16, r.w - 24, 8);
+    ui.cv.gauge(bar, 18, ratio.clamp(0.0, 1.0), col, t.bg.lerp(t.border, 0.35), 2);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn info_card_row(ui: &mut Ui, x: i32, y: i32, w: i32, icon: &str, label: &str, value: &str, sep: bool) -> i32 {
+    let t = ui.t;
+    ui.cv.icon(icon, x + 10, y + 5, 2, t.text_faint);
+    ui.text_in(PX, R::new(x + 30, y + 2, 148, 22), label, t.text_faint);
+    ui.text_in(PX, R::new(x + 184, y + 2, w - 194, 22), value, t.text);
+    if sep {
+        ui.cv.fill(R::new(x + 10, y + 25, w - 20, 1), t.border.fade(0.45));
+    }
+    y + 27
 }
 
 pub(crate) fn tab_sysinfo(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
-    let mut y = title(ui, b.x, b.y, b.w, "характеристики системы");
+    let mut y = b.y;
 
-    // Lectura bajo demanda: no se guarda nada en `State`, cero consumo adicional de RAM.
+    // Lectura bajo demanda: cero caché adicional en `State` (sin impacto en RAM en reposo).
     let (cpu_model, physical_cores) = std::fs::read_to_string("/proc/cpuinfo").ok().map(|s| parse_cpu_model(&s)).unwrap_or((None, 0));
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let cores_txt = if physical_cores > 0 && physical_cores != threads {
-        format!("{physical_cores} / {threads}")
+        format!("{physical_cores}C / {threads}T")
     } else {
-        format!("{threads}")
+        format!("{threads}T")
     };
-
-    // Procesador
-    y = info_row(ui, b.x, y, b.w, "процессор", cpu_model.as_deref().unwrap_or("—"));
-    let cpu_state = if st.sys.temp > 0.0 {
-        format!("{cores_txt} · {:.0}% · {:.0}°C", st.sys.cpu, st.sys.temp)
-    } else {
-        format!("{cores_txt} · {:.0}%", st.sys.cpu)
-    };
-    y = info_row(ui, b.x, y, b.w, "ядра и загрузка", &cpu_state);
-    ui.cv.gauge(R::new(b.x, y, b.w, 10), 28, (st.sys.cpu / 100.0).clamp(0.0, 1.0), t.red, t.surface.lerp(t.border, 0.3), 2);
-    y += 22;
-
-    // Memoria RAM y swap (reutiliza los valores ya muestreados en `st.sys`)
-    let ram_txt = if st.sys.mem_total > 0.0 {
-        format!("{:.1} / {:.1} GiB ({:.0}%)", st.sys.mem_used, st.sys.mem_total, st.sys.mem)
-    } else {
-        "—".to_string()
-    };
-    y = info_row(ui, b.x, y, b.w, "оперативная память", &ram_txt);
-    ui.cv.gauge(R::new(b.x, y, b.w, 10), 28, (st.sys.mem / 100.0).clamp(0.0, 1.0), t.red, t.surface.lerp(t.border, 0.3), 2);
-    y += 20;
-    if st.sys.swap_total > 0.0 {
-        let swap_txt = format!("{:.1} / {:.1} GiB ({:.0}%)", st.sys.swap_used, st.sys.swap_total, st.sys.swap);
-        y = info_row(ui, b.x, y, b.w, "подкачка (swap)", &swap_txt);
-    }
-
-    y += 10;
-    y = title(ui, b.x, y, b.w, "устройство и система");
-
     let device = dmi_device();
     let os = std::fs::read_to_string("/etc/os-release").ok().and_then(|s| parse_os_release(&s));
     let kernel = read_trimmed("/proc/sys/kernel/osrelease");
@@ -821,29 +786,116 @@ pub(crate) fn tab_sysinfo(ui: &mut Ui, st: &State, b: R) {
     let uptime = read_trimmed("/proc/uptime")
         .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
         .map(|s| format_uptime(s.max(0.0) as u64));
+    let gpu = gpu_driver();
 
-    if let Some(dev) = device.as_deref() {
-        y = info_row(ui, b.x, y, b.w, "устройство", dev);
-    }
-    y = info_row(ui, b.x, y, b.w, "система", os.as_deref().unwrap_or("Linux"));
-    y = info_row(ui, b.x, y, b.w, "ядро", kernel.as_deref().unwrap_or("—"));
-    y = info_row(ui, b.x, y, b.w, "архитектура", std::env::consts::ARCH);
-    if let Some(h) = host.as_deref() {
-        y = info_row(ui, b.x, y, b.w, "имя хоста", h);
-    }
-    if let Some(drv) = gpu_driver() {
-        let gpu_txt = if st.sys.has_gpu && !st.sys.gpu_sleep && st.sys.gpu_temp > 0.0 {
-            format!("{drv} · {:.0}°C · {:.0}%", st.sys.gpu_temp, st.sys.gpu_load)
-        } else {
-            drv
-        };
-        y = info_row(ui, b.x, y, b.w, "видеокарта", &gpu_txt);
-    }
-    y = info_row(ui, b.x, y, b.w, "диск /", &format!("{:.0}%", st.sys.disk));
+    // Banner principal de referencia (sistema, equipo, kernel y uptime)
+    let hero = R::new(b.x, y, b.w, 68);
+    ui.cv.pxbox(hero, &BoxStyle::new(t.surface_hi, t.red).bevel(true).shadow(2));
+    ui.cv.fill(R::new(hero.x + 2, hero.y + 2, 4, hero.h - 4), t.red);
+    ui.cv.icon("aspire", hero.x + 16, hero.y + 18, 4, t.red);
+    let os_title = os.as_deref().unwrap_or("Linux");
+    ui.text_in(font::px(18), R::new(hero.x + 54, hero.y + 11, hero.w - 190, 24), os_title, t.text_hi);
+    let sub_line = format!(
+        "{} · {}",
+        device.as_deref().or(host.as_deref()).unwrap_or("PC"),
+        kernel.as_deref().unwrap_or("—")
+    );
+    ui.text_in(PX, R::new(hero.x + 54, hero.y + 38, hero.w - 190, 20), &sub_line, t.text_dim);
     if let Some(up) = uptime.as_deref() {
-        y = info_row(ui, b.x, y, b.w, "время работы", up);
+        let pill = R::new(hero.right() - 124, hero.y + 21, 112, 26);
+        ui.cv.pxbox(pill, &BoxStyle::new(t.bg.lerp(t.surface, 0.5), t.border));
+        ui.cv.icon("clock", pill.x + 8, pill.y + 6, 2, t.red);
+        ui.text_in(PX, R::new(pill.x + 26, pill.y + 3, pill.w - 30, 20), up, t.text);
     }
-    let _ = info_row(ui, b.x, y, b.w, "оболочка", &format!("aspire-shell {} · {:.1} MB", env!("CARGO_PKG_VERSION"), st.rss));
+    y += 80;
+
+    // Tarjetas 2×2 de rendimiento en vivo (`st.sys.{cpu,mem,swap,disk}` son razones 0.0..=1.0)
+    let gap = 10;
+    let cw = (b.w - gap) / 2;
+    let ch = 92;
+    let cpu_pct = (st.sys.cpu * 100.0).clamp(0.0, 100.0);
+    let cpu_val = format!("{cpu_pct:.0}%");
+    let cpu_sub = if st.sys.temp > 0.0 {
+        format!("{cores_txt} · {:.0}°C", st.sys.temp)
+    } else {
+        cores_txt.clone()
+    };
+    let cpu_col = if st.sys.temp >= 80.0 || cpu_pct >= 90.0 { t.ember } else { t.red };
+    stat_card(ui, R::new(b.x, y, cw, ch), "cpu", "процессор", &cpu_val, &cpu_sub, st.sys.cpu, cpu_col);
+
+    let mem_pct = (st.sys.mem * 100.0).clamp(0.0, 100.0);
+    let ram_val = if st.sys.mem_total > 0.0 {
+        format!("{:.1} / {:.1} GiB", st.sys.mem_used, st.sys.mem_total)
+    } else {
+        "—".to_string()
+    };
+    let ram_sub = format!("{mem_pct:.0}%");
+    let ram_col = if mem_pct >= 85.0 { t.ember } else { t.ok };
+    stat_card(ui, R::new(b.x + cw + gap, y, b.w - cw - gap, ch), "ram", "оперативная память", &ram_val, &ram_sub, st.sys.mem, ram_col);
+    y += ch + gap;
+
+    let disk_pct = (st.sys.disk * 100.0).clamp(0.0, 100.0);
+    let disk_val = format!("{disk_pct:.0}%");
+    let disk_col = if disk_pct >= 90.0 { t.ember } else { t.warn };
+    stat_card(ui, R::new(b.x, y, cw, ch), "grid", "диск /", &disk_val, "root filesystem", st.sys.disk, disk_col);
+
+    let swap_pct = (st.sys.swap * 100.0).clamp(0.0, 100.0);
+    let (swap_val, swap_sub, swap_ratio, swap_col) = if st.sys.swap_total > 0.0 {
+        (
+            format!("{:.1} / {:.1} GiB", st.sys.swap_used, st.sys.swap_total),
+            format!("{swap_pct:.0}%"),
+            st.sys.swap,
+            if swap_pct >= 75.0 { t.ember } else { t.red },
+        )
+    } else if st.sys.has_gpu && !st.sys.gpu_sleep && (st.sys.gpu_load_available || st.sys.gpu_temp > 0.0) {
+        let gpu_val = match (st.sys.gpu_load_available, st.sys.gpu_temp > 0.0) {
+            (true, true) => format!("{:.0}% · {:.0}°C", st.sys.gpu_load * 100.0, st.sys.gpu_temp),
+            (true, false) => format!("{:.0}%", st.sys.gpu_load * 100.0),
+            (false, true) => format!("{:.0}°C", st.sys.gpu_temp),
+            (false, false) => "—".into(),
+        };
+        (
+            gpu_val,
+            gpu.clone().unwrap_or_else(|| "GPU".into()),
+            if st.sys.gpu_load_available { st.sys.gpu_load } else { 0.0 },
+            t.red,
+        )
+    } else {
+        ("—".into(), "swap off".into(), 0.0, t.text_faint)
+    };
+    let right_label = if st.sys.swap_total > 0.0 { "подкачка (swap)" } else { "видеокарта" };
+    let right_icon = if st.sys.swap_total > 0.0 { "gauge" } else { "bolt" };
+    stat_card(ui, R::new(b.x + cw + gap, y, b.w - cw - gap, ch), right_icon, right_label, &swap_val, &swap_sub, swap_ratio, swap_col);
+    y += ch + 14;
+
+    // Tarjeta de referencia de hardware y entorno
+    y = title(ui, b.x, y, b.w, "устройство и система");
+    let rows_count = 6 + usize::from(device.is_some()) + usize::from(host.is_some()) + usize::from(gpu.is_some());
+    let card_h = rows_count as i32 * 27 + 10;
+    let card = R::new(b.x, y, b.w, card_h);
+    ui.cv.pxbox(card, &BoxStyle::new(t.surface, t.border));
+    let mut ry = card.y + 5;
+    ry = info_card_row(ui, card.x, ry, card.w, "cpu", "процессор", cpu_model.as_deref().unwrap_or("—"), true);
+    if let Some(drv) = gpu.as_deref() {
+        let mut metrics = Vec::new();
+        if st.sys.has_gpu && !st.sys.gpu_sleep {
+            if st.sys.gpu_temp > 0.0 { metrics.push(format!("{:.0}°C", st.sys.gpu_temp)); }
+            if st.sys.gpu_load_available { metrics.push(format!("{:.0}%", st.sys.gpu_load * 100.0)); }
+        }
+        let gpu_txt = if metrics.is_empty() { drv.to_string() } else { format!("{drv} · {}", metrics.join(" · ")) };
+        ry = info_card_row(ui, card.x, ry, card.w, "bolt", "видеокарта", &gpu_txt, true);
+    }
+    if let Some(dev) = device.as_deref() {
+        ry = info_card_row(ui, card.x, ry, card.w, "grid", "устройство", dev, true);
+    }
+    ry = info_card_row(ui, card.x, ry, card.w, "about", "система", os_title, true);
+    ry = info_card_row(ui, card.x, ry, card.w, "sliders", "ядро", kernel.as_deref().unwrap_or("—"), true);
+    ry = info_card_row(ui, card.x, ry, card.w, "gear", "архитектура", std::env::consts::ARCH, true);
+    if let Some(h) = host.as_deref() {
+        ry = info_card_row(ui, card.x, ry, card.w, "net", "имя хоста", h, true);
+    }
+    ry = info_card_row(ui, card.x, ry, card.w, "tile", "композитор", crate::mango::NAME, true);
+    let _ = info_card_row(ui, card.x, ry, card.w, "aspire", "оболочка", &format!("aspire-shell {} · {:.1} MB RSS", env!("CARGO_PKG_VERSION"), st.rss), false);
 }
 
 pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
@@ -876,4 +928,23 @@ pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
     let bw = (b.w - 12) / 2;
     ui.button(R::new(b.x, y, bw, 30), "ассистент настроек заново", "about", Tone::Plain, false, true, Act::SCycle("open_welcome"));
     ui.button(R::new(b.x + bw + 12, y, bw, 30), "модули: поставить или убрать", "gear", Tone::Primary, false, true, Act::SCycle("open_setup"));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn color_apps_only_expose_shell_components_editors_and_terminals() {
+        for id in ["gtk", "qt"] {
+            assert_eq!(super::app_category(id), Some("интерфейс"));
+        }
+        for id in ["kitty", "foot", "alacritty", "starship", "omp"] {
+            assert_eq!(super::app_category(id), Some("терминалы"));
+        }
+        for id in ["zed", "vscode", "helix"] {
+            assert_eq!(super::app_category(id), Some("редакторы"));
+        }
+        for id in ["firefox", "btop", "yazi", "mangohud"] {
+            assert_eq!(super::app_category(id), None);
+        }
+    }
 }

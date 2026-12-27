@@ -10,6 +10,7 @@ use crate::font::PX;
 use crate::gfx::{BoxStyle, C, Img, R};
 use crate::ui::{Act, Cur, Tone, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
+use smithay_client_toolkit::shell::WaylandSurface;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 
 pub const SIZE: (i32, i32) = (780, 560);
+const CAROUSEL_PREVIEW: (i32, i32) = (768, 432);
 const COLS: usize = 4;
 const ROWS: usize = 4;
 /// клетка 16:9 и зазор между клетками
@@ -30,10 +32,13 @@ const GY: i32 = 76;
 const MAX: usize = 500;
 /// строк про запас сверху и снизу видимых
 const SPARE: usize = 2;
+const GENERATED_SELECTION: &str = "@generated";
 
 /// очередь нити миниатюр: первая видимая строка, что уже сделано, пора ли выйти
 struct Q {
     top: usize,
+    cur: usize,
+    carousel: bool,
     have: Vec<bool>,
     stop: bool,
 }
@@ -60,6 +65,8 @@ pub struct Walls {
     pub thumbs: HashMap<usize, Option<Rc<Img>>>,
     /// клетка под клавиатурой
     pub cur: usize,
+    /// временный режим: Ctrl+S переключает между сеткой и широким карусельным просмотром
+    pub carousel: bool,
     /// первая видимая строка
     pub top: usize,
     /// открыт из настроек: туда и вернуться
@@ -73,7 +80,7 @@ pub struct Walls {
 
 /// папка обоев: своя из настроек (wallDir), иначе Wallpapers в «Изображениях», папка текущих
 /// обоев, сами «Изображения», дом. Трогает диск (сетевая папка может думать): только в нити
-fn dir(wall_dir: &str, cur: Option<&Path>) -> PathBuf {
+pub(crate) fn dir(wall_dir: &str, cur: Option<&Path>) -> PathBuf {
     let own = aspire_px::paths::expand(wall_dir);
     if !wall_dir.trim().is_empty() && own.is_dir() {
         return own;
@@ -100,7 +107,7 @@ fn file_name(p: &Path) -> String {
 /// отброшено сверх MAX
 fn list(dir: &Path) -> (Vec<PathBuf>, usize) {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| !file_name(p).starts_with('.') && crate::wall::decodable(p) && p.is_file()).collect())
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| !file_name(p).starts_with('.') && (crate::wall::decodable(p) || crate::wall::is_video(p)) && p.is_file()).collect())
         .unwrap_or_default();
     v.sort_by(|a, b| aspire_px::paths::natural(&file_name(a), &file_name(b)));
     let more = v.len().saturating_sub(MAX);
@@ -113,21 +120,67 @@ fn window(top: usize, n: usize, spare: usize) -> std::ops::Range<usize> {
     (top.saturating_sub(spare) * COLS).min(n)..((top + ROWS + spare) * COLS).min(n)
 }
 
+fn needed(top: usize, n: usize, carousel: bool, cur: usize) -> Vec<usize> {
+    if carousel {
+        [-2, -1, 0, 1, 2].into_iter().filter_map(|step| carousel_index(cur, n, step)).collect()
+    } else {
+        window(top, n, 0).chain(window(top, n, SPARE)).collect()
+    }
+}
+
+fn carousel_index(cur: usize, len: usize, step: i32) -> Option<usize> {
+    (len > 0).then(|| (cur as i64 + i64::from(step)).rem_euclid(len as i64) as usize)
+}
+
+fn selection_index(tiles: &[PathBuf], remembered: &str, current: Option<&Path>) -> usize {
+    if remembered == GENERATED_SELECTION {
+        return 0;
+    }
+    let find = |path: &Path| tiles.iter().skip(1).position(|tile| tile == path).map(|i| i + 1);
+    (!remembered.is_empty())
+        .then(|| find(Path::new(remembered)))
+        .flatten()
+        .or_else(|| current.and_then(find))
+        .unwrap_or(0)
+}
+
 /// миниатюра под клетку: обрезка по центру до 16:9 и уменьшение ровно до размера окна клетки
-fn make(p: &Path) -> Option<Img> {
+fn make(p: &Path, carousel: bool) -> Option<Img> {
     let mtime = std::fs::metadata(p).ok()?.mtime();
-    let t = crate::icons::thumb(p, mtime, 192)?;
-    let (w, h) = ((TW - 6) as u32, (TH - 6) as u32);
+    let (w, h) = if carousel { CAROUSEL_PREVIEW } else { (TW - 6, TH - 6) };
+    let size = if carousel { CAROUSEL_PREVIEW.0 } else { 192 };
+    if crate::wall::is_video(p) {
+        // póster del vídeo en la caché compartida (como aspire-files): ffmpegthumbnailer
+        let cp = crate::icons::thumb_path(p, mtime, size);
+        if !cp.is_file() {
+            if let Some(parent) = cp.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let tmp = crate::icons::thumb_tmp(&cp);
+            let ok = std::process::Command::new("ffmpegthumbnailer")
+                .arg("-i").arg(p).arg("-o").arg(&tmp)
+                .args(["-s", &size.to_string(), "-c", "png", "-q", "6"])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !ok || std::fs::rename(&tmp, &cp).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+    let t = crate::icons::thumb(p, mtime, size)?;
     // наибольший кусок с пропорциями клетки, как обои «заполнить»
-    let (x, y, cw, ch) = crate::wall::cover_rect(t.width(), t.height(), w, h);
+    let (x, y, cw, ch) = crate::wall::cover_rect(t.width(), t.height(), w as u32, h as u32);
     let crop = image::imageops::crop_imm(&t, x, y, cw, ch).to_image();
-    let r = image::imageops::resize(&crop, w, h, image::imageops::FilterType::Lanczos3);
+    let r = image::imageops::resize(&crop, w as u32, h as u32, image::imageops::FilterType::Lanczos3);
     Some(crate::icons::from_rgba(&r))
 }
 
 /// нить миниатюр: берёт несделанную клетку (видимые строки, потом запасные), ждёт, когда окно
 /// сдвинут; send — отдать готовую (false — получателя нет, выйти)
-fn spawn(tiles: Arc<[PathBuf]>, q: Arc<(Mutex<Q>, Condvar)>, send: impl Fn(usize, Option<Img>) -> bool + Send + 'static) {
+fn spawn(tiles: Arc<[PathBuf]>, q: Arc<(Mutex<Q>, Condvar)>, send: impl Fn(usize, bool, Option<Img>) -> bool + Send + 'static) {
     let _ = std::thread::Builder::new().name("walls".into()).spawn(move || {
         let mut made = 0;
         loop {
@@ -139,10 +192,10 @@ fn spawn(tiles: Arc<[PathBuf]>, q: Arc<(Mutex<Q>, Condvar)>, send: impl Fn(usize
                         aspire_px::trim_heap();
                         return;
                     }
-                    let (top, n) = (g.top, tiles.len());
-                    if let Some(i) = window(top, n, 0).chain(window(top, n, SPARE)).find(|&i| !g.have[i]) {
+                    let (top, cur, carousel, n) = (g.top, g.cur, g.carousel, tiles.len());
+                    if let Some(i) = needed(top, n, carousel, cur).into_iter().find(|&i| !g.have[i]) {
                         g.have[i] = true;
-                        break i;
+                        break (i, carousel);
                     }
                     // делать нечего: память больших декодов — системе, пока ждём
                     if made > 0 {
@@ -153,7 +206,8 @@ fn spawn(tiles: Arc<[PathBuf]>, q: Arc<(Mutex<Q>, Condvar)>, send: impl Fn(usize
                     g = n;
                 }
             };
-            if !send(i, make(&tiles[i])) {
+            let (i, carousel) = i;
+            if !send(i, carousel, make(&tiles[i], carousel)) {
                 return;
             }
             made += 1;
@@ -177,17 +231,111 @@ fn selection_accent(t: &aspire_px::theme::Theme) -> C {
     aspire_px::theme::scale_v(t.red, if t.light { 0.82 } else { 1.3 })
 }
 
+pub fn size(carousel: bool, output: (i32, i32)) -> (i32, i32) {
+    if !carousel {
+        return SIZE;
+    }
+    let (ow, oh) = output;
+    (ow.max(1), (oh - 72).max(480).min(oh.max(1)))
+}
+
+fn draw_carousel_card(ui: &mut Ui, st: &State, r: R, index: Option<usize>, action: Act, selected: bool) {
+    let t = ui.t;
+    let wl = &st.walls;
+    let Some(i) = index.filter(|i| *i < wl.tiles.len()) else { return };
+    let hovered = ui.hover(r);
+    let edge = if selected { selection_accent(&t) } else if hovered { t.text_dim } else { t.border };
+    ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, edge).shadow(if selected { 12 } else { 3 }));
+    let inner = r.inset(3);
+    match wl.thumbs.get(&i) {
+        Some(Some(img)) => {
+            ui.cv.push_clip(inner);
+            ui.cv.image_scaled(img, inner, 1.0);
+            ui.cv.pop_clip();
+        }
+        Some(None) => ui.cv.icon_in("image", inner, 3, t.text_faint),
+        None => ui.cv.icon_in("image", inner, 3, t.border),
+    }
+    if !selected {
+        ui.cv.fill(inner, t.bg.alpha(0.24));
+    }
+    ui.zone(r, action, Cur::Pointer);
+}
+
+fn draw_carousel(ui: &mut Ui, st: &State, fr: R) {
+    let wl = &st.walls;
+    let len = wl.tiles.len();
+    if len == 0 {
+        return;
+    }
+
+    let center_w = (fr.w / 2).clamp(220, 960).min(fr.w.max(1));
+    let center_h = center_w * 9 / 16;
+    let center = R::new((fr.w - center_w) / 2, (fr.h - center_h) / 2, center_w, center_h);
+    let side_w = center_w * 3 / 4;
+    let side_h = side_w * 9 / 16;
+    let side_peek = side_w * 2 / 5;
+    let side_y = (fr.h - side_h) / 2;
+    let left_side = R::new(center.x - side_peek, side_y, side_w, side_h);
+    let right_side = R::new(center.right() - side_w + side_peek, side_y, side_w, side_h);
+    let far_w = side_w * 3 / 4;
+    let far_h = far_w * 9 / 16;
+    let far_peek = far_w * 2 / 5;
+    let far_y = (fr.h - far_h) / 2;
+    let left_far = R::new(left_side.x - far_peek, far_y, far_w, far_h);
+    let right_far = R::new(right_side.right() - far_w + far_peek, far_y, far_w, far_h);
+
+    draw_carousel_card(ui, st, left_far, carousel_index(wl.cur, len, -2).filter(|_| len > 2), Act::WallsStep(-2), false);
+    draw_carousel_card(ui, st, right_far, carousel_index(wl.cur, len, 2).filter(|_| len > 2), Act::WallsStep(2), false);
+    draw_carousel_card(ui, st, left_side, carousel_index(wl.cur, len, -1).filter(|_| len > 1), Act::WallsStep(-1), false);
+    draw_carousel_card(ui, st, right_side, carousel_index(wl.cur, len, 1).filter(|_| len > 1), Act::WallsStep(1), false);
+    draw_carousel_card(ui, st, center, Some(wl.cur), Act::WallPick(wl.cur), true);
+}
+
+fn draw_footer(ui: &mut Ui, st: &State, fr: R, hovered: Option<usize>, skwd: bool) {
+    let t = ui.t;
+    let wl = &st.walls;
+    let fy = fr.bottom() - 34;
+    ui.cv.fill(R::new(1, fy - 8, fr.w - 2, 1), t.border);
+    let name = match hovered.unwrap_or(wl.cur) {
+        _ if wl.tiles.is_empty() => String::new(),
+        0 => crate::i18n::tr("пиксельные из палитры").to_string(),
+        i => wl.tiles.get(i).map(|p| file_name(p)).unwrap_or_default(),
+    };
+    ui.cv.text_in(ui.f, PX, R::new(GX, fy, fr.w / 2, 24), &name, t.text);
+    let cell = crate::wall::cell(st.set.wall_pixel);
+    if !skwd && cell > 1 && wl.more == 0 {
+        let label = crate::tf!("фото — клетками {} px · как есть", "photos in {} px cells · as is", "fotos em células de {} px · como está", cell);
+        let bw = ui.f.width(PX, &label) + 44;
+        ui.button(R::new(fr.right() - GX - bw, fy - 2, bw, 26), &label, "image", Tone::Ghost, false, true, Act::SWall("cells_off"));
+        return;
+    }
+    let hint = if skwd {
+        crate::i18n::tr("обои ведёт skwd-wall: выбор здесь выключит его").to_string()
+    } else if wl.more > 0 {
+        crate::tf!("показаны первые {}, ещё {}", "the first {} shown, {} more", "primeiros {} exibidos, mais {}", MAX, wl.more)
+    } else {
+        crate::tf!("←/→ — листать · Enter — выбрать · Ctrl+S — карусель", "←/→ browse · Enter apply · Ctrl+S carousel", "←/→ navegar · Enter aplicar · Ctrl+S carrossel")
+    };
+    ui.cv.text_right(ui.f, PX, R::new(fr.w / 2, fy, fr.w / 2 - GX, 24), &hint, if skwd { t.warn } else { t.text_faint });
+}
+
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
     let wl = &st.walls;
-    let loading = wl.tiles.is_empty();
     let fr = R::new(0, 0, w - 6, h - 6);
+    if wl.carousel {
+        draw_carousel(ui, st, fr);
+        return;
+    }
+    let loading = wl.tiles.is_empty();
     ui.frame(fr, false);
     ui.header(R::new(1, 1, fr.w - 2, 30), "image", "обои", "");
     ui.ghost(R::new(fr.right() - 28, 5, 24, 22), "close", Act::WallsBack);
-    // папка — как есть (путь не переводится), кнопки справа
+    // carpeta — ruta sin traducir; acciones a la derecha
     let (b1, b2) = (126, 156);
-    let bx = fr.right() - GX - b1 - b2 - 8;
+    let controls_w = if st.walls.pick { b1 + b2 + 8 } else { 0 };
+    let bx = fr.right() - GX - controls_w;
     ui.cv.icon("folder", GX, 44, 2, t.text_faint);
     ui.cv.text_in(ui.f, PX, R::new(GX + 22, 38, bx - GX - 30, 26), &aspire_px::paths::pretty(&wl.dir), t.text_dim);
     // выбор папки и файла — Aspire Files или системный диалог
@@ -195,11 +343,11 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         ui.button(R::new(bx, 39, b1, 24), "папка…", "folder", Tone::Plain, false, true, Act::WallsDir);
         ui.button(R::new(bx + b1 + 8, 39, b2, 24), "другой файл…", "image", Tone::Plain, false, true, Act::WallsFile);
     }
+    let skwd = st.skwd_drives();
     // сетка: под клетками — зона для колеса
     let grid = R::new(GX, GY, COLS as i32 * (TW + GAP) - GAP, ROWS as i32 * (TH + GAP) - GAP);
     ui.zone(grid, Act::WallsScroll, Cur::Default);
     let own = crate::wall::own(&st.set);
-    let skwd = st.skwd_drives();
     let mut hovered = None;
     for i in window(wl.top, wl.tiles.len(), 0) {
         let Some(r) = tile_rect(i, wl.top) else { continue };
@@ -247,32 +395,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         let ty = tr.y + (tr.h - th) * wl.top as i32 / (rows - ROWS) as i32;
         ui.cv.fill(R::new(tr.x, ty, 4, th), t.red);
     }
-    // низ: имя картинки под курсором (или под клавиатурой), подсказка
-    let fy = fr.bottom() - 34;
-    ui.cv.fill(R::new(1, fy - 8, fr.w - 2, 1), t.border);
-    let name = match hovered.unwrap_or(wl.cur) {
-        _ if loading => String::new(),
-        0 => crate::i18n::tr("пиксельные из палитры").to_string(),
-        i => wl.tiles.get(i).map(|p| file_name(p)).unwrap_or_default(),
-    };
-    ui.cv.text_in(ui.f, PX, R::new(GX, fy, fr.w / 2, 24), &name, t.text);
-    // фото лягут клетками (ползунок «пиксельные клетки»; его легко сдвинуть колесом): сказать здесь,
-    // где картинку выбирают, и вернуть «как есть» одним нажатием
-    let c = crate::wall::cell(st.set.wall_pixel);
-    if !skwd && c > 1 && wl.more == 0 {
-        let label = crate::tf!("фото — клетками {} px · как есть", "photos in {} px cells · as is", "fotos em células de {} px · como está", c);
-        let bw = ui.f.width(PX, &label) + 44;
-        ui.button(R::new(fr.right() - GX - bw, fy - 2, bw, 26), &label, "image", Tone::Ghost, false, true, Act::SWall("cells_off"));
-        return;
-    }
-    let hint = if skwd {
-        crate::i18n::tr("обои ведёт skwd-wall: выбор здесь выключит его").to_string()
-    } else if wl.more > 0 {
-        crate::tf!("показаны первые {}, ещё {}", "the first {} shown, {} more", "primeiros {} exibidos, mais {}", MAX, wl.more)
-    } else {
-        crate::i18n::tr("стрелки, Enter — поставить, Esc — назад").to_string()
-    };
-    ui.cv.text_right(ui.f, PX, R::new(fr.w / 2, fy, fr.w / 2 - GX, 24), &hint, if skwd { t.warn } else { t.text_faint });
+    draw_footer(ui, st, fr, hovered, skwd);
 }
 
 impl App {
@@ -295,7 +418,17 @@ impl App {
             }
         }
         let gen = self.st.walls.gen + 1;
-        self.st.walls = Walls { gen, back, pick: crate::proc::files_pick_available(), ..Default::default() };
+        self.st.walls = Walls {
+            gen,
+            back,
+            pick: crate::proc::files_pick_available(),
+            carousel: self.st.set.wall_picker_carousel,
+            top: self.st.set.wall_picker_grid_top,
+            ..Default::default()
+        };
+        // La superficie ya se creó con el modo anterior (cerrar el modal anterior reinicia Walls):
+        // tras fijar el modo recordado hay que redimensionarla, o el carrusel abre en tamaño de cuadrícula.
+        self.walls_resize();
         let (wd, cur, tx) = (self.st.set.wall_dir.clone(), crate::wall::own(&self.st.set), self.tx.clone());
         let _ = std::thread::Builder::new().name("walls-list".into()).spawn(move || {
             let d = dir(&wd, cur.as_deref());
@@ -314,13 +447,23 @@ impl App {
         }
         let tiles: Arc<[PathBuf]> = std::iter::once(crate::wall::generated()).chain(files).collect();
         let own = crate::wall::own(&self.st.set);
-        let cur = own.and_then(|p| tiles.iter().skip(1).position(|t| *t == p).map(|i| i + 1)).unwrap_or(0);
-        let top = (cur / COLS + 1).saturating_sub(ROWS);
-        let q = Arc::new((Mutex::new(Q { top, have: vec![false; tiles.len()], stop: false }), Condvar::new()));
+        let cur = selection_index(&tiles, &self.st.set.wall_picker_selection, own.as_deref());
+        let max_top = tiles.len().div_ceil(COLS).saturating_sub(ROWS);
+        let requested_top = self.st.walls.top.min(max_top);
+        let row = cur / COLS;
+        let top = if row < requested_top {
+            row
+        } else if row >= requested_top + ROWS {
+            row + 1 - ROWS
+        } else {
+            requested_top
+        };
+        let carousel = self.st.walls.carousel;
+        let q = Arc::new((Mutex::new(Q { top, cur, carousel, have: vec![false; tiles.len()], stop: false }), Condvar::new()));
         let tx = self.tx.clone();
-        spawn(tiles.clone(), q.clone(), move |i, img| tx.send(Msg::WallThumb(gen, i, img)).is_ok());
+        spawn(tiles.clone(), q.clone(), move |i, carousel, img| tx.send(Msg::WallThumb(gen, i, carousel, img)).is_ok());
         let (back, pick) = (self.st.walls.back, self.st.walls.pick);
-        self.st.walls = Walls { gen, dir, tiles, cur, top, back, pick, more, worker: Some(Worker(q)), ..Default::default() };
+        self.st.walls = Walls { gen, dir, tiles, cur, top, back, pick, more, carousel, worker: Some(Worker(q)), ..Default::default() };
         self.dirty(&SKind::Modal);
     }
 
@@ -335,20 +478,39 @@ impl App {
 
     /// отпустить миниатюры и нить (close_modal)
     pub fn walls_free(&mut self) {
+        self.walls_remember();
         let gen = self.st.walls.gen;
         self.st.walls = Walls { gen, ..Default::default() };
         aspire_px::trim_heap();
     }
 
-    pub fn walls_thumb(&mut self, gen: u64, i: usize, img: Option<Img>) {
+    fn walls_remember(&mut self) {
+        let wl = &self.st.walls;
+        let selection = wl.tiles.get(wl.cur).map(|path| {
+            if wl.cur == 0 { GENERATED_SELECTION.to_string() } else { path.to_string_lossy().into_owned() }
+        });
+        let set = &mut self.st.set;
+        let changed = set.wall_picker_carousel != wl.carousel
+            || set.wall_picker_grid_top != wl.top
+            || selection.as_ref().is_some_and(|value| set.wall_picker_selection != *value);
+        set.wall_picker_carousel = wl.carousel;
+        set.wall_picker_grid_top = wl.top;
+        if let Some(selection) = selection {
+            set.wall_picker_selection = selection;
+        }
+        if changed {
+            self.save_now();
+        }
+    }
+
+    pub fn walls_thumb(&mut self, gen: u64, i: usize, carousel: bool, img: Option<Img>) {
         let wl = &mut self.st.walls;
-        if gen != wl.gen || self.st.modal != Some(Modal::Walls) {
+        if gen != wl.gen || self.st.modal != Some(Modal::Walls) || carousel != wl.carousel {
             return;
         }
-        if window(wl.top, wl.tiles.len(), SPARE).contains(&i) {
+        if needed(wl.top, wl.tiles.len(), wl.carousel, wl.cur).contains(&i) {
             wl.thumbs.insert(i, img.map(Rc::new));
-            // запасные строки не видны: перерисовывать нечего
-            if tile_rect(i, wl.top).is_some() {
+            if wl.carousel || tile_rect(i, wl.top).is_some() {
                 self.dirty(&SKind::Modal);
             }
         } else if let Some(w) = &wl.worker {
@@ -374,7 +536,7 @@ impl App {
     /// окно сдвинулось: лишние миниатюры — отпустить, нити — новое окно
     fn walls_sync(&mut self) {
         let wl = &mut self.st.walls;
-        let win = window(wl.top, wl.tiles.len(), SPARE);
+        let win = needed(wl.top, wl.tiles.len(), wl.carousel, wl.cur);
         let gone: Vec<usize> = wl.thumbs.keys().copied().filter(|i| !win.contains(i)).collect();
         for i in &gone {
             wl.thumbs.remove(i);
@@ -382,6 +544,8 @@ impl App {
         if let Some(w) = &wl.worker {
             if let Ok(mut q) = w.0 .0.lock() {
                 q.top = wl.top;
+                q.cur = wl.cur;
+                q.carousel = wl.carousel;
                 for i in gone {
                     q.have[i] = false;
                 }
@@ -392,6 +556,10 @@ impl App {
     }
 
     pub fn walls_scroll(&mut self, d: i32) {
+        if self.st.walls.carousel {
+            self.walls_step(d);
+            return;
+        }
         let wl = &mut self.st.walls;
         let max = wl.tiles.len().div_ceil(COLS).saturating_sub(ROWS);
         let top = (wl.top as i32 + d).clamp(0, max as i32) as usize;
@@ -399,6 +567,48 @@ impl App {
             wl.top = top;
             self.walls_sync();
         }
+    }
+
+    pub fn walls_step(&mut self, step: i32) {
+        let next = carousel_index(self.st.walls.cur, self.st.walls.tiles.len(), step);
+        if let Some(next) = next.filter(|i| *i != self.st.walls.cur) {
+            self.st.walls.cur = next;
+            self.walls_show(next);
+        }
+    }
+
+    /// redimensiona la superficie del selector al modo actual (cuadrícula o carrusel)
+    fn walls_resize(&mut self) {
+        let modal = self.find(&SKind::Modal).first().and_then(|id| self.surfs.get(id).map(|s| (*id, s.output.clone())));
+        if let Some((id, output)) = modal {
+            let size = crate::walls::size(self.st.walls.carousel, self.output_size(&output));
+            if let Some(s) = self.surfs.get_mut(&id) {
+                if s.w != size.0 || s.h != size.1 + 12 {
+                    s.layer.set_size(size.0 as u32, (size.1 + 12) as u32);
+                    s.layer.commit();
+                    s.w = size.0;
+                    s.h = size.1 + 12;
+                }
+                s.dirty = true;
+            }
+        }
+    }
+
+    pub fn walls_mode(&mut self) {
+        let wl = &mut self.st.walls;
+        wl.carousel = !wl.carousel;
+        wl.thumbs.clear();
+        if let Some(w) = &wl.worker {
+            if let Ok(mut q) = w.0 .0.lock() {
+                q.top = wl.top;
+                q.cur = wl.cur;
+                q.carousel = wl.carousel;
+                q.have.fill(false);
+            }
+            w.0 .1.notify_all();
+        }
+        self.walls_resize();
+        self.dirty(&SKind::Modal);
     }
 
     /// поставить обои отсюда (пусто — пиксельные): выбор здесь главнее skwd-wall
@@ -428,8 +638,8 @@ impl App {
             let got = if folder {
                 crate::proc::files_pick("dir", &from, &["--title", &title])
             } else {
-                let pats: Vec<String> = crate::wall::IMAGES.iter().map(|e| format!("*.{e}")).collect();
-                let filter = format!("Images|{}|image/png;image/jpeg;image/webp;image/avif;image/gif;image/bmp;image/tiff", pats.join(";"));
+                let pats: Vec<String> = crate::wall::IMAGES.iter().chain(crate::wall::VIDEOS).map(|e| format!("*.{e}")).collect();
+                let filter = format!("Images|{}|image/png;image/jpeg;image/webp;image/avif;image/gif;image/bmp;image/tiff;video/mp4;video/webm;video/quicktime;video/x-matroska;video/x-msvideo", pats.join(";"));
                 crate::proc::files_pick("open", &from, &["--title", &title, "--filter", &filter])
             };
             let _ = tx.send(Msg::WallsAsked(folder, got, back));
@@ -492,17 +702,21 @@ impl App {
     }
 
     pub fn walls_key(&mut self, e: &KeyEvent) {
+        if self.mods.ctrl && crate::keys::latin_letter(e) == Some('S') {
+            self.walls_mode();
+            return;
+        }
         let n = self.st.walls.tiles.len();
         let cur = self.st.walls.cur;
         let to = match e.keysym {
             Keysym::Escape => return self.walls_back(),
             Keysym::Return | Keysym::KP_Enter | Keysym::space => return self.walls_pick(cur),
-            Keysym::Right | Keysym::Tab => cur + 1,
-            Keysym::Left | Keysym::ISO_Left_Tab => cur.saturating_sub(1),
-            Keysym::Down => cur + COLS,
-            Keysym::Up => cur.saturating_sub(COLS),
-            Keysym::Page_Down => cur + COLS * ROWS,
-            Keysym::Page_Up => cur.saturating_sub(COLS * ROWS),
+            Keysym::Right | Keysym::Tab => if self.st.walls.carousel { carousel_index(cur, n, 1).unwrap_or(cur) } else { cur + 1 },
+            Keysym::Left | Keysym::ISO_Left_Tab => if self.st.walls.carousel { carousel_index(cur, n, -1).unwrap_or(cur) } else { cur.saturating_sub(1) },
+            Keysym::Down => if self.st.walls.carousel { carousel_index(cur, n, 1).unwrap_or(cur) } else { cur + COLS },
+            Keysym::Up => if self.st.walls.carousel { carousel_index(cur, n, -1).unwrap_or(cur) } else { cur.saturating_sub(COLS) },
+            Keysym::Page_Down => if self.st.walls.carousel { carousel_index(cur, n, 5).unwrap_or(cur) } else { cur + COLS * ROWS },
+            Keysym::Page_Up => if self.st.walls.carousel { carousel_index(cur, n, -5).unwrap_or(cur) } else { cur.saturating_sub(COLS * ROWS) },
             Keysym::Home => 0,
             Keysym::End => n,
             _ => return,
@@ -513,30 +727,48 @@ impl App {
     }
 }
 
-/// для `shot walls`: папка-образец с картинками в тонах палитры, без нити и диска
-pub fn mock(st: &mut State) {
+/// для `shot walls`: гладкие пейзажные изображения, без нити и диска
+pub fn mock(st: &mut State, carousel: bool) {
     let t = st.t;
     let names = ["dusk-field.png", "pixel-rain.jpg", "ash-city.png", "night-train.webp", "tokyo-2.jpg", "tokyo-10.jpg", "lantern.png", "snow-dither.png", "neon-alley.jpg", "moon-sea.png"];
     let dir = config::home().join("Pictures/Wallpapers");
     let tiles: Arc<[PathBuf]> = std::iter::once(PathBuf::from("/shot/wallpaper.png")).chain(names.iter().map(|n| dir.join(n))).collect();
-    let (w, h) = (TW - 6, TH - 6);
-    let tones = [t.bg, t.panel, t.surface_hi, t.dim, t.red, t.ember, t.text_dim];
+    let cur = 2;
     let mut thumbs = HashMap::new();
     for i in 0..tiles.len() {
-        // полосы горизонта и «солнце»: у каждой своя высота и тон, чтобы клетки различались
+        let high = carousel && (-2..=2).any(|step| carousel_index(cur, tiles.len(), step) == Some(i));
+        let (w, h) = if high { CAROUSEL_PREVIEW } else { (TW - 6, TH - 6) };
         let mut px = vec![0u32; (w * h) as usize];
+        let (sun_x, sun_y) = (0.22 + (i * 17 % 55) as f32 / 100.0, 0.26 + (i % 3) as f32 * 0.06);
         for y in 0..h {
+            let v = y as f32 / h as f32;
+            let far = (0.59 + (i as f32 * 0.19).sin() * 0.06 + (i as f32 * 0.41).cos() * 0.025) * h as f32;
+            let near = (0.73 + (i as f32 * 0.27).cos() * 0.05) * h as f32;
             for x in 0..w {
-                let band = (y * 5 / h + i as i32) as usize % tones.len();
-                let (sx, sy) = (w * (2 + i as i32 % 5) / 8, h / 3 + i as i32 % 3 * 6);
-                let sun = (x - sx).pow(2) + (y - sy).pow(2) < (10 + i as i32 % 4 * 3).pow(2);
-                let c = if sun { t.ember } else { tones[band] };
+                let u = x as f32 / w as f32;
+                let mut c = t.bg.lerp(t.surface_hi, ((1.0 - v) * 0.34).clamp(0.0, 0.34));
+                let dx = (u - sun_x) * w as f32;
+                let dy = (v - sun_y) * h as f32;
+                let d = (dx * dx + dy * dy).sqrt();
+                let glow = (1.0 - d / (h as f32 * 0.33)).clamp(0.0, 1.0);
+                c = c.lerp(t.ember, glow * 0.24);
+                if d < h as f32 * 0.055 {
+                    c = t.ember.lerp(t.text, (1.0 - d / (h as f32 * 0.055)).clamp(0.0, 1.0) * 0.62);
+                }
+                let far_edge = far + (u * 20.0 + i as f32).sin() * h as f32 * 0.035;
+                let near_edge = near + (u * 13.0 + i as f32 * 0.7).cos() * h as f32 * 0.045;
+                if y as f32 > far_edge {
+                    c = t.dim.lerp(t.red, (0.16 + i as f32 * 0.013).min(0.34));
+                }
+                if y as f32 > near_edge {
+                    c = t.bg.lerp(t.panel, 0.68).lerp(t.red, (0.08 + i as f32 * 0.009).min(0.22));
+                }
                 px[(y * w + x) as usize] = 0xff000000 | (c.0 & 0xffffff);
             }
         }
         thumbs.insert(i, if i == 7 { None } else { Some(Rc::new(Img { w, h, px })) });
     }
-    st.walls = Walls { gen: 1, dir, tiles, thumbs, cur: 2, back: true, pick: true, ..Default::default() };
+    st.walls = Walls { gen: 1, dir, tiles, thumbs, cur, back: true, pick: true, carousel, ..Default::default() };
 }
 
 #[cfg(test)]
@@ -557,6 +789,33 @@ mod tests {
         assert_eq!(window(5, 30, SPARE), 12..30);
         assert_eq!(window(9, 3, SPARE), 3..3);
         assert_eq!(window(5, 100, 0), 20..36);
+    }
+
+    #[test]
+    fn carousel_selection_wraps_in_both_directions() {
+        assert_eq!(carousel_index(0, 8, -1), Some(7));
+        assert_eq!(carousel_index(7, 8, 1), Some(0));
+        assert_eq!(carousel_index(3, 8, 5), Some(0));
+        assert_eq!(carousel_index(0, 0, 1), None);
+        assert_eq!(needed(0, 8, true, 0), [6, 7, 0, 1, 2]);
+        assert_eq!(needed(0, 8, true, 1), [7, 0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn carousel_uses_available_screen_area_and_grid_stays_compact() {
+        assert_eq!(size(false, (1920, 1080)), SIZE);
+        assert_eq!(size(true, (1920, 1080)), (1920, 1008));
+        assert_eq!(size(true, (800, 600)), (800, 528));
+        assert_eq!(size(true, (640, 400)), (640, 400));
+    }
+
+    #[test]
+    fn remembered_wallpaper_selection_survives_list_changes() {
+        let tiles = [PathBuf::from("/generated"), PathBuf::from("/walls/a.png"), PathBuf::from("/walls/b.png")];
+        assert_eq!(selection_index(&tiles, "/walls/b.png", Some(Path::new("/walls/a.png"))), 2);
+        assert_eq!(selection_index(&tiles, "/missing.png", Some(Path::new("/walls/a.png"))), 1);
+        assert_eq!(selection_index(&tiles, "/missing.png", None), 0);
+        assert_eq!(selection_index(&tiles, GENERATED_SELECTION, Some(Path::new("/walls/a.png"))), 0);
     }
 
     #[test]
@@ -588,10 +847,12 @@ mod tests {
         assert_eq!(more, 0);
         // любая картинка — ровно в окно клетки, пропорции любые; битая — None
         for p in &v[..3] {
-            let img = make(p).unwrap();
+            let img = make(p, false).unwrap();
             assert_eq!((img.w, img.h), (TW - 6, TH - 6), "{}", p.display());
         }
-        assert!(make(&v[3]).is_none());
+        let preview = make(&v[0], true).unwrap();
+        assert_eq!((preview.w, preview.h), CAROUSEL_PREVIEW);
+        assert!(make(&v[3], true).is_none());
         // второй раз — из кеша
         assert!(std::fs::read_dir(d.join("cache/aspire-shell/thumbs")).unwrap().count() >= 3);
         match was {
@@ -605,9 +866,9 @@ mod tests {
     fn worker_follows_the_window() {
         let d = tmp("worker");
         let tiles: Arc<[PathBuf]> = (0..60).map(|i| d.join(format!("{i}.png"))).collect();
-        let q = Arc::new((Mutex::new(Q { top: 0, have: vec![false; tiles.len()], stop: false }), Condvar::new()));
+        let q = Arc::new((Mutex::new(Q { top: 0, cur: 0, carousel: false, have: vec![false; tiles.len()], stop: false }), Condvar::new()));
         let (tx, rx) = std::sync::mpsc::channel();
-        spawn(tiles, q.clone(), move |i, _| tx.send(i).is_ok());
+        spawn(tiles, q.clone(), move |i, _, _| tx.send(i).is_ok());
         let w = Worker(q.clone());
         let got = |n: usize| -> Vec<usize> { (0..n).map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).collect() };
         // сначала видимые строки 0..4, потом запасные 4..6

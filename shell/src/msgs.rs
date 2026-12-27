@@ -192,6 +192,12 @@ impl App {
                     }
                 }
             }
+            Msg::LauncherBanner(gen, img) => {
+                if self.st.modal == Some(Modal::Launcher) && !self.st.launcher.clip && self.st.set.launcher_style == "style5" && gen == self.st.launcher.bgen {
+                    self.st.launcher.banner = img;
+                    self.dirty(&SKind::Modal);
+                }
+            }
             Msg::Plugin(id, p) => {
                 if self.st.plugins.shown.get(&id) != Some(&p) {
                     self.st.plugins.shown.insert(id, p);
@@ -206,12 +212,15 @@ impl App {
                 }
             }
             Msg::Wall(n, prepared) => self.wall_ready(n, prepared),
+            Msg::WallFrame(n, frame) => self.wall_frame(n, frame),
             Msg::WallsListed(gen, dir, files, more) => self.walls_listed(gen, dir, files, more),
-            Msg::WallThumb(gen, i, img) => self.walls_thumb(gen, i, img),
+            Msg::WallThumb(gen, i, carousel, img) => self.walls_thumb(gen, i, carousel, img),
             Msg::WallsAsked(folder, got, back) => self.walls_asked(folder, got, back),
             Msg::WallDir(got) => self.wall_dir_picked(got),
             Msg::ShotDir(got) => self.shot_dir_picked(got),
+            Msg::LauncherDir(got) => self.launcher_dir_picked(got),
             Msg::Base16Picked(path) => self.theme_base16_picked(path),
+            Msg::AppIconPicked(path) => self.app_icon_picked(path),
             Msg::Curtain(n, imgs) => self.curtain_ready(n, imgs),
             Msg::Theme => {
                 self.sync_wall();

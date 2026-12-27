@@ -12,9 +12,10 @@ impl App {
         let fast = !self.st.notifs.popups.is_empty() || self.st.osd.is_some() || self.st.field_focus.is_some() || self.st.locked || self.st.modal == Some(Modal::Launcher);
         let fast = fast || self.st.upd.busy.is_some() || self.st.dock_leave.is_some() || !self.st.dock_bounce.is_empty();
         let ms = if fast { 100 } else { 1000 };
-        // текст песни с метками: следующий тик — к смене строки, а не через секунду
+        // texto con marcas: siguiente tick — al cambio de línea, no al segundo
         let next = self.lyrics_live().then(|| self.st.lyrics.next_in(self.st.media.now_pos())).flatten().map(|s| (s * 1000.0) as u64 + 20);
-        Duration::from_millis(next.map_or(ms, |n| n.clamp(40, ms)))
+        let base = next.map_or(ms, |n| n.clamp(40, ms));
+        Duration::from_millis(base)
     }
 
     /// всплывашка показывает текст песни с метками времени, и трек играет
@@ -55,7 +56,7 @@ impl App {
             }
         }
         // мигание курсора ввода — раз в полсекунды
-        let blink = (self.st.started.elapsed().as_millis() / 500).is_multiple_of(2);
+        let blink = self.st.set.lite || (self.st.started.elapsed().as_millis() / 500).is_multiple_of(2);
         if blink != self.st.blink {
             self.st.blink = blink;
             if self.st.field_focus.is_some() || self.st.locked || self.st.modal == Some(Modal::Launcher) {

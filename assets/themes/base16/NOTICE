@@ -2,9 +2,11 @@ Bundled Base16/Base24 themes
 
 Dracula and Gruvbox Material are derived from tinted-theming/schemes, Copyright (c) 2022
 Tinted Theming. Everforest Dark Hard is derived from sainnhe/everforest, Copyright (c) 2019
-sainnhe. Their MIT license texts are included in LICENSES/.
+sainnhe. Catppuccin Mocha is derived from catppuccin/palette, Copyright (c) 2021 Catppuccin
+contributors. Their MIT license texts are included in LICENSES/.
 
 Theme authors:
+- Catppuccin Mocha: Catppuccin contributors, https://github.com/catppuccin
 - Dracula: clach04, https://github.com/clach04
 - Everforest Dark Hard: Sainnhe Park, https://github.com/sainnhe
 - Gruvbox Material Dark, Medium: Mayush Kumar and Sainnhe

@@ -1,5 +1,5 @@
-// Pestaña «color» → «temas» (#8): las propias temas de ~/.config/aspire-shell/themes (bundle.rs) con tarjetas,
-// clic aplica, × elimina, el botón guarda el aspecto actual. Los archivos de temas pueden tener decenas de MB
+// Pestaña «color» → «temas»: temas Base16/Base24 de LOOM y Aspire con tarjetas,
+// clic aplica y × elimina. Los archivos de temas pueden tener decenas de MB
 // (imagen de fondo dentro): se leen y escriben en hilos, la respuesta — Msg::Themes.
 
 use crate::app::{App, Msg, SKind, State};
@@ -8,30 +8,27 @@ use crate::ui::{Act, Cur, Tone, Ui};
 use aspire_px::font::PX;
 
 const COLS: i32 = 4;
-const CARD_H: i32 = 58;
+const CARD_H: i32 = 52;
 
 pub fn tab(ui: &mut Ui, st: &State, b: R, head_w: i32) {
     let t = ui.t;
-    let mut y = crate::settings::title(ui, b.x, b.y, head_w, "свои темы — щелчок применяет");
-    ui.button(R::new(b.x, y, 220, 28), "сохранить текущий вид", "save", Tone::Primary, false, true, Act::SCycle("theme_save"));
-    ui.cv.text_in(ui.f, PX, R::new(b.x + 232, y, b.w - 232, 28), &st.theme_note, t.text_dim);
-    y += 38;
+    let y = crate::settings::title(ui, b.x, b.y, head_w, "свои темы — щелчок применяет");
     let cw = (b.w - (COLS - 1) * 8) / COLS;
-    // filas, lo que cabe encima de la importación YAML abajo
-    let rows = ((b.bottom() - 180 - y) / (CARD_H + 8)).max(1);
+    // Deja la zona inferior para importar, con las tarjetas ocupando el espacio restante.
+    let rows = ((b.bottom() - 118 - y) / (CARD_H + 6)).max(1);
     let shown = (rows * COLS) as usize;
     if st.themes.is_empty() {
-        ui.text_in(PX, R::new(b.x, y, b.w, 22), "пока пусто — сохрани текущий вид кнопкой выше", t.text_faint);
+        ui.text_in(PX, R::new(b.x, y, b.w, 22), "sin temas guardados — importa un YAML o crea uno con LOOM", t.text_faint);
     }
     for (i, c) in st.themes.iter().take(shown).enumerate() {
-        let r = R::new(b.x + (i as i32 % COLS) * (cw + 8), y + (i as i32 / COLS) * (CARD_H + 8), cw, CARD_H);
+        let r = R::new(b.x + (i as i32 % COLS) * (cw + 8), y + (i as i32 / COLS) * (CARD_H + 6), cw, CARD_H);
         let hov = ui.hover(r);
         let card_bg = if c.active { t.selected_fill_on(t.surface) } else { t.surface };
         let card_border = if c.active { card_bg } else if hov { t.red } else { t.border };
         ui.cv.pxbox(r, &BoxStyle::new(card_bg, card_border).bevel(true).shadow(2));
         ui.zone(r, Act::STheme(i), Cur::Pointer);
         // ejemplo: acento en el fondo de su tema (claro o oscuro)
-        let sw = R::new(r.x + 8, r.y + 8, r.w - 16, 22);
+        let sw = R::new(r.x + 8, r.y + 6, r.w - 16, 20);
         let bg = aspire_px::theme::Theme::new(c.accent, 1.0, 1.0, 0.0, 1.0, c.light).panel;
         let ac = C(0xff000000 | c.accent);
         ui.cv.pxbox(sw, &BoxStyle::new(bg, t.border).bevel(true));
@@ -41,8 +38,8 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, head_w: i32) {
         }
         // nombre — como lo llamó el propietario, no se traduce
         let name_color = if c.active { t.selected_foreground(card_bg) } else if hov { t.text_hi } else { t.text };
-        ui.cv.text_in(ui.f, PX, R::new(r.x + 8, r.y + 34, r.w - 30, 18), &c.name, name_color);
-        let x = R::new(r.right() - 22, r.y + 33, 16, 18);
+        ui.cv.text_in(ui.f, PX, R::new(r.x + 8, r.y + 29, r.w - 30, 18), &c.name, name_color);
+        let x = R::new(r.right() - 22, r.y + 28, 16, 18);
         let xh = ui.hover(x);
         let close_color = if xh { t.ember } else if c.active { name_color } else { t.text_faint };
         ui.cv.icon("close", x.x + 1, x.y + 2, 2, close_color);
@@ -50,40 +47,37 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, head_w: i32) {
     }
     if st.themes.len() > shown {
         let more = crate::tf!("ещё {} — aspire-shell theme list", "{} more: aspire-shell theme list", "mais {}: aspire-shell theme list", st.themes.len() - shown);
-        ui.cv.text_in(ui.f, PX, R::new(b.x, y + rows * (CARD_H + 8), b.w, 18), &more, t.text_faint);
+        ui.cv.text_in(ui.f, PX, R::new(b.x, y + rows * (CARD_H + 6), b.w, 18), &more, t.text_faint);
     }
-    let import_title = crate::tf!("импорт темы Base16/Base24 из YAML", "import a Base16/Base24 theme from YAML", "importar um tema Base16/Base24 do YAML");
-    ui.text_in(PX, R::new(b.x, b.bottom() - 168, b.w, 20), &import_title, t.text);
-    // tema base16/base24 desde archivo YAML: ruta + elegir, nombre + importar (guarda y aplica)
-    let focused = st.field_focus == Some("yaml_theme");
-    let name_focused = st.field_focus == Some("yaml_name_theme");
+    // Importar YAML al fondo para dejar más espacio a las tarjetas.
     let choose = crate::tf!("выбрать", "choose", "escolher");
     let import = crate::tf!("импорт", "import", "importar");
+    let y0 = b.bottom() - 84;
     let path_w = b.w - 84;
-    ui.field(R::new(b.x, b.bottom() - 140, path_w, 26), &st.yaml_field, "ruta a archivo base16/base24 (.yaml/.yml)", focused, false, Act::SField("yaml_theme"));
-    ui.button(R::new(b.x + path_w + 4, b.bottom() - 140, 80, 26), &choose, "folder", Tone::Plain, false, true, Act::SCycle("theme_base16_pick"));
+    let focused = st.field_focus == Some("yaml_theme");
+    let name_focused = st.field_focus == Some("yaml_name_theme");
+    ui.field(R::new(b.x, y0, path_w, 26), &st.yaml_field, "ruta o importar YAML base16/base24 (.yaml/.yml)", focused, false, Act::SField("yaml_theme"));
+    ui.button(R::new(b.x + path_w + 4, y0, 80, 26), &choose, "folder", Tone::Plain, false, true, Act::SCycle("theme_base16_pick"));
     let name_w = b.w - 118;
-    ui.field(R::new(b.x, b.bottom() - 108, name_w, 26), &st.yaml_name_field, "nombre del tema (vacío = el del YAML)", name_focused, false, Act::SField("yaml_name_theme"));
-    ui.button(R::new(b.right() - 110, b.bottom() - 108, 110, 26), &import, "import", Tone::Plain, false, true, Act::SCycle("theme_base16_import"));
-    ui.cv.text_in(ui.f, PX, R::new(b.x, b.bottom() - 76, b.w, 20), &st.yaml_theme_note, t.text_dim);
-    ui.text_in(PX, R::new(b.x, b.bottom() - 52, b.w, 20), "поделиться своей: aspire-shell theme export ФАЙЛ", t.text_faint);
-    ui.text_in(PX, R::new(b.x, b.bottom() - 28, b.w, 20), "поставить чужую: aspire-shell theme import ФАЙЛ или ССЫЛКА", t.text_faint);
+    ui.field(R::new(b.x, y0 + 32, name_w, 26), &st.yaml_name_field, "nombre del tema (vacío = el del YAML)", name_focused, false, Act::SField("yaml_name_theme"));
+    ui.button(R::new(b.right() - 110, y0 + 32, 110, 26), &import, "import", Tone::Plain, false, true, Act::SCycle("theme_base16_import"));
+    let note = if !st.yaml_theme_note.is_empty() { &st.yaml_theme_note } else { &st.theme_note };
+    if !note.is_empty() {
+        ui.cv.text_in(ui.f, PX, R::new(b.x, y0 + 62, b.w, 18), note, t.text_dim);
+    }
 }
 
 impl App {
     pub fn theme_base16_pick(&mut self) {
         self.close_modal();
         let tx = self.tx.clone();
-        let user_themes = aspire_px::paths::data_dir().join("aspire-shell/themes/base16");
-        let from = if user_themes.is_dir() {
-            user_themes
-        } else {
-            aspire_px::paths::data_dirs()
-                .into_iter()
-                .map(|dir| dir.join("aspire-shell/themes/base16"))
-                .find(|dir| dir.is_dir())
-                .unwrap_or_else(aspire_px::paths::home)
-        };
+        let mut dirs = vec![aspire_px::paths::data_dir()];
+        dirs.extend(aspire_px::paths::data_dirs());
+        let from = dirs
+            .into_iter()
+            .flat_map(|dir| [dir.join("loom/themes"), dir.join("aspire-shell/themes/base16")])
+            .find(|dir| dir.is_dir())
+            .unwrap_or_else(aspire_px::paths::home);
         let title = crate::tf!("Выбрать тему Base16/Base24 YAML", "Choose a Base16/Base24 YAML theme", "Escolher um tema Base16/Base24 YAML");
         std::thread::spawn(move || {
             let filter = "Temas Base16/Base24 YAML|*.yaml;*.yml";
@@ -117,9 +111,9 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let r = match op {
-                "apply" => crate::bundle::apply(&name).map(|_| crate::tf!("применена: {}", "applied: {}", "aplicado: {}", name)),
-                "remove" => crate::bundle::remove(&name).map(|_| crate::tf!("удалена: {}", "removed: {}", "removido: {}", name)),
-                "save" => crate::bundle::save("").map(|n| crate::tf!("сохранена: {}", "saved: {}", "salvo: {}", n)),
+                "apply" => crate::bundle::apply(&name).map(|_| String::new()),
+                "remove" => crate::bundle::remove(&name).map(|_| String::new()),
+                "save" => crate::bundle::save("").map(|_| String::new()),
                 _ => Ok(String::new()),
             };
             let _ = tx.send(Msg::Themes(crate::bundle::cards(), r.unwrap_or_else(|e| e), op == "apply"));

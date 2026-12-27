@@ -166,6 +166,8 @@ pub enum Msg {
     ClipThumb(String, Option<crate::gfx::Img>),
     /// Vista previa del elemento seleccionado del portapapeles: texto completo o imagen (launcher.rs, preview_start).
     ClipPreview(String, Option<crate::launcher::Preview>),
+    /// Imagen del panel izquierdo de style5 (launcher.rs, load_banner): generación e imagen.
+    LauncherBanner(u64, Option<crate::gfx::Img>),
     /// Estado de un módulo de barra basado en script (plugins.rs).
     Plugin(String, crate::plugins::Plug),
     /// Archivos de la búsqueda «/» del lanzador: consulta y resultados.
@@ -192,18 +194,24 @@ pub enum Msg {
     SetAdded(Option<Result<Vec<String>, String>>),
     /// Fotogramas de la cortina listos: número de activación e imágenes por monitor.
     Curtain(u64, HashMap<String, crate::gfx::Img>),
-    /// Fondo preparado (wall.rs): número de tarea, imagen y acento extraído de ella.
-    Wall(u64, Result<(Option<crate::gfx::Img>, Option<u32>), String>),
+    /// Fondo preparado (wall.rs): número de tarea y primer fotograma/acento.
+    Wall(u64, Result<crate::wall::Prepared, String>),
+    /// Fotograma siguiente de un fondo animado propio (número de generación, imagen).
+    WallFrame(u64, crate::gfx::Img),
     /// Carpeta del selector de fondos leída (walls.rs): número de apertura, carpeta, imágenes y cantidad por encima de MAX.
     WallsListed(u64, std::path::PathBuf, Vec<std::path::PathBuf>, usize),
-    /// Miniatura del selector de fondos (walls.rs): número de apertura, celda e imagen.
-    WallThumb(u64, usize, Option<crate::gfx::Img>),
+    /// Miniatura del selector de fondos: apertura, celda, resolución de carrusel e imagen.
+    WallThumb(u64, usize, bool, Option<crate::gfx::Img>),
     /// Respuesta del diálogo de aspire-files abierto desde el selector de fondos: si es una carpeta, selección y si vuelve a Ajustes.
     WallsAsked(bool, Option<String>, bool),
     /// Carpeta de fondos elegida en el diálogo abierto desde Ajustes (None si se canceló).
     WallDir(Option<String>),
     /// Carpeta de capturas elegida en el diálogo abierto desde Ajustes (None si se canceló).
     ShotDir(Option<String>),
+    /// Carpeta de imágenes elegida para el panel de style5 (None si se canceló).
+    LauncherDir(Option<String>),
+    /// Icono elegido para una aplicación .desktop (None si se canceló).
+    AppIconPicked(Option<String>),
     /// Resultado de la comprobación de actualizaciones (update.rs).
     Update(crate::update::Info),
 }
@@ -237,6 +245,9 @@ pub struct State {
     pub bar_hidden: bool,
     pub launcher: launcher::LState,
     pub power_cur: usize,
+    pub app_icon_id: String,
+    pub app_icon_field: Field,
+    pub app_icon_note: String,
     pub stab: &'static str,
     /// Desplazamiento del contenido de Ajustes: cantidad y pestaña correspondiente.
     pub sscroll: (i32, &'static str),
@@ -287,8 +298,6 @@ pub struct State {
     pub weather_busy: bool,
     pub weather_try: Option<Instant>,
     pub weather_field: Field,
-    /// Pestaña «Fuentes»: campo «fuente personalizada» (#42).
-    pub font_field: Field,
     /// Pestaña Copias de seguridad (backups.rs).
     pub bak: crate::backups::Bak,
     /// Pestaña «Color»: sección de temas, temas propios y última acción realizada con ellos (themetab.rs).
@@ -322,6 +331,8 @@ pub struct State {
     pub cal_month: i32,
     pub blink: bool,
     pub wall: Option<std::rc::Rc<crate::gfx::Img>>,
+    /// fondo animado propio (GIF/vídeo): el hilo de animación manda fotogramas por WallFrame
+    pub wall_anim: bool,
     /// copia a resolución de preview (wall_ready): la copia aparcada de 128 px se ve borrosa al ampliarla
     pub wall_pv: Option<std::rc::Rc<crate::gfx::Img>>,
     /// Error de la última decodificación; conserva el fondo anterior en pantalla.
@@ -450,6 +461,8 @@ pub struct App {
     /// Fondo: clave de los datos de la imagen actual y número de la última tarea.
     pub wall_key: String,
     pub wall_job: u64,
+    /// Generación de animación viva: el hilo de streaming sale cuando no coincide.
+    pub wall_anim: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Hora de llegada de la última imagen; se usa para programar una actualización pendiente (wall_need).
     pub wall_at: Instant,
     pub wall_reload: bool,
@@ -474,18 +487,29 @@ pub(crate) const LOCK_BASE: u32 = u32::MAX - 64;
 impl State {
     pub fn new(set: Settings, wm: Wm) -> State {
         let theme = aspire_px::look::Look::from_json(&set.style_value(), Some(set.light)).theme;
+        let last_settings_tab = crate::settings::find(&set.last_settings_tab).map_or("color", |tab| tab.id);
+        let settings_color_page = set.last_settings_color_page;
+        let apps = crate::appicons::load(&set);
+        let app_icon_id = apps.first().map(|app| app.id.clone()).unwrap_or_default();
+        let mut app_icon_field = Field::default();
+        if let Some(app) = apps.first() {
+            app_icon_field.set(&app.icon);
+        }
         State {
             t: theme,
             wm,
             sys: Sys::new(),
-            apps: icons::load_apps(),
+            apps,
             modal: None,
             popup: None,
             menu: None,
             bar_hidden: false,
             launcher: launcher::LState::default(),
             power_cur: crate::power::DEFAULT_SELECTION,
-            stab: "color",
+            app_icon_id,
+            app_icon_field,
+            app_icon_note: String::new(),
+            stab: last_settings_tab,
             sscroll: (0, ""),
             sscroll_h: Default::default(),
             stab_scroll: 0,
@@ -522,9 +546,8 @@ impl State {
             weather_busy: false,
             weather_try: None,
             weather_field: Field::default(),
-            font_field: Field::default(),
             bak: Default::default(),
-            color_page: 0,
+            color_page: settings_color_page,
             restyle: crate::restyle::load(),
             tpl_stamp: None,
             sets: None,
@@ -549,6 +572,7 @@ impl State {
             cal_month: 0,
             blink: true,
             wall: None,
+            wall_anim: false,
             wall_pv: None,
             wall_error: None,
             wall_parked: false,
@@ -641,6 +665,7 @@ pub fn run() {
     let set = Settings::load();
     crate::i18n::set(&set.lang);
     crate::proc::set_defaults(&set.default_terminal, &set.default_files);
+    crate::proc::set_default_editor(&set.default_editor);
     let iset = icon_set(&set.icon_theme);
     let mut icons = Icons::new(&iset);
     icons.set_style(Theme::new(set.accent_rgb(), set.tint, set.glass, set.lift, set.inner, set.light).icon_ramp(), set.icon_pixel, set.icon_tint);
@@ -703,6 +728,7 @@ pub fn run() {
         palette_written: String::new(),
         wall_key: String::new(),
         wall_job: 0,
+        wall_anim: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         wall_at: Instant::now(),
         wall_reload: false,
         curtain_wanted: 0,
@@ -950,9 +976,10 @@ impl App {
             if self.kb_surf == Some(id) {
                 self.kb_surf = None;
             }
-            let was_modal = s.kind == SKind::Modal;
+            let trim = matches!(s.kind, SKind::Modal | SKind::Popup | SKind::Menu);
             self.drop_press(id);
-            if was_modal {
+            if trim {
+                drop(s.pool);
                 aspire_px::trim_heap();
             }
         }
