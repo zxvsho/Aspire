@@ -436,6 +436,9 @@ pub fn tab_music(ui: &mut Ui, st: &State, b: R) {
         _ => "YouTube",
     };
     opt_btn(ui, R::new(b.x, y, b.w, 26), "búsqueda de portadas", cover_search, Act::SCycle("media_cover_search"));
+    y += 34;
+    ui.toggle(R::new(b.x, y, hw, 26), "portadas de red", "buscar también en enlaces HTTPS", s.media_art_net, Act::SBool("media_art_net"));
+    ui.toggle(R::new(b.x + hw + 12, y, hw, 26), "letras de red", "lrclib.net y archivos .lrc junto al track", s.lyrics_net, Act::SBool("lyrics_net"));
 }
 
 #[cfg(test)]

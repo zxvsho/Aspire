@@ -388,12 +388,11 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             let Some(symbol) = st.wm.active_layout(out) else { return 0 };
             let symbol: String = symbol.chars().take(6).collect();
             let text_w = ui.w(PX, &symbol);
-            let w = icon_w + 6 + text_w;
+            let w = 6 + text_w;
             if !measure {
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = ui.hover(r);
-                bar_icon(ui, st, "grid", x, cy, if hov { t.text_hi } else { t.text_dim });
-                ui.text_in(PX, R::new(x + icon_w + 6, 0, text_w, H - 1), &symbol, if hov { t.text_hi } else { t.text });
+                ui.text_in(PX, R::new(x + 6, 0, text_w, H - 1), &symbol, if hov { t.text_hi } else { t.text });
                 ui.zone(r, Act::Block, Cur::Default);
             }
             w
@@ -1012,12 +1011,11 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
         "layout" => {
             let Some(symbol) = st.wm.active_layout(out) else { return 0 };
             let symbol: String = symbol.chars().take(4).collect();
-            let h = icon_w + 2 + bar_font_px(st);
+            let h = 2 + bar_font_px(st);
             if !measure {
                 let r = R::new(x0, y, W, h);
                 let hov = ui.hover(r);
-                vicon(ui, st, "grid", y, if hov { t.text_hi } else { t.text_dim });
-                vtext(ui, st, y + icon_w + 2, &symbol, if hov { t.text_hi } else { t.text });
+                vtext(ui, st, y + 2, &symbol, if hov { t.text_hi } else { t.text });
                 ui.zone(r, Act::Block, Cur::Default);
             }
             h
