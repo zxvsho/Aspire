@@ -588,6 +588,13 @@ impl App {
                     if s.corners == "round" && s.radius == 0 {
                         s.radius = -1;
                     }
+                    // esquinas redondas de la shell también redondean ventanas de MangoWM
+                    if s.corners == "round" {
+                        if s.radius < 0 { s.radius = 4; }
+                        s.win_radius = s.radius.max(0);
+                    } else {
+                        s.win_radius = 0;
+                    }
                     self.settings_changed();
                 }
                 "shadow" => {

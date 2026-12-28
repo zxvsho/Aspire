@@ -127,12 +127,20 @@ fn mango_settings_fragment(s: &Settings, bg: &str, border: &str, accent: &str, f
     let edge = format!("0x{}ff", border.trim_start_matches('#'));
     let urgent = format!("0x{}ff", urgent.trim_start_matches('#'));
     let sh_color = mango_shadow_color(s, accent, bg);
+    // esquinas de la shell -> ventanas MangoWM: cuando están redondas, usa el radius del shell como border_radius
+    let mango_border_radius = if s.corners == "round" && s.radius >= 0 {
+        s.radius.max(0)
+    } else if s.corners == "round" {
+        4
+    } else {
+        0
+    };
     let mut c = format!(
         "# written by aspire-shell (settings → windows / look); loaded from config.toml\nroot_color = {root}\nborder_color = {edge}\nfocus_color = {focus}\ndrop_color = {accent_hex}\nsplit_color = {accent_hex}\nmaximized_screen_color = {accent_hex}\nurgent_color = {urgent}\nscratchpad_color = {accent_hex}\nglobal_color = {accent_hex}\noverlay_color = {accent_hex}\n"
     );
     c += &format!(
         "\n[global]\nroot_color = {root}\nborder_color = {edge}\nfocus_color = {focus}\ndrop_color = {accent_hex}\nsplit_color = {accent_hex}\nmaximized_screen_color = {accent_hex}\nurgent_color = {urgent}\nscratchpad_color = {accent_hex}\nglobal_color = {accent_hex}\noverlay_color = {accent_hex}\ngap_outer_horizontal = {}\ngap_outer_vertical = {}\ngap_inner_horizontal = {}\ngap_inner_vertical = {}\nborder_radius = {}\nborder_px = {}\nsloppy_focus = {}\ntap_to_click = {}\ntrackpad_natural_scrolling = {}\ncursor_size = {}\n",
-        s.win_left.max(0), s.win_top.max(0), s.win_gap.max(0), s.win_gap.max(0), s.win_radius.max(0), s.win_border.max(0), b(s.focus_follows_mouse), b(s.touchpad_tap), b(s.touchpad_natural), s.cursor_size.clamp(12, 96)
+        s.win_left.max(0), s.win_top.max(0), s.win_gap.max(0), s.win_gap.max(0), mango_border_radius, s.win_border.max(0), b(s.focus_follows_mouse), b(s.touchpad_tap), b(s.touchpad_natural), s.cursor_size.clamp(12, 96)
     );
     if let Some(cursor) = mango_cursor_theme(s, accent) {
         c += &format!("cursor_theme = {cursor:?}\n");

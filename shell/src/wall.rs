@@ -1181,7 +1181,7 @@ impl App {
             _ => true,
         };
         self.st.wall_parked = false;
-        // efectos/animas del fondo solo al cambiar el fondo
+        // efectos/animas del fondo solo al cambiar el fondo (no al moverse ni al abrir paneles)
         let can_outline = changed
             && self.st.set.wall_outline
             && self.st.set.anim()
@@ -1189,7 +1189,7 @@ impl App {
             && !self.st.game.fullscreen
             && !self.st.game.game
             && self.theme_wave.is_none()
-            && self.st.wall_by_output.is_empty();
+            && old_wall.is_some();
         if !can_outline {
             // si no cambió el fondo, conserva el efecto en curso; si cambió pero no aplica, límpialo
             if changed { self.wall_outline = None; }
