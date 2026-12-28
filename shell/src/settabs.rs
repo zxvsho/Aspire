@@ -366,9 +366,8 @@ pub(crate) fn tab_look(ui: &mut Ui, st: &State, b: R) {
 
 fn corners_name(id: &str) -> &'static str {
     match id {
-        "round" => "redondeadas",
         "square" => "cuadradas",
-        _ => "redondeadas",
+        _ => "cuadradas",
     }
 }
 

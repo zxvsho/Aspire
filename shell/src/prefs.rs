@@ -26,15 +26,16 @@ pub fn write_style(s: &Settings) {
     let _ = config::write_atomic(&config::config_dir().join("aspire-shell/style.json"), &t);
 }
 
-fn palette_json_with_ansi(theme: &crate::theme::Theme, colors: &std::collections::BTreeMap<String, String>, tint: f64) -> String {
+fn palette_json_with_ansi(theme: &crate::theme::Theme, colors: &std::collections::BTreeMap<String, String>, tint: f64, force_derived: bool) -> String {
     let mut palette = serde_json::from_str::<serde_json::Value>(&theme.palette_json())
         .ok()
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
-    // Siempre completa los 16 colores derivados; los overrides parciales no deben dejar huecos negros.
+    // Siempre completa los 16 colores derivados; cuando viene del fondo, forzar que se apliquen
+    // aunque el tema ya tenga ansi0…ansi15 definidos, para que terminales y apps usen la paleta del fondo.
     let derived = crate::recolor_math::derive(&theme.red.hex_str(), tint, theme.light);
     for (key, value) in &derived.0 {
-        if (key.starts_with("ansi") || matches!(key.as_str(), "red" | "green" | "yellow" | "blue" | "magenta" | "cyan")) && !palette.contains_key(key) {
+        if (key.starts_with("ansi") || matches!(key.as_str(), "red" | "green" | "yellow" | "blue" | "magenta" | "cyan")) && (force_derived || !palette.contains_key(key)) {
             palette.insert(key.clone(), serde_json::Value::String(value.clone()));
         }
     }
@@ -65,8 +66,9 @@ pub(crate) fn palette_json_for_settings(settings: &Settings) -> String {
     let theme = aspire_px::look::Look::from_json(&settings.style_value(), Some(settings.light)).theme;
     // Cuando la paleta viene del fondo, los overrides guardados en settings.colors
     // (ansi, color0-15, red…cyan) no deben desplazar los colores derivados de la imagen,
-    // o nunca llegarían a terminales y apps.
-    let colors = if settings.wall_accent {
+    // y los derivados deben forzar su aplicación aunque el tema ya tenga ansi0…ansi15 definidos.
+    let force = settings.wall_accent;
+    let colors = if force {
         let palette_keys: &[&str] = &[
             "ansi0", "ansi1", "ansi2", "ansi3", "ansi4", "ansi5", "ansi6", "ansi7",
             "ansi8", "ansi9", "ansi10", "ansi11", "ansi12", "ansi13", "ansi14", "ansi15",
@@ -78,7 +80,7 @@ pub(crate) fn palette_json_for_settings(settings: &Settings) -> String {
     } else {
         settings.colors.clone()
     };
-    palette_json_with_ansi(&theme, &colors, settings.tint as f64)
+    palette_json_with_ansi(&theme, &colors, settings.tint as f64, force)
 }
 
 fn should_recolor_palette(first_publish: bool, changed: bool, wallpaper_exists: bool) -> bool {
@@ -731,7 +733,7 @@ mod tests {
             ("cyan".to_string(), "#89b482".to_string()),
         ]);
         let theme = aspire_px::theme::Theme::new(0x7daea3, 1.0, 0.9, 0.0, 1.0, false);
-        let published = super::palette_json_with_ansi(&theme, &colors, 1.0);
+        let published = super::palette_json_with_ansi(&theme, &colors, 1.0, false);
         let palette = crate::recolor_math::P::parse(&published).unwrap();
         let terminal: std::collections::BTreeMap<_, _> = crate::recolor_apps::ansi(&palette).into_iter().collect();
         assert_eq!(terminal.get("color1").map(String::as_str), Some("#ea6962"));
@@ -746,7 +748,7 @@ mod tests {
     fn partial_ansi_overrides_keep_the_derived_palette_complete() {
         let colors = std::collections::BTreeMap::from([("ansi4".to_string(), "#123456".to_string())]);
         let theme = aspire_px::theme::Theme::new(0x7daea3, 1.0, 0.9, 0.0, 1.0, false);
-        let published = super::palette_json_with_ansi(&theme, &colors, 1.0);
+        let published = super::palette_json_with_ansi(&theme, &colors, 1.0, false);
         let palette = crate::recolor_math::P::parse(&published).unwrap();
 
         assert_eq!(palette.g("ansi4"), "#123456");
@@ -757,7 +759,7 @@ mod tests {
     #[test]
     fn wallpaper_derived_palette_reaches_terminal_recolor() {
         let theme = aspire_px::theme::Theme::new(0x7daea3, 1.0, 0.9, 0.0, 1.0, false);
-        let published = super::palette_json_with_ansi(&theme, &std::collections::BTreeMap::new(), 1.0);
+        let published = super::palette_json_with_ansi(&theme, &std::collections::BTreeMap::new(), 1.0, false);
         let palette = crate::recolor_math::P::parse(&published).unwrap();
         let terminal = crate::recolor_apps::ansi(&palette);
         let accent = theme.red.hex_str();

@@ -584,17 +584,10 @@ impl App {
                     self.settings_changed();
                 }
                 "corners" => {
-                    s.corners = cycle(&[("round", ""), ("square", "")], &s.corners).into();
-                    if s.corners == "round" && s.radius == 0 {
-                        s.radius = -1;
-                    }
-                    // esquinas redondas de la shell también redondean ventanas de MangoWM
-                    if s.corners == "round" {
-                        if s.radius < 0 { s.radius = 4; }
-                        s.win_radius = s.radius.max(0);
-                    } else {
-                        s.win_radius = 0;
-                    }
+                    s.corners = cycle(&[("square", "")], &s.corners).into();
+                    // solo cuadradas: sin radio de redondeo en la shell ni en ventanas MangoWM
+                    s.radius = 0;
+                    s.win_radius = 0;
                     self.settings_changed();
                 }
                 "shadow" => {
@@ -602,27 +595,8 @@ impl App {
                     self.settings_changed();
                 }
                 "radius" => {
-                    // Con esquinas redondeadas el radio 0 las haría cuadradas: se salta.
-                    let round = match s.corners.as_str() {
-                        "round" => true,
-                        "square" => false,
-                        _ => s.preset == "plain",
-                    };
-                    s.radius = match s.radius {
-                        -1 => {
-                            if round {
-                                4
-                            } else {
-                                0
-                            }
-                        }
-                        0 => 4,
-                        4 => 6,
-                        6 => 8,
-                        8 => 12,
-                        12 => 16,
-                        _ => -1,
-                    };
+                    // solo esquinas cuadradas: el radio se mantiene en 0
+                    s.radius = 0;
                     self.settings_changed();
                 }
                 "open_setup" => self.welcome_open("modules"),
