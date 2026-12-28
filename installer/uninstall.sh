@@ -92,7 +92,6 @@ uninstall() {
   fi
   rm -f -- "$BIN/aspire-shell" "$BIN/aspire" "$STATE/install.json" "$STATE/no-monocraft" "$STATE/update.json" "$STATE/update-keys" \
     "$CFG/environment.d/60-aspire-path.conf" "$CFG/fontconfig/conf.d/50-aspire-pixel.conf"
-  if [[ -f $BIN/aspire-fastfetch ]] && grep -q '^# ASPIRE: user-config Fastfetch launcher$' "$BIN/aspire-fastfetch"; then rm -f -- "$BIN/aspire-fastfetch"; fi
   local data="${XDG_DATA_HOME:-$HOME/.local/share}"
   pkill -u "$me_uid" -f 'aspire-files --portal' 2>/dev/null
   pkill -u "$me_uid" -x aspire-agents 2>/dev/null
@@ -101,7 +100,7 @@ uninstall() {
     "$STATE/first-run" "$STATE/source"
   # Aspire's separate update checkout is not user data; leave all Yami and compositor configurations alone.
   rm -rf -- "$data/aspire-shell/src" "$HOME/.local/lib/aspire-shell/prev"
-  rm -f -- "$BIN/aspire-files" "$BIN/aspire-view" "$BIN/aspire-play" "$data/applications/aspire-files.desktop" "$data/applications/aspire-view.desktop" "$data/applications/aspire-play.desktop" \
+  rm -f -- "$BIN/aspire-files" "$BIN/aspire-view" "$BIN/aspire-play" "$BIN/loom" "$BIN/loom-gui" "$data/applications/aspire-files.desktop" "$data/applications/aspire-view.desktop" "$data/applications/aspire-play.desktop" "$data/applications/loom.desktop" \
     "$data/xdg-desktop-portal/portals/aspire.portal" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.aspire.service"
   if [[ -f $data/dbus-1/services/org.freedesktop.FileManager1.service ]] && grep -qF "$BIN/aspire-files" "$data/dbus-1/services/org.freedesktop.FileManager1.service"; then
     rm -f -- "$data/dbus-1/services/org.freedesktop.FileManager1.service"

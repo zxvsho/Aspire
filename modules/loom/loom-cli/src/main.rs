@@ -67,8 +67,6 @@ fn run(cli: Cli) -> Result<u8> {
         }
         Command::Status => commands::status::status_command(&out, &store, &tinty)?,
         Command::Config { action } => commands::config::config_command(&out, &store, action)?,
-        Command::Color { action } => commands::color::color_command(&out, &store, &tinty, action)?,
-        Command::Targets { action } => commands::color::targets_command(&out, action)?,
         Command::Doctor => return commands::doctor::doctor_command(&out, &store, &tinty),
         Command::Completions { shell } => commands::completions::completions(shell)?,
     }

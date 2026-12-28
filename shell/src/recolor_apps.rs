@@ -1,5 +1,5 @@
 // Перекраска чужих программ по палитре (recolor.rs): Qt и KDE, GTK, шрифты, kitty, foot, cava, starship,
-// btop, Firefox и его родня, MangoHud, редакторы VS Code, Favnyr. Каждая — только если отмечена в themeApps; свои
+// btop, Firefox и su entorno, MangoHud y editores VS Code. Cada una — solo si está marcada en themeApps; sus
 // файлы человека не перезаписываем: чужое в конфиге остаётся, прежнее лежит рядом как *.bak-aspire.
 
 use crate::recolor::*;
@@ -74,6 +74,14 @@ fn ini_section_set(path: &Path, section: &str, key: &str, val: &str) -> Res {
     write(path, &(lines.join("\n") + "\n"))
 }
 
+fn activate_qt6ct(path: &Path, cfg: &Path) -> Res {
+    ini_section_set(path, "[Appearance]", "standard_dialogs", "xdgdesktopportal")?;
+    ini_section_set(path, "[Appearance]", "color_scheme_path", &cfg.join("qt6ct/colors/aspire.conf").display().to_string())?;
+    ini_section_set(path, "[Appearance]", "custom_palette", "true")?;
+    ini_section_set(path, "[Appearance]", "style", "Fusion")?;
+    ini_section_set(path, "[Appearance]", "stylesheets", &cfg.join("qt6ct/qss/aspire.qss").display().to_string())
+}
+
 // ── Qt: qt6ct ───────────────────────────────────────────────────────────────
 pub fn qt6ct(cx: &Cx, p: &P) -> Res {
     if !cx.on("qt") {
@@ -97,7 +105,6 @@ pub fn qt6ct(cx: &Cx, p: &P) -> Res {
     let d = cx.cfg.join("qt6ct/qss/aspire");
     crate::recolor_art::qt_pixels(p, &d)?;
     // диалоги файлов Qt — через портал, то есть aspire-files (как у GTK и браузеров)
-    ini_set(&cx.cfg.join("qt6ct/qt6ct.conf"), "standard_dialogs", "xdgdesktopportal", "[Appearance]")?;
     let u = |n: &str| format!("url({}.png)", d.join(n).display());
     let sl = |n: &str| format!("border-image: {} 4 4 4 4 stretch stretch; border-width: 4px;", u(n));
     let arg = |e: &str| e.split('\'').nth(1).unwrap_or("").to_string();
@@ -113,7 +120,7 @@ pub fn qt6ct(cx: &Cx, p: &P) -> Res {
     let _ = std::fs::remove_file(cx.cfg.join("qt6ct/colors/yami.conf"));
     let _ = std::fs::remove_file(cx.cfg.join("qt6ct/qss/yami.qss"));
     let _ = std::fs::remove_dir_all(cx.cfg.join("qt6ct/qss/yami"));
-    Ok(())
+    activate_qt6ct(&qt, &cx.cfg)
 }
 
 // ── KDE: схема цветов и kdeglobals ──────────────────────────────────────────
@@ -237,7 +244,18 @@ fn gtk_import_text(cur: &str) -> String {
     while lines.last().is_some_and(|line: &String| line.trim().is_empty()) {
         lines.pop();
     }
-    if lines.is_empty() { format!("{GTK_IMPORT}\n") } else { format!("{GTK_IMPORT}\n{}\n", lines.join("\n")) }
+    let (imports, rules): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| line.trim_start().starts_with("@import "));
+    let mut result = imports.join("\n");
+    if !result.is_empty() {
+        result.push('\n');
+    }
+    result.push_str(GTK_IMPORT);
+    if !rules.is_empty() {
+        result.push('\n');
+        result.push_str(&rules.join("\n"));
+    }
+    result.push('\n');
+    result
 }
 
 /// GTK выключили (или только GTK 4): наша строка и aspire.css уходят, твои правила остаются
@@ -452,11 +470,40 @@ fn ui_font(cx: &Cx) -> (String, i64) {
     (if fam == "sans" { "Sans".to_string() } else { fam }, pt)
 }
 
+fn terminal_font_size(font: &str, custom_pt: i64, fallback_pt: i64, font_px: i64) -> i64 {
+    if custom_pt > 0 {
+        return custom_pt.clamp(6, 48);
+    }
+    if matches!(font, "Monocraft" | "Terminess Nerd Font Mono") {
+        font_px.max(1) * 3 / 4
+    } else {
+        fallback_pt.max(11)
+    }
+}
+
 fn terminal_font(cx: &Cx, pt: i64) -> (String, i64) {
     let own = cx.s("fontMono").trim();
     let mono = if own.is_empty() { mono_font(cx) } else { own.to_owned() };
-    let size = if mono == "Monocraft" || mono == "Terminess Nerd Font Mono" { cx.font_px() * 3 / 4 } else { pt.max(11) };
+    let size = terminal_font_size(&mono, cx.n("fontMonoPt"), pt, cx.font_px());
     (mono, size)
+}
+
+#[cfg(test)]
+mod terminal_font_tests {
+    use super::{kitty_font_options, terminal_font_size};
+
+    #[test]
+    fn terminal_font_size_inherits_or_uses_its_own_setting() {
+        assert_eq!(terminal_font_size("Monocraft", 0, 11, 16), 12);
+        assert_eq!(terminal_font_size("Source Code Pro", 0, 13, 16), 13);
+        assert_eq!(terminal_font_size("Monocraft", 18, 11, 16), 18);
+        assert_eq!(terminal_font_size("Source Code Pro", 80, 11, 16), 48);
+    }
+
+    #[test]
+    fn kitty_font_options_write_the_selected_family_and_size() {
+        assert_eq!(kitty_font_options("JetBrains Mono", 16), [("font_family".into(), "JetBrains Mono".into()), ("font_size".into(), "16.0".into())]);
+    }
 }
 
 /// GTK 3/4, gsettings и qt6ct берут шрифты из настроек шелла; терминалы сохраняют свою типографику.
@@ -464,9 +511,6 @@ fn terminal_font(cx: &Cx, pt: i64) -> (String, i64) {
 pub fn fonts(cx: &Cx, _p: &P) -> Res {
     let (fam, pt) = ui_font(cx);
     let (mono, mono_pt) = terminal_font(cx, pt);
-    if cx.on("kitty") {
-        kitty_font_detach(cx)?;
-    }
     if cx.on("gtk") {
         for v in gtk_dirs() {
             ini_set(&cx.cfg.join(format!("gtk-{v}/settings.ini")), "gtk-font-name", &format!("{fam} {pt}"), "[Settings]")?;
@@ -485,6 +529,11 @@ pub fn fonts(cx: &Cx, _p: &P) -> Res {
         gs_set("document-font-name", &format!("{fam} {pt}"));
         gs_set("monospace-font-name", &format!("{mono} {mono_pt}"));
     }
+    if cx.on("kitty") && (which("kitty") || cx.cfg.join("kitty").is_dir()) {
+        kitty_theme(cx, _p, true)?;
+    } else {
+        kitty_font_detach(cx)?;
+    }
     Ok(())
 }
 
@@ -495,45 +544,49 @@ pub fn ansi(p: &P) -> Vec<(String, String)> {
     let light = p.light();
     let to_light = if light { "#000000" } else { "#ffffff" };
     let brighter = |c: &str| mix(c, to_light, 0.22);
+    let direct: Vec<Option<String>> = (0..16).map(|i| p.0.get(&format!("ansi{i}")).cloned()).collect();
     let tone = |h: f64| crate::recolor_math::hue_of(p.g("accent"), h);
-    // el color semántico de la paleta si lo tiene (respeta el tema); si no, el tono fijo
-    let pick = |k: &str, h: f64| match p.g(k) {
-        "" | "#000000" => tone(h),
-        v => v.to_string(),
+    let pick = |keys: &[&str], h: f64| {
+        keys.iter()
+            .find_map(|key| p.0.get(*key).filter(|value| value.as_str() != "#000000").cloned())
+            .unwrap_or_else(|| tone(h))
     };
-    let full_theme = p.0.contains_key("magenta") || p.0.contains_key("blue");
-    let blue = pick("blue", 210.0);
-    let magenta = pick("magenta", 285.0);
-    // Los slots azul y magenta toman tonos del acento cuando no hay tema completo (p. ej. base16/YAML);
-    // con tema completo se respetan sus colores ANSI exactos para terminales, htop y fastfetch.
-    let normal = if full_theme {
-        [
-            pick("red", 0.0),
-            pick("ok", 120.0),
-            pick("warn", 45.0),
-            if p.0.contains_key("blue") { blue } else { p.g("accent").to_string() },
-            if p.0.contains_key("magenta") { magenta } else { p.g("bright").to_string() },
-            pick("cyan", 185.0),
-        ]
-    } else {
-        [pick("red", 0.0), pick("ok", 120.0), pick("warn", 45.0), p.g("accent").to_string(), p.g("bright").to_string(), pick("cyan", 185.0)]
-            .map(|c| crate::recolor_math::at_least_v(&mix(&c, p.g("accent"), 0.18), if light { 0.55 } else { 0.72 }))
-    };
+    let has_semantic_colors = ["red", "green", "yellow", "blue", "magenta", "cyan"].iter().any(|key| p.0.contains_key(*key));
+    // Cada ranura conserva su color explícito aunque el tema solo defina una parte de ANSI;
+    // las ranuras ausentes usan el rol semántico y, por último, un tono derivado del acento.
+    let normal: [String; 6] = std::array::from_fn(|i| {
+        if let Some(color) = &direct[i + 1] {
+            return color.clone();
+        }
+        match i {
+            0 => pick(&["red", "danger"], 0.0),
+            1 => pick(&["green"], 120.0),
+            2 => pick(&["yellow"], 45.0),
+            3 if p.0.contains_key("blue") => pick(&["blue"], 210.0),
+            3 if has_semantic_colors => p.g("accent").to_string(),
+            3 => tone(210.0),
+            4 if p.0.contains_key("magenta") => pick(&["magenta"], 285.0),
+            4 => tone(285.0),
+            _ => pick(&["cyan"], 185.0),
+        }
+    });
     let mut rows: Vec<(String, String)> = vec![
         ("foreground".into(), p.g("text").into()),
         ("background".into(), p.g("bg").into()),
         ("cursor".into(), p.g("accent").into()),
-        ("selection_foreground".into(), p.g("text").into()),
-        ("selection_background".into(), p.g("selection").into()),
-        // htop en su esquema ANSI usa la paleta de la terminal; el fondo/texto y los tonos teñidos siguen Aspire.
-        ("color0".into(), p.g("bg").into()),
-        ("color7".into(), p.g("text").into()),
-        ("color8".into(), p.g("textFaint").into()),
-        ("color15".into(), p.g("text").into()),
+        ("selection_foreground".into(), p.g("onAccent").into()),
+        ("selection_background".into(), p.g("accent").into()),
+        ("color0".into(), direct[0].as_deref().unwrap_or(p.g("bg")).into()),
+        ("color7".into(), direct[7].as_deref().unwrap_or(p.g("text")).into()),
+        ("color8".into(), direct[8].as_deref().unwrap_or(p.g("textFaint")).into()),
+        ("color15".into(), direct[15].as_deref().unwrap_or(p.g("text")).into()),
     ];
     for (i, c) in normal.iter().enumerate() {
+        let bright = direct[i + 9].clone().unwrap_or_else(|| {
+            crate::recolor_math::at_least_v(&brighter(c), if light { 0.55 } else { 0.72 })
+        });
         rows.push((format!("color{}", i + 1), c.clone()));
-        rows.push((format!("color{}", i + 9), brighter(c)));
+        rows.push((format!("color{}", i + 9), bright));
     }
     rows
 }
@@ -593,16 +646,16 @@ fn kitty_write(path: &Path, marker: &str, body: &str) -> Res {
     crate::config::write_atomic(path, body)
 }
 
-fn kitty_pixel(cx: &Cx) -> bool {
-    cx.st.get("kittyPixel").and_then(serde_json::Value::as_bool).unwrap_or(true)
-}
-
 fn kitty_profile(pixel: bool) -> &'static str {
     if pixel {
         include_str!("../../config/kitty/aspire.conf")
     } else {
         "# ASPIRE // kitty\ninclude aspire-colors.conf\n"
     }
+}
+
+fn kitty_font_options(mono: &str, size: i64) -> [(String, String); 2] {
+    [("font_family".into(), mono.to_string()), ("font_size".into(), format!("{size}.0"))]
 }
 
 fn has_managed_kitty_include(text: &str, marker: &str, include: &str) -> bool {
@@ -739,7 +792,6 @@ pub fn kitty_theme(cx: &Cx, p: &P, attach: bool) -> Res {
     if (attach || migrate) && !owned && !missing(&profile) {
         return Err(std::io::Error::other("kitty/aspire.conf belongs to the user"));
     }
-    let pixel = kitty_pixel(cx);
     let a = ansi(p);
     let acc = p.g("accent");
     let mut cols: Vec<(String, String)> = [("foreground", a_get(&a, "foreground")), ("background", a_get(&a, "background")), ("selection_foreground", a_get(&a, "selection_foreground")), ("selection_background", a_get(&a, "selection_background")), ("cursor", a_get(&a, "cursor")), ("cursor_text_color", p.g("bg")), ("url_color", p.g("bright")), ("active_border_color", acc), ("inactive_border_color", p.g("border")), ("bell_border_color", p.g("bright")), ("visual_bell_color", p.g("border")), ("active_tab_foreground", p.g("text")), ("active_tab_background", acc), ("inactive_tab_foreground", p.g("textDim")), ("inactive_tab_background", p.g("panel")), ("tab_bar_background", p.g("bg")), ("mark1_background", acc)].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -748,11 +800,15 @@ pub fn kitty_theme(cx: &Cx, p: &P, attach: bool) -> Res {
         let v = a_get(&a, &k).to_string();
         cols.push((k, v));
     }
+    if !cx.s("fontMono").trim().is_empty() || cx.n("fontMonoPt") > 0 {
+        let (mono, size) = terminal_font(cx, ui_font(cx).1);
+        cols.extend(kitty_font_options(&mono, size));
+    }
     let body: String = cols.iter().map(|(k, v)| format!("{k:<24}{v}\n")).collect();
     let marker = kitty_color_marker();
     kitty_write(&cx.cfg.join("kitty/aspire-colors.conf"), &marker, &format!("{marker}\n{body}"))?;
     if owned || attach || migrate {
-        crate::config::write_atomic(&profile, kitty_profile(pixel))?;
+        crate::config::write_atomic(&profile, kitty_profile(false))?;
     }
     if attach || migrate {
         kitty_include(cx, true, true)?;
@@ -1144,15 +1200,22 @@ fn key_word(line: &str) -> Option<&str> {
     (end > 0 && t[end..].trim_start().starts_with('=')).then(|| &t[..end])
 }
 
-/// Degradado de ocho pasos desde la paleta activa de Aspire, no un tema Cava estático.
-fn cava_colors(p: &P) -> [(&'static str, String); 11] {
-    let low = |amount| mix(p.g("dim"), p.g("accent"), amount);
-    let high = |amount| mix(p.g("accent"), p.g("bright"), amount);
-    let gradient = [low(0.25), low(0.5), low(0.75), p.g("accent").to_string(), high(0.25), high(0.5), high(0.75), p.g("bright").to_string()];
+/// Degradado de doce pasos desde la paleta activa de Aspire, no un tema Cava estático.
+fn cava_colors(p: &P) -> [(&'static str, String); 15] {
+    let accent = p.g("accent");
+    let start = crate::recolor_math::scale_v(accent, 0.35);
+    let end = if p.g("bright").eq_ignore_ascii_case(accent) {
+        crate::recolor_math::scale_v(accent, 1.35)
+    } else {
+        p.g("bright").to_string()
+    };
+    let low = |amount| mix(&start, accent, amount);
+    let high = |amount| mix(accent, &end, amount);
+    let gradient = [start.clone(), low(0.2), low(0.4), low(0.6), low(0.8), accent.to_string(), high(0.16), high(0.32), high(0.48), high(0.64), high(0.8), end];
     [
         ("background", format!("'{}'", p.g("bg"))),
         ("gradient", "1".to_string()),
-        ("gradient_count", "8".to_string()),
+        ("gradient_count", "12".to_string()),
         ("gradient_color_1", format!("'{}'", gradient[0])),
         ("gradient_color_2", format!("'{}'", gradient[1])),
         ("gradient_color_3", format!("'{}'", gradient[2])),
@@ -1161,6 +1224,10 @@ fn cava_colors(p: &P) -> [(&'static str, String); 11] {
         ("gradient_color_6", format!("'{}'", gradient[5])),
         ("gradient_color_7", format!("'{}'", gradient[6])),
         ("gradient_color_8", format!("'{}'", gradient[7])),
+        ("gradient_color_9", format!("'{}'", gradient[8])),
+        ("gradient_color_10", format!("'{}'", gradient[9])),
+        ("gradient_color_11", format!("'{}'", gradient[10])),
+        ("gradient_color_12", format!("'{}'", gradient[11])),
     ]
 }
 
@@ -1349,15 +1416,120 @@ fn write_json(path: &Path, value: &serde_json::Value) -> Res {
     write(path, &(text + "\n"))
 }
 
+fn read_editor_json(path: &Path) -> std::io::Result<serde_json::Value> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+            std::io::Error::other(format!("invalid editor settings at {}: {error}", path.display()))
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
+        Err(error) => Err(error),
+    }
+}
+
+fn editor_state(state_dir: &Path) -> std::io::Result<serde_json::Map<String, serde_json::Value>> {
+    let path = state_dir.join("editor-themes.json");
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|error| std::io::Error::other(format!("invalid editor theme state at {}: {error}", path.display())))?
+            .as_object()
+            .cloned()
+            .ok_or_else(|| std::io::Error::other(format!("editor theme state at {} must be an object", path.display()))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+        Err(error) => Err(error),
+    }
+}
+
+fn save_editor_state(state_dir: &Path, state: &serde_json::Map<String, serde_json::Value>) -> Res {
+    let path = state_dir.join("editor-themes.json");
+    if state.is_empty() {
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    } else {
+        write_json(&path, &serde_json::Value::Object(state.clone()))
+    }
+}
+
+fn theme_backup_key(home: &Path, app: &str, settings: &Path) -> String {
+    let path = settings.strip_prefix(home).map_or_else(|_| settings.display().to_string(), |relative| relative.display().to_string());
+    format!("{app}:{path}")
+}
+
+fn manage_editor_theme(state_dir: &Path, home: &Path, app: &str, path: &Path, key: &str, enabled: bool) -> Res {
+    let backup_key = theme_backup_key(home, app, path);
+    let mut state = editor_state(state_dir)?;
+    if enabled {
+        let mut settings = read_editor_json(path)?;
+        let current = settings.get(key).cloned();
+        if current.as_ref().and_then(serde_json::Value::as_str) == Some("Aspire Shell") {
+            return Ok(());
+        }
+        if !state.contains_key(&backup_key) {
+            state.insert(backup_key.clone(), serde_json::json!({"present": current.is_some(), "value": current}));
+            save_editor_state(state_dir, &state)?;
+        }
+        settings
+            .as_object_mut()
+            .ok_or_else(|| std::io::Error::other(format!("editor settings at {} must be an object", path.display())))?
+            .insert(key.into(), "Aspire Shell".into());
+        write_json(path, &settings)
+    } else {
+        let Some(backup) = state.remove(&backup_key) else { return Ok(()) };
+        if path.is_file() {
+            let mut settings = read_editor_json(path)?;
+            if settings.get(key).and_then(serde_json::Value::as_str) == Some("Aspire Shell") {
+                let object = settings
+                    .as_object_mut()
+                    .ok_or_else(|| std::io::Error::other(format!("editor settings at {} must be an object", path.display())))?;
+                if backup.get("present").and_then(serde_json::Value::as_bool) == Some(true) {
+                    let value = backup.get("value").cloned().ok_or_else(|| std::io::Error::other("editor theme backup has no original value"))?;
+                    object.insert(key.into(), value);
+                } else {
+                    object.remove(key);
+                }
+                write_json(path, &settings)?;
+            }
+        }
+        save_editor_state(state_dir, &state)
+    }
+}
+
+const VSCODE_SETTINGS_ROOTS: &[(&str, &str, &[&str])] = &[
+    ("Code", ".vscode/extensions", &["code"]),
+    ("Code - Insiders", ".vscode-insiders/extensions", &["code-insiders"]),
+    ("VSCodium", ".vscode-oss/extensions", &["code-oss", "codium"]),
+    ("Cursor", ".cursor/extensions", &["cursor"]),
+    ("Windsurf", ".codeium/windsurf/extensions", &["windsurf"]),
+];
+
+fn vscode_settings_paths(cx: &Cx, installed_only: bool) -> Vec<PathBuf> {
+    VSCODE_SETTINGS_ROOTS
+        .iter()
+        .filter(|(config, extensions, programs)| {
+            !installed_only
+                || cx.cfg.join(config).is_dir()
+                || cx.home.join(extensions).is_dir()
+                || programs.iter().any(|program| which(program))
+        })
+        .map(|(config, _, _)| cx.cfg.join(config).join("User/settings.json"))
+        .collect()
+}
+
+fn editor_theme_selected(path: &Path, key: &str) -> std::io::Result<bool> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    Ok(read_editor_json(path)?.get(key).and_then(serde_json::Value::as_str) == Some("Aspire Shell"))
+}
+
 pub fn vscode(cx: &Cx, p: &P) -> Res {
     let enabled = cx.on("vscode");
     for root in vscode_extension_roots(&cx.home) {
         let extension = root.join(VSCODE_EXTENSION);
         let marker = extension.join(VSCODE_MARKER);
         if !enabled {
-            if marker.is_file() {
-                std::fs::remove_dir_all(&extension)?;
-            }
             continue;
         }
         if extension.exists() && !marker.is_file() {
@@ -1368,154 +1540,63 @@ pub fn vscode(cx: &Cx, p: &P) -> Res {
         write_json(&extension.join("package.json"), &vscode_manifest(p))?;
         write_json(&extension.join("themes/aspire-shell-color-theme.json"), &vscode_theme(p))?;
     }
+    let settings_paths = vscode_settings_paths(cx, enabled);
+    for path in &settings_paths {
+        manage_editor_theme(&cx.state, &cx.home, "vscode", path, "workbench.colorTheme", enabled)?;
+    }
+    if !enabled {
+        let selected = vscode_settings_paths(cx, false)
+            .iter()
+            .try_fold(false, |selected, path| Ok::<_, std::io::Error>(selected || editor_theme_selected(path, "workbench.colorTheme")?))?;
+        if !selected {
+            for root in vscode_extension_roots(&cx.home) {
+                let extension = root.join(VSCODE_EXTENSION);
+                if extension.join(VSCODE_MARKER).is_file() {
+                    std::fs::remove_dir_all(extension)?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
-// ── favnyr ──────────────────────────────────────────────────────────────────
-/// Tema de favnyr (Slint) en ~/.local/share/favnyr/themes/aspire-core.toml con sus variantes
-/// clara y oscura; favnyr lo usa si su config.toml tiene theme_id = "user:aspire-core.toml".
-pub fn favnyr(cx: &Cx, p: &P) -> Res {
-    if !cx.on("favnyr") {
+fn zed_template_ready(cx: &Cx) -> std::io::Result<bool> {
+    let report = cx.state.join("restyle.json");
+    let bytes = std::fs::read(&report)?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| std::io::Error::other(format!("invalid recolor report at {}: {error}", report.display())))?;
+    let expected = cx.tilde(&cx.cfg.join("zed/themes/aspire-shell.json"));
+    Ok(value
+        .get("templates")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row.get("file").and_then(serde_json::Value::as_str) == Some("zed")
+                    && row.get("output").and_then(serde_json::Value::as_str) == Some(expected.as_str())
+                    && matches!(row.get("state").and_then(serde_json::Value::as_str), Some("ok" | "hand"))
+            })
+        }))
+}
+
+pub fn zed(cx: &Cx, p: &P) -> Res {
+    let settings = cx.cfg.join("zed/settings.json");
+    if !cx.on("zed") {
+        return manage_editor_theme(&cx.state, &cx.home, "zed", &settings, "theme", false);
+    }
+    let zed_dir = cx.cfg.join("zed");
+    if !zed_dir.is_dir() && !which("zed") {
         return Ok(());
     }
-    let config = cx.cfg.join("favnyr/config.toml");
-    let config_exists = match std::fs::symlink_metadata(&config) {
-        Ok(metadata) if metadata.file_type().is_file() => true,
-        Ok(_) => return Err(std::io::Error::other(format!("Favnyr config is not a regular file: {}", config.display()))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !which("favnyr") => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(error),
-    };
-    let config_text = if config_exists { std::fs::read_to_string(&config)? } else { String::new() };
-    let mode = if p.light() { "light" } else { "dark" };
-    let updated_config = favnyr_select_theme(&config_text, mode)?;
-
-    let dir = cx.data.join("favnyr/themes");
-    let theme_path = dir.join("aspire-core.toml");
-    let previous_theme = match std::fs::symlink_metadata(&theme_path) {
-        Ok(metadata) if metadata.file_type().is_file() => {
-            let current = std::fs::read_to_string(&theme_path)?;
-            if !current.starts_with("# Generado por aspire-shell; los cambios manuales se reemplazan.\n")
-                && !current.starts_with("# Generado por aspire-core; los cambios manuales se reemplazan.\n")
-            {
-                return Err(std::io::Error::other(format!("refusing to overwrite a Favnyr theme not generated by Aspire: {}", theme_path.display())));
-            }
-            Some(current)
-        }
-        Ok(_) => return Err(std::io::Error::other(format!("Favnyr theme is not a regular file: {}", theme_path.display()))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-
-    // la variante que no está activa se deriva del acento (no hay segunda paleta guardada)
-    let other = derive(p.g("accent"), 1.0, !p.light());
-    let (light, dark): (&P, &P) = if p.light() { (p, &other) } else { (&other, p) };
-    let text = format!(
-        "# Generado por aspire-shell; los cambios manuales se reemplazan.\nschema_version = 1\n{}{}",
-        favnyr_section(light, "light"),
-        favnyr_section(dark, "dark")
-    );
-    std::fs::create_dir_all(&dir)?;
-    if previous_theme.as_deref() != Some(text.as_str()) {
-        write(&theme_path, &text)?;
+    if !zed_dir.is_dir() {
+        std::fs::create_dir_all(&zed_dir)?;
+        crate::recolor_tpl::templates(cx, p, None)?;
     }
-    if updated_config != config_text {
-        if let Some(parent) = config.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        write(&config, &updated_config)?;
+    if !zed_template_ready(cx)? {
+        return Err(std::io::Error::other("Zed theme was not generated; check the Zed template status in settings → color → apps"));
     }
-    Ok(())
+    manage_editor_theme(&cx.state, &cx.home, "zed", &settings, "theme", true)
 }
 
-fn favnyr_select_theme(config: &str, mode: &str) -> std::io::Result<String> {
-    let mut document = if config.trim().is_empty() {
-        toml_edit::DocumentMut::new()
-    } else {
-        config.parse::<toml_edit::DocumentMut>().map_err(|error| {
-            std::io::Error::other(format!("Favnyr config is not valid TOML: {error}"))
-        })?
-    };
-    if document.get("theme_id").and_then(toml_edit::Item::as_str) != Some("user:aspire-core.toml") {
-        document["theme_id"] = toml_edit::value("user:aspire-core.toml");
-    }
-    if document.get("theme").and_then(toml_edit::Item::as_str) != Some(mode) {
-        document["theme"] = toml_edit::value(mode);
-    }
-    Ok(document.to_string())
-}
-
-/// `[modo.opacity]` y `[modo.colors]` del tema de favnyr desde una paleta.
-fn favnyr_section(p: &P, mode: &str) -> String {
-    let a = ansi(p);
-    let c = |k: &str| a.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_else(|| p.g("text").to_string());
-    let g = |k: &str| p.g(k).to_string();
-    let with_alpha = |k: &str, a: &str| format!("{}{a}", p.g(k));
-    let on = |k: &str| if k == "folder_slate_foreground" { g("bg") } else { g("onAccent") };
-    let rows: Vec<(&str, String)> = vec![
-        ("background", g("bg")),
-        ("surface", g("surface")),
-        ("toolbar", g("panel")),
-        ("foreground", g("text")),
-        ("border", g("border")),
-        ("accent_background", g("accent")),
-        ("accent_foreground", g("onAccent")),
-        ("disk_normal", g("dim")),
-        ("danger", c("color1")),
-        ("alternate_background", g("codeBg")),
-        ("danger_foreground", g("onAccent")),
-        ("success", g("ok")),
-        ("warning", g("warn")),
-        ("extension", g("accent")),
-        ("disk_normal_foreground", g("text")),
-        ("disk_warning_foreground", g("onAccent")),
-        ("disk_critical_foreground", g("onAccent")),
-        ("toast_success", g("surfaceHi")),
-        ("toast_info", g("surfaceHi")),
-        ("toast_danger", g("surfaceHi")),
-        ("tooltip_background", g("panel")),
-        ("tooltip_foreground", g("text")),
-        ("shadow", "#000000".into()),
-        ("file_application", c("color2")),
-        ("file_archive", c("color3")),
-        ("file_audio", c("color5")),
-        ("file_document", c("color4")),
-        ("file_image", c("color6")),
-        ("file_video", c("color5")),
-        ("file_registry", g("dim")),
-        ("folder_default", g("warn")),
-        ("folder_red", c("color1")),
-        ("folder_green", c("color2")),
-        ("folder_teal", c("color6")),
-        ("folder_blue", c("color4")),
-        ("folder_violet", c("color5")),
-        ("folder_pink", c("color13")),
-        ("folder_slate", g("textDim")),
-        ("age_hour", g("accent")),
-        ("age_hours", c("color3")),
-        ("age_day", c("color3")),
-        ("age_week", c("color6")),
-        ("age_month", c("color4")),
-        ("age_year", g("glow")),
-        ("age_older", g("dim")),
-        ("folder_red_foreground", on("folder_red_foreground")),
-        ("folder_green_foreground", on("folder_green_foreground")),
-        ("folder_teal_foreground", on("folder_teal_foreground")),
-        ("folder_blue_foreground", on("folder_blue_foreground")),
-        ("folder_violet_foreground", on("folder_violet_foreground")),
-        ("folder_pink_foreground", on("folder_pink_foreground")),
-        ("folder_slate_foreground", on("folder_slate_foreground")),
-        ("track", with_alpha("border", "38")),
-        ("disk_warning", with_alpha("warn", "88")),
-        ("disk_critical", format!("{}88", c("color1"))),
-        ("modal_overlay", "#00000073".into()),
-    ];
-    let mut o = format!("\n[{mode}.opacity]\nhidden = 0.56\nage = 0.18\n\n[{mode}.colors]\n");
-    for (k, v) in rows {
-        o += &format!("{k} = \"{v}\"\n");
-    }
-    o
-}
 
 /// [color] конфига cava с нашими строками: свои ключи заменены, `theme` погашен, остальное как было
 fn cava_merge(text: &str, ours: &[(&str, String)]) -> String {
@@ -1618,6 +1699,295 @@ pub fn starship(cx: &Cx, p: &P) -> Res {
     Ok(())
 }
 
+fn omp_ansi_color(colors: &[(String, String)], name: &str) -> Option<String> {
+    let slot = match name {
+        "black" => "color0",
+        "red" => "color1",
+        "green" => "color2",
+        "yellow" => "color3",
+        "blue" => "color4",
+        "magenta" => "color5",
+        "cyan" => "color6",
+        "white" => "color7",
+        "bright-black" => "color8",
+        "bright-red" => "color9",
+        "bright-green" => "color10",
+        "bright-yellow" => "color11",
+        "bright-blue" => "color12",
+        "bright-magenta" => "color13",
+        "bright-cyan" => "color14",
+        "bright-white" => "color15",
+        _ => return None,
+    };
+    Some(a_get(colors, slot).to_string())
+}
+
+/// Un color del tema: la referencia `p:nombre` se deja (la resuelve la tabla `palette`, ya recoloreada);
+/// un nombre ANSI pasa a su hexadecimal de la paleta activa; cualquier otro valor no se toca.
+fn omp_recolor_value(colors: &[(String, String)], value: &str) -> String {
+    if value.starts_with("p:") {
+        return value.to_string();
+    }
+    omp_ansi_color(colors, value).unwrap_or_else(|| value.to_string())
+}
+
+/// Recolorea los pares `<fondo,frente>` de un diamante sin tocar el glifo ni el resto del valor.
+fn omp_recolor_diamond(colors: &[(String, String)], value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close_rel) = rest[open..].find('>') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let close = open + close_rel;
+        let pair = &rest[open + 1..close];
+        out.push('<');
+        let parts: Vec<&str> = pair.split(',').collect();
+        if parts.len() == 2 {
+            out.push_str(&omp_recolor_value(colors, parts[0]));
+            out.push(',');
+            out.push_str(&omp_recolor_value(colors, parts[1]));
+        } else {
+            out.push_str(pair);
+        }
+        out.push('>');
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn omp_recolor_segment(colors: &[(String, String)], segment: &mut serde_json::Value) {
+    for key in ["background", "foreground"] {
+        if let Some(value) = segment.get(key).and_then(serde_json::Value::as_str) {
+            let mapped = omp_recolor_value(colors, value);
+            segment[key] = mapped.into();
+        }
+    }
+    for key in ["leading_diamond", "trailing_diamond", "powerline_symbol"] {
+        if let Some(value) = segment.get(key).and_then(serde_json::Value::as_str) {
+            let mapped = omp_recolor_diamond(colors, value);
+            if mapped != value {
+                segment[key] = mapped.into();
+            }
+        }
+    }
+    for map_key in ["properties", "options"] {
+        if let Some(map) = segment.get_mut(map_key).and_then(serde_json::Value::as_object_mut) {
+            let color_keys: Vec<String> = map.keys().filter(|k| k.ends_with("_color")).cloned().collect();
+            for key in color_keys {
+                if let Some(value) = map.get(&key).and_then(serde_json::Value::as_str) {
+                    let mapped = omp_recolor_value(colors, value);
+                    map.insert(key, mapped.into());
+                }
+            }
+        }
+    }
+}
+
+/// Roles ANSI originales de la tabla `palette` del tema clásico de Aspire (el de Aspire-dots):
+/// recolorear por rol y no por valor permite seguir la paleta aunque la tabla ya tenga hexadecimales.
+const OMP_PALETTE_ROLES: [(&str, &str); 8] = [
+    ("white", "black"),
+    ("tan", "red"),
+    ("teal", "cyan"),
+    ("plum", "magenta"),
+    ("blush", "yellow"),
+    ("salmon", "green"),
+    ("sky", "blue"),
+    ("teal_blue", "blue"),
+];
+
+fn omp_palette(template: &str, p: &P) -> Option<serde_json::Value> {
+    let mut theme: serde_json::Value = serde_json::from_str(template).ok()?;
+    let colors = ansi(p);
+    let has_palette = theme.get("palette").is_some();
+    if has_palette {
+        // Tema clásico: solo cambian los colores de la tabla `palette` (y los nombres ANSI directos
+        // de segmentos o diamantes); la composición, las plantillas y las referencias `p:` quedan intactas.
+        if let Some(palette) = theme.get_mut("palette").and_then(serde_json::Value::as_object_mut) {
+            for (key, ansi_name) in OMP_PALETTE_ROLES {
+                if palette.contains_key(key) {
+                    if let Some(hex) = omp_ansi_color(&colors, ansi_name) {
+                        palette.insert(key.to_string(), hex.into());
+                    }
+                }
+            }
+            for entry in palette.values_mut() {
+                if let Some(value) = entry.as_str() {
+                    let mapped = omp_recolor_value(&colors, value);
+                    *entry = mapped.into();
+                }
+            }
+        }
+        let blocks = theme.get_mut("blocks")?.as_array_mut()?;
+        for block in blocks.iter_mut() {
+            if let Some(segments) = block.get_mut("segments").and_then(serde_json::Value::as_array_mut) {
+                for segment in segments.iter_mut() {
+                    omp_recolor_segment(&colors, segment);
+                }
+            }
+        }
+        if let Some(transient) = theme.get_mut("transient_prompt").and_then(serde_json::Value::as_object_mut) {
+            for key in ["background", "foreground"] {
+                if let Some(value) = transient.get(key).and_then(serde_json::Value::as_str) {
+                    let mapped = omp_recolor_value(&colors, value);
+                    transient.insert(key.to_string(), mapped.into());
+                }
+            }
+        }
+        return Some(theme);
+    }
+    // Tema simplificado anterior (path/time/exit): se mantiene su recoloración por segmentos.
+    let segments = theme.get_mut("blocks")?.as_array_mut()?.first_mut()?.get_mut("segments")?.as_array_mut()?;
+    let accent = a_get(&colors, "color4");
+    let path = segments.first_mut()?;
+    path["background"] = accent.into();
+    path["foreground"] = p.g("onAccent").into();
+    let time = segments.get_mut(1)?;
+    time["background"] = p.g("panel").into();
+    time["foreground"] = p.g("text").into();
+    time["leading_diamond"] = format!("<{accent},{}></>", p.g("panel")).into();
+    time["template"] = "  {{ .CurrentDate | date .Format }} ".into();
+    let exit = segments.get_mut(2)?;
+    exit["foreground"] = accent.into();
+    exit["properties"]["error_color"] = a_get(&colors, "color1").into();
+    theme["transient_prompt"]["foreground"] = accent.into();
+    Some(theme)
+}
+
+fn omp_hash(path: &Path) -> Option<String> {
+    let output = std::process::Command::new("sha256sum").arg(path).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout).split_whitespace().next().map(str::to_string)
+}
+
+fn omp_is_template(text: &str) -> bool {
+    let Ok(theme) = serde_json::from_str::<serde_json::Value>(text) else { return false };
+    omp_is_legacy_template(&theme) || omp_is_classic_template(&theme)
+}
+
+/// El tema clásico de Aspire (Aspire-dots): rprompt de host/sitio y prompt con
+/// session, path, git, node y time. Solo se reconoce su composición; los valores de color no importan.
+fn omp_is_classic_template(theme: &serde_json::Value) -> bool {
+    let Some(palette) = theme.get("palette").and_then(serde_json::Value::as_object) else { return false };
+    if !OMP_PALETTE_ROLES.iter().all(|(key, _)| palette.contains_key(*key)) {
+        return false;
+    }
+    if theme.get("version").and_then(serde_json::Value::as_u64) != Some(4)
+        || theme.get("final_space").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return false;
+    }
+    let Some(blocks) = theme.get("blocks").and_then(serde_json::Value::as_array) else { return false };
+    if blocks.len() != 2
+        || blocks[0].get("type").and_then(serde_json::Value::as_str) != Some("rprompt")
+        || blocks[1].get("type").and_then(serde_json::Value::as_str) != Some("prompt")
+    {
+        return false;
+    }
+    let segment_types = |block: &serde_json::Value| -> Option<Vec<String>> {
+        let segments = block.get("segments")?.as_array()?;
+        segments.iter().map(|s| s.get("type").and_then(serde_json::Value::as_str).map(str::to_string)).collect()
+    };
+    let template_of: fn(&serde_json::Value) -> &str = |segment| segment.get("template").and_then(serde_json::Value::as_str).unwrap_or("");
+    let Some(right) = blocks[0].get("segments").and_then(serde_json::Value::as_array) else { return false };
+    let Some(left) = blocks[1].get("segments").and_then(serde_json::Value::as_array) else { return false };
+    if segment_types(&blocks[0]).is_none_or(|types| types != ["text", "text", "text"])
+        || segment_types(&blocks[1]).is_none_or(|types| types != ["session", "path", "git", "node", "time"])
+    {
+        return false;
+    }
+    let option_of = |segment: &serde_json::Value, key: &str| -> Option<String> {
+        segment
+            .get("options")
+            .and_then(|value| value.get(key))
+            .or_else(|| segment.get("properties").and_then(|value| value.get(key)))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
+    template_of(&right[0]).contains(".Env.PNPPSHOST")
+        && template_of(&right[1]).contains(".Env.PNPPSSITE")
+        && template_of(&right[2]).contains(".Env.PNPPSSITE")
+        && template_of(&left[0]).contains(".UserName")
+        && template_of(&left[1]).contains(".Path")
+        && template_of(&left[2]).contains(".HEAD")
+        && template_of(&left[3]).contains(".Full")
+        && template_of(&left[4]).contains(".CurrentDate")
+        && option_of(&left[1], "style").as_deref() == Some("folder")
+        && option_of(&left[4], "time_format").as_deref() == Some("15:04")
+}
+
+fn omp_is_legacy_template(theme: &serde_json::Value) -> bool {
+    let Some(blocks) = theme.get("blocks").and_then(serde_json::Value::as_array) else { return false };
+    let Some(block) = blocks.first() else { return false };
+    if theme.get("version").and_then(serde_json::Value::as_u64) != Some(2)
+        || theme.get("console_title_template").and_then(serde_json::Value::as_str) != Some("{{ .Shell }} - {{ .PWD }}")
+        || blocks.len() != 1
+        || block.get("type").and_then(serde_json::Value::as_str) != Some("prompt")
+        || block.get("alignment").and_then(serde_json::Value::as_str) != Some("left")
+    {
+        return false;
+    }
+    let Some(segments) = block.get("segments").and_then(serde_json::Value::as_array) else { return false };
+    if segments.len() != 3
+        || segments[0].get("type").and_then(serde_json::Value::as_str) != Some("path")
+        || segments[1].get("type").and_then(serde_json::Value::as_str) != Some("time")
+        || segments[2].get("type").and_then(serde_json::Value::as_str) != Some("exit")
+        || segments[0].get("leading_diamond").and_then(serde_json::Value::as_str) != Some("\u{e0b6}")
+        || segments[1].get("trailing_diamond").and_then(serde_json::Value::as_str) != Some("\u{e0b4}")
+        || segments[2].get("background").and_then(serde_json::Value::as_str) != Some("transparent")
+        || !segments[0].get("template").and_then(serde_json::Value::as_str).is_some_and(|value| value.contains("{{ .Path }}"))
+        || !segments[1].get("template").and_then(serde_json::Value::as_str).is_some_and(|value| value.contains("{{ .CurrentDate | date .Format }}"))
+        || !segments[2].get("template").and_then(serde_json::Value::as_str).is_some_and(|value| value.contains('❯'))
+        || segments[0].get("properties").and_then(|value| value.get("style")).and_then(serde_json::Value::as_str) != Some("folder")
+        || segments[1].get("properties").and_then(|value| value.get("time_format")).and_then(serde_json::Value::as_str) != Some("15:04")
+    {
+        return false;
+    }
+    theme.get("transient_prompt").and_then(|value| value.get("template")).and_then(serde_json::Value::as_str) == Some("❯ ")
+}
+
+/// Escribe la paleta activa de Aspire en el tema JSON de Oh My Posh sin cambiar su composición.
+pub fn omp(cx: &Cx, p: &P) -> Res {
+    if !cx.on("omp") {
+        return Ok(());
+    }
+    let conf = cx.cfg.join("ohmyposh/aspire-dinamico.omp.json");
+    if !conf.exists() && !which("oh-my-posh") {
+        return Ok(());
+    }
+    let marker = cx.state.join("ohmyposh-theme.sha256");
+    let template = if conf.exists() {
+        let current = std::fs::read_to_string(&conf)?;
+        let hash_matches = std::fs::read_to_string(&marker).ok().is_some_and(|saved| omp_hash(&conf).is_some_and(|hash| saved.trim() == hash));
+        if !hash_matches && !omp_is_template(&current) {
+            cx.status("omp", None)?;
+            return Ok(());
+        }
+        current
+    } else {
+        include_str!("../../config/zsh/tema_dinamico.omp.json").to_string()
+    };
+    let Some(theme) = omp_palette(&template, p) else {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid Oh My Posh theme layout"));
+    };
+    let mut text = serde_json::to_string_pretty(&theme).map_err(std::io::Error::other)?;
+    text.push('\n');
+    if std::fs::read_to_string(&conf).ok().as_deref() != Some(&text) {
+        write(&conf, &text)?;
+    }
+    std::fs::create_dir_all(&cx.state)?;
+    let hash = omp_hash(&conf).ok_or_else(|| std::io::Error::other("sha256sum is unavailable for the Oh My Posh theme"))?;
+    std::fs::write(marker, format!("{hash}\n"))?;
+    cx.status("omp", Some(serde_json::json!({"config": conf.to_string_lossy()})))?;
+    Ok(())
+}
+
 const STARSHIP_DEFAULT: &str = "palette = \"aspire\"\n\n[character]\nsuccess_symbol = \"[❯](bold accent)\"\nerror_symbol = \"[❯](bold accent)\"\n";
 
 fn starship_palette(p: &P) -> Vec<(String, String)> {
@@ -1657,11 +2027,13 @@ pub fn btop(cx: &Cx, p: &P) -> Res {
     if !cx.on("btop") {
         return Ok(());
     }
-    let (acc, deep, bright, border) = (p.g("accent"), p.g("deep"), p.g("bright"), p.g("border"));
-    let m1 = mix(p.g("textFaint"), acc, 0.5);
-    let m2 = mix(deep, p.g("textDim"), 0.5);
-    let m3 = mix(acc, p.g("text"), 0.3);
-    let th: Vec<(&str, &str)> = vec![("main_bg", p.g("bg")), ("main_fg", p.g("text")), ("title", p.g("text")), ("hi_fg", bright), ("selected_bg", deep), ("selected_fg", "#ffffff"), ("inactive_fg", p.g("textFaint")), ("graph_text", p.g("textDim")), ("meter_bg", p.g("surfaceHi")), ("proc_misc", acc), ("cpu_box", border), ("mem_box", border), ("net_box", border), ("proc_box", border), ("div_line", border), ("temp_start", &m1), ("temp_mid", acc), ("temp_end", bright), ("cpu_start", deep), ("cpu_mid", acc), ("cpu_end", bright), ("free_start", border), ("free_mid", deep), ("free_end", acc), ("cached_start", border), ("cached_mid", &m2), ("cached_end", p.g("textDim")), ("available_start", border), ("available_mid", deep), ("available_end", acc), ("used_start", deep), ("used_mid", acc), ("used_end", bright), ("download_start", border), ("download_mid", deep), ("download_end", acc), ("upload_start", border), ("upload_mid", &m3), ("upload_end", p.g("text")), ("process_start", deep), ("process_mid", acc), ("process_end", bright)];
+    let a = ansi(p);
+    let (red, green, yellow, blue, magenta, cyan) = (a_get(&a, "color1"), a_get(&a, "color2"), a_get(&a, "color3"), a_get(&a, "color4"), a_get(&a, "color5"), a_get(&a, "color6"));
+    let (bright_green, bright_yellow, bright_blue, bright_magenta, bright_cyan) = (a_get(&a, "color10"), a_get(&a, "color11"), a_get(&a, "color12"), a_get(&a, "color13"), a_get(&a, "color14"));
+    let border = p.g("border");
+    let warm_mid = mix(yellow, red, 0.5);
+    let cool_mid = mix(blue, cyan, 0.5);
+    let th: Vec<(&str, &str)> = vec![("main_bg", p.g("bg")), ("main_fg", p.g("text")), ("title", p.g("text")), ("hi_fg", a_get(&a, "color15")), ("selected_bg", blue), ("selected_fg", p.g("onAccent")), ("inactive_fg", p.g("textFaint")), ("graph_text", p.g("textDim")), ("meter_bg", p.g("surfaceHi")), ("proc_misc", magenta), ("cpu_box", border), ("mem_box", border), ("net_box", border), ("proc_box", border), ("div_line", border), ("temp_start", yellow), ("temp_mid", &warm_mid), ("temp_end", red), ("cpu_start", blue), ("cpu_mid", cyan), ("cpu_end", bright_blue), ("free_start", border), ("free_mid", green), ("free_end", bright_green), ("cached_start", border), ("cached_mid", &cool_mid), ("cached_end", bright_cyan), ("available_start", border), ("available_mid", green), ("available_end", bright_green), ("used_start", yellow), ("used_mid", bright_yellow), ("used_end", red), ("download_start", border), ("download_mid", cyan), ("download_end", bright_cyan), ("upload_start", border), ("upload_mid", magenta), ("upload_end", bright_magenta), ("process_start", blue), ("process_mid", bright_blue), ("process_end", bright_cyan)];
     let body: String = th.iter().map(|(k, v)| format!("theme[{k}]=\"{v}\"\n")).collect();
     write(&cx.cfg.join("btop/themes/aspire.theme"), &format!("# ASPIRE: пишет {WHO} по палитре шелла\n{body}"))?; // i18n-ok
     let conf = cx.cfg.join("btop/btop.conf");
@@ -1672,6 +2044,128 @@ pub fn btop(cx: &Cx, p: &P) -> Res {
         write(&conf, &t)
     } else {
         write(&conf, "#? Config file for btop (ASPIRE: only the theme is set, btop fills the rest)\ncolor_theme = \"aspire\"\ntheme_background = false\n")
+    }
+}
+
+// ── yazi ────────────────────────────────────────────────────────────────────
+/// tema yazi en ~/.config/yazi/theme.toml usando la paleta completa de la shell (yazi.toml no se toca)
+pub fn yazi(cx: &Cx, p: &P) -> Res {
+    if !cx.on("yazi") {
+        return Ok(());
+    }
+    let (bg, panel, surface, surface_hi, border) = (p.g("bg"), p.g("panel"), p.g("surface"), p.g("surfaceHi"), p.g("border"));
+    let (text, dim, faint) = (p.g("text"), p.g("textDim"), p.g("textFaint"));
+    let a = ansi(p);
+    let (acc, deep, bright) = (a_get(&a, "color4"), p.g("deep"), a_get(&a, "color12"));
+    let (ok, warn, err) = (a_get(&a, "color2"), a_get(&a, "color3"), a_get(&a, "color1"));
+    let body = format!(
+        "# ASPIRE: пишет {WHO} по палитре шелла\n\
+[mgr]\n\
+cwd = {{ fg = \"{bright}\" }}\n\
+hovered = {{ fg = \"{bg}\", bg = \"{acc}\", bold = true }}\n\
+preview_hovered = {{ underline = true, fg = \"{bright}\" }}\n\
+find_keyword = {{ fg = \"{bg}\", bg = \"{warn}\", bold = true }}\n\
+find_position = {{ fg = \"{bright}\", bg = \"reset\", bold = true }}\n\
+marker_copied = {{ fg = \"{ok}\", bg = \"{ok}\" }}\n\
+marker_cut = {{ fg = \"{err}\", bg = \"{err}\" }}\n\
+marker_marked = {{ fg = \"{acc}\", bg = \"{acc}\" }}\n\
+marker_selected = {{ fg = \"{bright}\", bg = \"{bright}\" }}\n\
+count_copied = {{ fg = \"{bg}\", bg = \"{ok}\" }}\n\
+count_cut = {{ fg = \"{bg}\", bg = \"{err}\" }}\n\
+count_selected = {{ fg = \"{bg}\", bg = \"{acc}\" }}\n\
+border_style = {{ fg = \"{border}\" }}\n\
+\n\
+[tabs]\n\
+active = {{ fg = \"{bg}\", bg = \"{acc}\", bold = true }}\n\
+inactive = {{ fg = \"{dim}\", bg = \"{surface}\" }}\n\
+\n\
+[mode]\n\
+normal_main = {{ fg = \"{bg}\", bg = \"{acc}\", bold = true }}\n\
+normal_alt = {{ fg = \"{acc}\", bg = \"{surface_hi}\" }}\n\
+select_main = {{ fg = \"{bg}\", bg = \"{ok}\", bold = true }}\n\
+select_alt = {{ fg = \"{ok}\", bg = \"{surface_hi}\" }}\n\
+unset_main = {{ fg = \"{bg}\", bg = \"{err}\", bold = true }}\n\
+unset_alt = {{ fg = \"{err}\", bg = \"{surface_hi}\" }}\n\
+\n\
+[status]\n\
+overall = {{ fg = \"{text}\", bg = \"{panel}\" }}\n\
+perm_type = {{ fg = \"{acc}\" }}\n\
+perm_read = {{ fg = \"{warn}\" }}\n\
+perm_write = {{ fg = \"{err}\" }}\n\
+perm_exec = {{ fg = \"{ok}\" }}\n\
+perm_sep = {{ fg = \"{faint}\" }}\n\
+progress_label = {{ fg = \"{text}\", bold = true }}\n\
+progress_normal = {{ fg = \"{acc}\", bg = \"{surface}\" }}\n\
+progress_error = {{ fg = \"{err}\", bg = \"{surface}\" }}\n\
+\n\
+[pick]\n\
+border = {{ fg = \"{acc}\" }}\n\
+active = {{ fg = \"{bg}\", bg = \"{acc}\", bold = true }}\n\
+inactive = {{ fg = \"{text}\" }}\n\
+\n\
+[input]\n\
+border = {{ fg = \"{acc}\" }}\n\
+title = {{ fg = \"{bright}\" }}\n\
+value = {{ fg = \"{text}\" }}\n\
+selected = {{ fg = \"{bg}\", bg = \"{acc}\" }}\n\
+\n\
+[confirm]\n\
+border = {{ fg = \"{acc}\" }}\n\
+title = {{ fg = \"{bright}\" }}\n\
+body = {{ fg = \"{text}\" }}\n\
+list = {{ fg = \"{dim}\" }}\n\
+btn_yes = {{ fg = \"{bg}\", bg = \"{acc}\", bold = true }}\n\
+btn_no = {{ fg = \"{text}\", bg = \"{surface_hi}\" }}\n\
+\n\
+[cmp]\n\
+border = {{ fg = \"{border}\" }}\n\
+active = {{ fg = \"{bg}\", bg = \"{acc}\" }}\n\
+inactive = {{ fg = \"{text}\" }}\n\
+\n\
+[tasks]\n\
+border = {{ fg = \"{border}\" }}\n\
+title = {{ fg = \"{bright}\" }}\n\
+hovered = {{ fg = \"{bg}\", bg = \"{deep}\" }}\n\
+\n\
+[which]\n\
+mask = {{ bg = \"{panel}\" }}\n\
+cand = {{ fg = \"{acc}\" }}\n\
+rest = {{ fg = \"{faint}\" }}\n\
+desc = {{ fg = \"{text}\" }}\n\
+separator_style = {{ fg = \"{border}\" }}\n\
+\n\
+[help]\n\
+on = {{ fg = \"{acc}\" }}\n\
+run = {{ fg = \"{dim}\" }}\n\
+desc = {{ fg = \"{text}\" }}\n\
+hovered = {{ fg = \"{bg}\", bg = \"{acc}\", bold = true }}\n\
+footer = {{ fg = \"{dim}\", bg = \"{panel}\" }}\n\
+\n\
+[notify]\n\
+title_info = {{ fg = \"{acc}\" }}\n\
+title_warn = {{ fg = \"{warn}\" }}\n\
+title_error = {{ fg = \"{err}\" }}\n"
+    );
+    write(&cx.cfg.join("yazi/theme.toml"), &body)
+}
+
+// ── htop ────────────────────────────────────────────────────────────────────
+/// htop no soporta colores hex en htoprc: usa color_scheme=0 para heredar la paleta ANSI 0–15 de Aspire
+pub fn htop(cx: &Cx, _p: &P) -> Res {
+    if !cx.on("htop") {
+        return Ok(());
+    }
+    let conf = cx.cfg.join("htop/htoprc");
+    if conf.exists() {
+        let t = std::fs::read_to_string(&conf)?;
+        let is_key = |l: &str| l.strip_prefix("color_scheme").is_some_and(|r| r.trim_start().starts_with('='));
+        let next = if t.split('\n').any(is_key) { set_lines(&t, is_key, "color_scheme=0") } else { format!("{}\ncolor_scheme=0\n", t.trim_end()) };
+        if next != t {
+            return write(&conf, &next);
+        }
+        Ok(())
+    } else {
+        write(&conf, "# ASPIRE: htoprc minimal (usa paleta ANSI de la terminal)\ncolor_scheme=0\n")
     }
 }
 
@@ -1794,16 +2288,6 @@ fn legacy_nvim_owned(data: &[u8]) -> bool {
 
 fn legacy_nvim_managed(path: &Path) -> bool {
     aspire_px::paths::read_capped_nofollow(path, MAX_APP_CONFIG).is_some_and(|data| legacy_nvim_owned(&data))
-}
-
-fn legacy_fastfetch_owned(data: &[u8]) -> bool {
-    let line = data.split(|&b| b == b'\n').next().unwrap_or_default();
-    let line = line.strip_suffix(b"\r").unwrap_or(line);
-    std::str::from_utf8(line).is_ok_and(|line| line.starts_with("// ASPIRE: пишет ") || line.starts_with("// YAMI: пишет ")) // i18n-ok
-}
-
-fn legacy_fastfetch_managed(path: &Path) -> bool {
-    aspire_px::paths::read_capped_nofollow(path, MAX_APP_CONFIG).is_some_and(|data| legacy_fastfetch_owned(&data))
 }
 
 /// Tema .yaml activo en los ajustes: el colorscheme de Neovim/LazyVim solo se aplica entonces.
@@ -1973,8 +2457,6 @@ mod terminal_tests {
     fn legacy_theme_cleanup_requires_aspire_owned_headers() {
         assert!(legacy_nvim_owned(b"-- ASPIRE: palette generated by aspire-shell recolor\nreturn {}\n"));
         assert!(!legacy_nvim_owned(b"-- personal colorscheme\nreturn {}\n"));
-        assert!(legacy_fastfetch_owned("// ASPIRE: пишет aspire-shell recolor по палитре шелла\n{}\n".as_bytes())); // i18n-ok
-        assert!(!legacy_fastfetch_owned(b"// personal fastfetch config\n{}\n"));
     }
 
 #[test]
@@ -2335,13 +2817,6 @@ pub fn revert(cx: &Cx) -> Res {
     if kitty_managed(&rio_theme, &format!("# ASPIRE: palette generated by {WHO}")) {
         let _ = std::fs::remove_file(rio_theme);
     }
-    // remove only old Fastfetch profiles whose first line proves Aspire/Yami generated them
-    for name in ["config.jsonc", "aspire.jsonc", "yami.jsonc"] {
-        let path = cx.cfg.join("fastfetch").join(name);
-        if legacy_fastfetch_managed(&path) {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
     // btop
     let _ = std::fs::remove_file(cx.cfg.join("btop/themes/aspire.theme"));
     let _ = std::fs::remove_file(cx.cfg.join("btop/themes/yami.theme"));
@@ -2352,6 +2827,20 @@ pub fn revert(cx: &Cx) -> Res {
         } else if t.lines().any(|l| l.trim() == "color_theme = \"aspire\"") {
             let replaced = set_lines(&t, |l| l.trim() == "color_theme = \"aspire\"", "color_theme = \"Default\"");
             let _ = write_keep_link(&btop_c, &replaced);
+        }
+    }
+    // yazi
+    let yazi_t = cx.cfg.join("yazi/theme.toml");
+    if let Ok(t) = read_lossy(&yazi_t) {
+        if t.starts_with("# ASPIRE:") {
+            let _ = std::fs::remove_file(&yazi_t);
+        }
+    }
+    // htop
+    let htop_c = cx.cfg.join("htop/htoprc");
+    if let Ok(t) = read_lossy(&htop_c) {
+        if t.starts_with("# ASPIRE:") {
+            let _ = std::fs::remove_file(&htop_c);
         }
     }
     // cava
@@ -2402,66 +2891,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn favnyr_generates_theme_and_selects_active_variant_without_losing_preferences() {
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("aspire-shell-favnyr-{}-{stamp}", std::process::id()));
-        let config_dir = root.join("config");
-        let data_dir = root.join("data");
-        std::fs::create_dir_all(config_dir.join("favnyr")).unwrap();
-        let config = config_dir.join("favnyr/config.toml");
-        std::fs::write(&config, "# user setting\nlanguage = \"es\"\ntheme = \"light\"\ntheme_id = \"builtin:fluvy\"\n").unwrap();
-
-        let mut cx = Cx::new();
-        cx.cfg = config_dir;
-        cx.data = data_dir.clone();
-        cx.apps.insert("favnyr".into());
-        let p = crate::recolor_math::derive("#6c6299", 1.0, false);
-        favnyr(&cx, &p).unwrap();
-
-        let selected = std::fs::read_to_string(&config).unwrap();
-        assert!(selected.contains("# user setting"));
-        assert!(selected.contains("language = \"es\""));
-        assert!(selected.contains("theme = \"dark\""));
-        assert!(selected.contains("theme_id = \"user:aspire-core.toml\""));
-
-        let theme = std::fs::read_to_string(data_dir.join("favnyr/themes/aspire-core.toml")).unwrap();
-        assert!(theme.starts_with("# Generado por aspire-shell;"));
-        let parsed: toml_edit::DocumentMut = theme.parse().unwrap();
-        assert!(parsed.get("light").is_some());
-        assert!(parsed.get("dark").is_some());
-
-        favnyr(&cx, &p).unwrap();
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), selected);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn favnyr_does_not_overwrite_user_owned_theme_or_select_it() {
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("aspire-shell-favnyr-owned-{}-{stamp}", std::process::id()));
-        let config_dir = root.join("config");
-        let data_dir = root.join("data");
-        let theme_dir = data_dir.join("favnyr/themes");
-        std::fs::create_dir_all(config_dir.join("favnyr")).unwrap();
-        std::fs::create_dir_all(&theme_dir).unwrap();
-        let config = config_dir.join("favnyr/config.toml");
-        let config_text = "language = \"es\"\ntheme = \"light\"\ntheme_id = \"builtin:fluvy\"\n";
-        std::fs::write(&config, config_text).unwrap();
-        let theme_path = theme_dir.join("aspire-core.toml");
-        std::fs::write(&theme_path, "schema_version = 1\n").unwrap();
-
-        let mut cx = Cx::new();
-        cx.cfg = config_dir;
-        cx.data = data_dir;
-        cx.apps.insert("favnyr".into());
-        let p = crate::recolor_math::derive("#6c6299", 1.0, false);
-        assert!(favnyr(&cx, &p).is_err());
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), config_text);
-        assert_eq!(std::fs::read_to_string(&theme_path).unwrap(), "schema_version = 1\n");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn gtk_uses_shell_accent_for_gtk3_and_gtk4() {
         let p = crate::recolor_math::derive("#6c6299", 1.0, false);
         let css = gtk_css(&p);
@@ -2485,6 +2914,35 @@ mod tests {
 
         assert!(!result.contains("#faa968"));
         assert!(result.starts_with(&format!("{GTK_IMPORT}\n")));
+    }
+
+    #[test]
+    fn gtk_shell_import_follows_existing_imports() {
+        let custom = "@import url(\"mandara-colors.css\");\nwindow { color: red; }\n";
+        let result = gtk_import_text(custom);
+        assert!(result.starts_with(&format!("@import url(\"mandara-colors.css\");\n{GTK_IMPORT}\n")));
+        assert!(result.contains("window { color: red; }"));
+    }
+
+    #[test]
+    fn qt6ct_activates_aspire_palette_and_stylesheet() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("aspire-shell-qt-{}-{stamp}", std::process::id()));
+        let config = root.join("qt6ct/qt6ct.conf");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "[Appearance]\nicon_theme=Papirus\n\n[Fonts]\nfoo=bar\n").unwrap();
+
+        activate_qt6ct(&config, &root).unwrap();
+        let result = std::fs::read_to_string(&config).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        let appearance = result.split("[Fonts]").next().unwrap();
+        assert!(appearance.contains("color_scheme_path=") && appearance.contains("/qt6ct/colors/aspire.conf\n"));
+        assert!(appearance.contains("custom_palette=true"));
+        assert!(appearance.contains("style=Fusion"));
+        assert!(appearance.contains("stylesheets=") && appearance.contains("/qt6ct/qss/aspire.qss\n"));
+        assert!(appearance.contains("standard_dialogs=xdgdesktopportal"));
+        assert!(result.contains("[Fonts]\nfoo=bar"));
     }
 
     #[test]
@@ -2557,15 +3015,15 @@ mod tests {
         let warm_colors = cava_colors(&warm);
         let cool_colors = cava_colors(&cool);
         assert_eq!(warm_colors[1], ("gradient", "1".into()));
-        assert_eq!(warm_colors[2], ("gradient_count", "8".into()));
-        assert_eq!(warm_colors[3].1, format!("'{}'", mix(warm.g("dim"), warm.g("accent"), 0.25)));
-        assert_eq!(warm_colors[6].1, format!("'{}'", warm.g("accent")));
-        assert_eq!(warm_colors[10].1, format!("'{}'", warm.g("bright")));
+        assert_eq!(warm_colors[2], ("gradient_count", "12".into()));
+        assert_eq!(warm_colors[3].1, format!("'{}'", crate::recolor_math::scale_v(warm.g("accent"), 0.35)));
+        assert_eq!(warm_colors[8].1, format!("'{}'", warm.g("accent")));
+        assert_eq!(warm_colors[14].1, format!("'{}'", warm.g("bright")));
         assert_ne!(warm_colors, cool_colors, "the gradient follows the selected shell accent");
     }
 
     #[test]
-    fn cava_gradient_keeps_eight_distinct_steps_when_yaml_deep_matches_accent() {
+    fn cava_gradient_keeps_twelve_distinct_steps_when_yaml_deep_matches_accent() {
         let p = P::of(vec![
             ("bg", "#292828".into()),
             ("dim", "#435a54".into()),
@@ -2575,7 +3033,15 @@ mod tests {
         ]);
         let gradient = cava_colors(&p);
         let colors: std::collections::HashSet<&str> = gradient[3..].iter().map(|(_, c)| c.as_str()).collect();
-        assert_eq!(colors.len(), 8, "all gradient stops should remain distinct");
+        assert_eq!(colors.len(), 12, "all gradient stops should remain distinct");
+    }
+
+    #[test]
+    fn cava_gradient_spans_a_more_visible_dark_to_bright_range() {
+        let p = derive("#7daea3", 1.0, false);
+        let colors = cava_colors(&p);
+        assert_eq!(colors[3].1, format!("'{}'", crate::recolor_math::scale_v(p.g("accent"), 0.35)));
+        assert_eq!(colors[14].1, format!("'{}'", p.g("bright")));
     }
 
     #[test]
@@ -2599,6 +3065,56 @@ mod tests {
     }
 
     #[test]
+    fn editor_theme_selection_restores_the_previous_value_without_touching_other_settings() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("aspire-editor-theme-{}-{stamp}", std::process::id()));
+        let home = root.join("home");
+        let state = root.join("state");
+        let settings = home.join(".config/zed/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(&settings, r#"{"theme":{"mode":"dark","dark":"Gruvbox Dark"},"telemetry":false}"#).unwrap();
+
+        manage_editor_theme(&state, &home, "zed", &settings, "theme", true).unwrap();
+        let enabled: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(enabled["theme"], "Aspire Shell");
+        assert_eq!(enabled["telemetry"], false);
+        manage_editor_theme(&state, &home, "zed", &settings, "theme", false).unwrap();
+        let restored: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(restored["theme"]["dark"], "Gruvbox Dark");
+        assert_eq!(restored["telemetry"], false);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn editor_theme_disable_keeps_a_theme_changed_by_the_user() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("aspire-editor-theme-user-{}-{stamp}", std::process::id()));
+        let home = root.join("home");
+        let state = root.join("state");
+        let settings = home.join(".config/Code/User/settings.json");
+        manage_editor_theme(&state, &home, "vscode", &settings, "workbench.colorTheme", true).unwrap();
+        let mut edited = read_editor_json(&settings).unwrap();
+        edited["workbench.colorTheme"] = "User's Theme".into();
+        write_json(&settings, &edited).unwrap();
+
+        manage_editor_theme(&state, &home, "vscode", &settings, "workbench.colorTheme", false).unwrap();
+        let result = read_editor_json(&settings).unwrap();
+        assert_eq!(result["workbench.colorTheme"], "User's Theme");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn oh_my_posh_time_segment_has_spacing_without_a_clock_icon() {
+        let template = include_str!("../../config/zsh/tema_dinamico.omp.json");
+        let theme = omp_palette(template, &derive("#6c6299", 1.0, false)).unwrap();
+        let original: serde_json::Value = serde_json::from_str(template).unwrap();
+        let time = &theme["blocks"][1]["segments"][4];
+        assert_eq!(time["template"], original["blocks"][1]["segments"][4]["template"]);
+        assert_eq!(time["template"], " {{ .CurrentDate | date .Format }} ");
+        assert!(!time["template"].as_str().unwrap().contains('\u{f017}'));
+    }
+
+    #[test]
     fn revert_helpers_keep_user_settings() {
         let star = "palette = \"aspire\"\nformat = \"$all\"\n\n# YAMI: пишет aspire-shell recolor по палитре шелла\n[palettes.aspire]\naccent = \"#c4161c\"\n\n[character]\nsuccess_symbol = \">\"\n"; // i18n-ok
         assert_eq!(revert_starship(star), "format = \"$all\"\n\n[character]\nsuccess_symbol = \">\"\n");
@@ -2613,14 +3129,16 @@ mod tests {
         assert_eq!(a_get(&terminal, "foreground"), p.g("text"));
         assert_eq!(a_get(&terminal, "background"), p.g("bg"));
         assert_eq!(a_get(&terminal, "cursor"), p.g("accent"));
-        assert_eq!(a_get(&terminal, "selection_foreground"), p.g("text"));
+        assert_eq!(a_get(&terminal, "selection_foreground"), p.g("onAccent"));
+        assert_eq!(a_get(&terminal, "selection_background"), p.g("accent"));
         assert_eq!(a_get(&terminal, "color0"), p.g("bg"));
         assert_eq!(a_get(&terminal, "color7"), p.g("text"));
         assert_eq!(a_get(&terminal, "color15"), p.g("text"));
-        assert_eq!(a_get(&terminal, "color2"), at_least_v(&mix(p.g("ok"), p.g("accent"), 0.18), 0.72));
-        assert_eq!(a_get(&terminal, "color4"), at_least_v(&mix(p.g("accent"), p.g("accent"), 0.18), 0.72));
-        assert_eq!(a_get(&terminal, "color5"), at_least_v(&mix(p.g("bright"), p.g("accent"), 0.18), 0.72));
-        assert_eq!(a_get(&terminal, "color6"), at_least_v(&mix(&hue_of(p.g("accent"), 185.0), p.g("accent"), 0.18), 0.72));
+        assert_eq!(a_get(&terminal, "color2"), hue_of(p.g("accent"), 120.0));
+        assert_eq!(a_get(&terminal, "color3"), hue_of(p.g("accent"), 45.0));
+        assert_eq!(a_get(&terminal, "color4"), hue_of(p.g("accent"), 210.0));
+        assert_eq!(a_get(&terminal, "color5"), hue_of(p.g("accent"), 285.0));
+        assert_eq!(a_get(&terminal, "color6"), hue_of(p.g("accent"), 185.0));
         // con un acento azul los seis tonos NO colapsan a azules: el rojo sigue siendo rojo (regresión htop/yazi/nvim)
         let blue_terminal = ansi(&derive("#3788b3", 1.0, false));
         let blue_six: std::collections::HashSet<&str> = (1..=6).map(|i| a_get(&blue_terminal, &format!("color{i}"))).collect();
@@ -2635,7 +3153,7 @@ mod tests {
         for i in 1..=6 {
             let n = a_get(&terminal, &format!("color{i}"));
             let b = a_get(&terminal, &format!("color{}", i + 8));
-            assert_eq!(b, mix(n, "#ffffff", 0.22), "bright {i} lifts its base colour");
+            assert_eq!(b, crate::recolor_math::at_least_v(&mix(n, "#ffffff", 0.22), 0.72), "bright {i} lifts its base colour");
         }
         assert!(!terminal.iter().any(|(_, color)| color == "#ffffff"));
         let light = derive("#faa968", 1.0, true);
@@ -2649,12 +3167,174 @@ mod tests {
     }
 
     #[test]
+    fn oh_my_posh_uses_the_active_shell_palette() {
+        let template = include_str!("../../config/zsh/tema_dinamico.omp.json");
+        assert!(omp_is_template(template));
+        let p = derive("#3a9fd0", 1.0, false);
+        let theme = omp_palette(template, &p).unwrap();
+        let original: serde_json::Value = serde_json::from_str(template).unwrap();
+        // Solo cambian los valores de la tabla `palette`: cada rol toma su tono ANSI de la paleta activa.
+        let colors = ansi(&p);
+        for (key, slot) in [("white", "color0"), ("tan", "color1"), ("teal", "color6"), ("plum", "color5"), ("blush", "color3"), ("salmon", "color2"), ("sky", "color4"), ("teal_blue", "color4")] {
+            assert_eq!(theme["palette"][key], a_get(&colors, slot), "palette.{key}");
+        }
+        // La composición queda intacta: mismos bloques, tipos, plantillas y referencias `p:`.
+        assert_eq!(theme["blocks"][0]["type"], "rprompt");
+        assert_eq!(theme["blocks"][1]["type"], "prompt");
+        let types = |value: &serde_json::Value| value["segments"].as_array().unwrap().iter().map(|s| s["type"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(types(&theme["blocks"][0]), types(&original["blocks"][0]));
+        assert_eq!(types(&theme["blocks"][1]), types(&original["blocks"][1]));
+        for block in 0..2 {
+            let segments = theme["blocks"][block]["segments"].as_array().unwrap();
+            let original_segments = original["blocks"][block]["segments"].as_array().unwrap();
+            for (segment, original_segment) in segments.iter().zip(original_segments) {
+                assert_eq!(segment["template"], original_segment["template"]);
+                assert_eq!(segment["background"], original_segment["background"]);
+                assert_eq!(segment["foreground"], original_segment["foreground"]);
+            }
+        }
+        // Una segunda recoloreada (tabla ya en hexadecimal) sigue a la nueva paleta por rol.
+        let other = derive("#faa968", 1.0, false);
+        let again = omp_palette(&theme.to_string(), &other).unwrap();
+        assert_eq!(again["palette"]["plum"], a_get(&ansi(&other), "color5"));
+        assert_eq!(again["palette"]["sky"], a_get(&ansi(&other), "color4"));
+    }
+
+    #[test]
+    fn oh_my_posh_uses_explicit_ansi_blue_without_changing_prompt_layout() {
+        let p = P::of(vec![
+            ("accent", "#7fbbb3".into()),
+            ("ansi4", "#d699b6".into()),
+            ("onAccent", "#0b0909".into()),
+            ("panel", "#2e383c".into()),
+            ("text", "#d3c6aa".into()),
+        ]);
+        let template = include_str!("../../config/zsh/tema_dinamico.omp.json");
+        let theme = omp_palette(template, &p).unwrap();
+        let original: serde_json::Value = serde_json::from_str(template).unwrap();
+
+        // El azul ANSI explícito llega a los roles `sky`/`teal_blue` sin tocar la composición.
+        assert_eq!(theme["palette"]["sky"], "#d699b6");
+        assert_eq!(theme["palette"]["teal_blue"], "#d699b6");
+        for block in 0..2 {
+            let segments = theme["blocks"][block]["segments"].as_array().unwrap();
+            let original_segments = original["blocks"][block]["segments"].as_array().unwrap();
+            for (segment, original_segment) in segments.iter().zip(original_segments) {
+                assert_eq!(segment["template"], original_segment["template"]);
+                assert_eq!(segment["background"], original_segment["background"]);
+                assert_eq!(segment["foreground"], original_segment["foreground"]);
+            }
+        }
+        assert!(theme.get("transient_prompt").is_none());
+    }
+
+    #[test]
+    fn oh_my_posh_accepts_the_legacy_aspire_theme_for_palette_updates() {
+        // El tema simplificado anterior (path/time/exit, versión 2) se sigue reconociendo para migrarlo.
+        let mut legacy: serde_json::Value = serde_json::json!({
+            "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
+            "version": 2,
+            "final_space": true,
+            "console_title_template": "{{ .Shell }} - {{ .PWD }}",
+            "blocks": [{
+                "type": "prompt", "alignment": "left", "newline": false,
+                "segments": [
+                    {"type": "path", "style": "diamond", "leading_diamond": "\u{e0b6}", "trailing_diamond": "", "background": "magenta", "foreground": "#2B2D3E", "template": " \u{e795} {{ .Path }} ", "properties": {"style": "folder", "home_icon": "~"}},
+                    {"type": "time", "style": "diamond", "leading_diamond": "", "trailing_diamond": "\u{e0b4}", "background": "blue", "foreground": "#2B2D3E", "template": "  {{ .CurrentDate | date .Format }} ", "properties": {"time_format": "15:04"}},
+                    {"type": "exit", "style": "plain", "background": "transparent", "foreground": "#A8C8A0", "template": " ❯", "properties": {"always_enabled": true, "error_color": "#FF6B6B"}}
+                ]
+            }],
+            "transient_prompt": {"background": "transparent", "foreground": "#A8C8A0", "template": "❯ "}
+        });
+        let mut custom = legacy.clone();
+        custom["blocks"][0]["segments"][0]["leading_diamond"] = "custom".into();
+        assert!(!omp_is_template(&custom.to_string()));
+        let segments = legacy["blocks"][0]["segments"].as_array_mut().unwrap();
+        segments[0]["background"] = "magenta".into();
+        segments[0]["foreground"] = "#2B2D3E".into();
+        segments[1]["background"] = "blue".into();
+        segments[1]["foreground"] = "#2B2D3E".into();
+        segments[1]["leading_diamond"] = "<magenta,#FFB08D></><#FFB08D,#F5E27A></><#F5E27A,#A8E08A></><#A8E08A,cyan></><cyan,#9ED8F0></><#9ED8F0,blue></>".into();
+        segments[2]["foreground"] = "#A8C8A0".into();
+        let templates = segments.iter().map(|segment| segment["template"].clone()).collect::<Vec<_>>();
+        let legacy = serde_json::to_string(&legacy).unwrap();
+        assert!(omp_is_template(&legacy));
+        let p = derive("#7daea3", 1.0, false);
+        let recolored = omp_palette(&legacy, &p).unwrap();
+        let segments = recolored["blocks"][0]["segments"].as_array().unwrap();
+        assert_eq!(segments.len(), templates.len());
+        assert_eq!(segments.iter().map(|segment| segment["template"].clone()).collect::<Vec<_>>(), templates);
+        assert_eq!(segments[0]["background"], a_get(&ansi(&p), "color4"));
+        assert_eq!(segments[1]["background"], p.g("panel"));
+    }
+
+    #[test]
+    fn terminal_palette_preserves_yaml_semantic_colors_without_full_ansi_slots() {
+        let p = P::of(vec![
+            ("bg", "#292828".into()),
+            ("text", "#ddc7a1".into()),
+            ("textFaint", "#bdae93".into()),
+            ("accent", "#7daea3".into()),
+            ("bright", "#ea6962".into()),
+            ("red", "#ea6962".into()),
+            ("green", "#a9b665".into()),
+            ("yellow", "#d8a657".into()),
+            ("cyan", "#89b482".into()),
+            ("ok", "#a9b665".into()),
+            ("warn", "#d8a657".into()),
+        ]);
+        let terminal = ansi(&p);
+        assert_eq!(a_get(&terminal, "color1"), "#ea6962");
+        assert_eq!(a_get(&terminal, "color2"), "#a9b665");
+        assert_eq!(a_get(&terminal, "color3"), "#d8a657");
+        assert_eq!(a_get(&terminal, "color4"), "#7daea3");
+        assert_eq!(a_get(&terminal, "color6"), "#89b482");
+        assert_ne!(a_get(&terminal, "color5"), a_get(&terminal, "color1"));
+    }
+
+    #[test]
+    fn terminal_palette_keeps_partial_direct_ansi_slots_and_fills_the_rest() {
+        let p = P::of(vec![
+            ("bg", "#292828".into()),
+            ("text", "#ddc7a1".into()),
+            ("accent", "#7daea3".into()),
+            ("green", "#a9b665".into()),
+            ("ansi1", "#ff3344".into()),
+            ("ansi4", "#3388ff".into()),
+        ]);
+        let terminal = ansi(&p);
+
+        assert_eq!(a_get(&terminal, "color1"), "#ff3344");
+        assert_eq!(a_get(&terminal, "color2"), "#a9b665");
+        assert_eq!(a_get(&terminal, "color4"), "#3388ff");
+        assert_eq!(a_get(&terminal, "color6"), hue_of(p.g("accent"), 185.0));
+    }
+
+    #[test]
     fn blue_and_magenta_terminal_slots_follow_the_active_accent() {
         let p = derive("#b35072", 1.0, false);
         let terminal = ansi(&p);
 
-        assert_eq!(a_get(&terminal, "color4"), at_least_v(&mix(p.g("accent"), p.g("accent"), 0.18), 0.72));
-        assert_eq!(a_get(&terminal, "color5"), at_least_v(&mix(p.g("bright"), p.g("accent"), 0.18), 0.72));
+        assert_eq!(a_get(&terminal, "color4"), hue_of(p.g("accent"), 210.0));
+        assert_eq!(a_get(&terminal, "color5"), hue_of(p.g("accent"), 285.0));
+    }
+
+    #[test]
+    fn imported_base24_keeps_all_ansi_slots_exact() {
+        let keys = ["ansi0", "ansi1", "ansi2", "ansi3", "ansi4", "ansi5", "ansi6", "ansi7", "ansi8", "ansi9", "ansi10", "ansi11", "ansi12", "ansi13", "ansi14", "ansi15"];
+        let mut rows = vec![
+            ("bg", "#00172e".into()),
+            ("text", "#f6dcac".into()),
+            ("textFaint", "#57898a".into()),
+            ("accent", "#faa968".into()),
+            ("selection", "#705948".into()),
+        ];
+        rows.extend(keys.iter().enumerate().map(|(i, key)| (*key, format!("#{:06x}", i + 1))));
+        let p = P::of(rows);
+        let terminal = ansi(&p);
+        for i in 0..16 {
+            assert_eq!(a_get(&terminal, &format!("color{i}")), format!("#{:06x}", i + 1));
+        }
     }
 
 }

@@ -1,8 +1,7 @@
 [package]
 name = "aspire-px"
-# Versión independiente de la versión de la shell: los módulos (aspire-files, aspire-view, etc.) obtienen esta biblioteca
-# mediante una etiqueta px-vX.Y.Z de este repositorio; solo hace falta publicar una versión nueva si cambia su API pública.
-version = "1.0.0"
+# Versión visible alineada con Aspire v2.0.0.
+version = "2.0.0"
 edition = "2021"
 description = "Canvas, styles, fonts, theme and immediate-mode UI shared by Aspire Shell and its modules"
 license = "GPL-3.0-only"

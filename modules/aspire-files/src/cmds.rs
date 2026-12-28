@@ -89,7 +89,7 @@ impl Fm {
                 let t = self.v().targets();
                 if !t.is_empty() && !self.v().trash {
                     let dir0 = dir.clone();
-                    let rows = crate::fsx::subdirs(&dir0);
+                    let rows = crate::fsx::move_contents(&dir0);
                     self.dlg = Some((Dlg::MoveTo { srcs: t, dir: dir0, rows, scroll: 0, locations_scroll: 0, err: String::new() }, Instant::now()));
                 }
             }
@@ -317,7 +317,11 @@ impl Fm {
             }
             Cmd::Run => {
                 if let Some(p) = self.v().targets().first().cloned() {
-                    spawn(&[p.to_string_lossy().to_string()], p.parent());
+                    if crate::mime::is_appimage("", &p.to_string_lossy()) {
+                        self.run_appimage(&p);
+                    } else {
+                        spawn(&[p.to_string_lossy().to_string()], p.parent());
+                    }
                 }
             }
             Cmd::GoTrash => self.go_trash(),

@@ -34,35 +34,22 @@ impl Fixture {
         fixture.write_scheme("alpha", "Alpha", "#101010", "#f0f0f0");
         fixture.write_scheme("beta", "Beta", "#202020", "#e0e0e0");
         fixture.write_custom_scheme();
-        fixture.write_mango_config();
         fs::write(fixture.home.join("tinty-current"), "base16-alpha").expect("current");
         fixture
     }
 
-    fn write_mango_config(&self) {
-        let path = self.config_dir().join("mango/config.toml");
-        fs::create_dir_all(path.parent().expect("parent")).expect("mango dir");
-        fs::write(
-            path,
-            "# configuración de prueba\nborder_color = 0x112233ff\nfocus_color = 0x445566ff\nurgent_color = 0xff5555ff\nborder_px = 1\n\n[global]\nborder_color = 0x112233ff\nfocus_color = 0x445566ff\nurgent_color = 0xff5555ff\nborder_px = 1\n",
-        )
-        .expect("mango config");
-    }
-
     fn write_stubs(&self) {
-        for name in [
-            "mmsg",
-            "pkill",
-            "makoctl",
-            "gsettings",
-            "setsid",
-            "swaybg",
-            "waybar",
-            "killall",
-        ] {
-            self.stub(name, "#!/bin/sh\nexit 0\n");
-        }
-        self.stub("pgrep", "#!/bin/sh\nexit 1\n");
+        let script = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/aspire-shell.log\"\nexit 0\n";
+        self.stub("aspire-shell", script);
+        let local_bin = self.home.join(".local/bin");
+        fs::create_dir_all(&local_bin).expect("bin local");
+        let local_shell = local_bin.join("aspire-shell");
+        fs::write(&local_shell, script).expect("stub Aspire Shell");
+        let mut permissions = fs::metadata(&local_shell)
+            .expect("metadata Aspire Shell")
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(local_shell, permissions).expect("permisos Aspire Shell");
     }
 
     fn stub(&self, name: &str, body: &str) {
@@ -181,12 +168,12 @@ palette:
         self.home.join(".config")
     }
 
-    fn theme_engine(&self) -> PathBuf {
-        self.config_dir().join("theme-engine")
-    }
-
     fn history(&self) -> PathBuf {
         self.home.join(".local/share/loom/history.json")
+    }
+
+    fn current_yaml(&self) -> PathBuf {
+        self.home.join(".local/share/loom/current.yaml")
     }
 
     fn own_theme(&self, slug: &str) -> PathBuf {
@@ -303,13 +290,13 @@ fn extract_pick_returns_accessible_candidates_and_saves_without_applying() {
         String::from_utf8_lossy(&output.stderr)
     );
     let value = json_stdout(&output);
-    assert_eq!(value["algorithm"], "kmeans");
+    assert_eq!(value["algorithm"], "mediancut");
     assert_eq!(value["selected"], 2);
     assert_eq!(value["candidates"].as_array().expect("array").len(), 4);
     assert_eq!(
         value["saved"],
         fixture
-            .own_theme("loom-fase3-soft-kmeans")
+            .own_theme("loom-fase3-faithful-mediancut")
             .to_string_lossy()
             .as_ref()
     );
@@ -327,7 +314,7 @@ fn extract_pick_returns_accessible_candidates_and_saves_without_applying() {
             .expect("ratio")
             >= 4.5
     );
-    assert!(fixture.own_theme("loom-fase3-soft-kmeans").is_file());
+    assert!(fixture.own_theme("loom-fase3-faithful-mediancut").is_file());
     assert!(!fixture.history().exists());
 }
 
@@ -455,21 +442,39 @@ fn theme_list_json_parses_and_marks_current() {
 }
 
 #[test]
-fn custom_tinty_scheme_is_applied_by_filename_id() {
+fn applying_a_saved_local_theme_delegates_to_aspire_shell_without_tinty() {
     let fixture = Fixture::new();
+    let source = fixture
+        .home
+        .join(".local/share/tinted-theming/tinty/scheme-repos/schemes/base16/alpha.yaml");
+    let local = fixture.directory().join("local-only.yaml");
+    let yaml = fs::read_to_string(source)
+        .expect("YAML de prueba")
+        .replace("slug: \"alpha\"", "slug: \"local-only\"");
+    fs::write(&local, yaml).expect("escribir YAML local");
+
+    fixture
+        .command_without_tinty()
+        .args(["theme", "import"])
+        .arg(&local)
+        .assert()
+        .success();
     let output = fixture
-        .command()
-        .args(["theme", "use", "base16-aspire-custom", "--json"])
+        .command_without_tinty()
+        .args(["theme", "use", "local-only", "--json"])
         .output()
-        .expect("aplicar custom");
+        .expect("aplicar tema local");
     assert!(
         output.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let colors = fs::read_to_string(fixture.theme_engine().join("colors.rasi"))
-        .expect("colors.rasi del custom");
-    assert!(colors.contains("#303030"));
+    assert!(fs::read_to_string(fixture.current_yaml())
+        .expect("YAML publicado")
+        .contains("#101010"));
+    assert!(fs::read_to_string(fixture.home.join("aspire-shell.log"))
+        .expect("invocación de Aspire Shell")
+        .contains("theme yaml"));
 }
 
 #[test]
@@ -501,9 +506,8 @@ fn theme_use_history_and_revert_restore_the_previous_theme() {
         .assert()
         .success();
 
-    let colors = fs::read_to_string(fixture.theme_engine().join("colors.rasi"))
-        .expect("colors.rasi de beta");
-    assert!(colors.contains("#202020"));
+    let yaml = fs::read_to_string(fixture.current_yaml()).expect("YAML de beta");
+    assert!(yaml.contains("#202020"));
 
     let output = fixture
         .command()
@@ -522,10 +526,9 @@ fn theme_use_history_and_revert_restore_the_previous_theme() {
         .success()
         .stdout(predicate::str::contains("base16-alpha"));
 
-    let colors = fs::read_to_string(fixture.theme_engine().join("colors.rasi"))
-        .expect("colors.rasi tras revertir");
-    assert!(colors.contains("#101010"));
-    assert!(!colors.contains("#202020"));
+    let yaml = fs::read_to_string(fixture.current_yaml()).expect("YAML tras revertir");
+    assert!(yaml.contains("#101010"));
+    assert!(!yaml.contains("#202020"));
 
     let output = fixture
         .command()
@@ -545,7 +548,7 @@ fn apply_dry_run_does_not_write_and_apply_does_not_grow_history() {
         .assert()
         .success()
         .stdout(predicate::str::contains("\"dry_run\": true"));
-    assert!(!fixture.theme_engine().join("colors.rasi").exists());
+    assert!(!fixture.current_yaml().exists());
     assert!(!fixture.history().exists());
 
     fixture
@@ -554,131 +557,12 @@ fn apply_dry_run_does_not_write_and_apply_does_not_grow_history() {
         .assert()
         .success()
         .stdout(predicate::str::contains("\"dry_run\": false"));
-    assert!(fixture.theme_engine().join("colors.rasi").is_file());
+    assert!(fixture.current_yaml().is_file());
     assert!(!fixture.history().exists());
 }
 
 #[test]
-fn failed_editor_target_restores_the_palette_and_template_render() {
-    let fixture = Fixture::new();
-    fs::create_dir_all(fixture.config_dir().join("zed")).unwrap();
-    let engine = fixture.theme_engine();
-    let templates = engine.join("templates");
-    fs::create_dir_all(&templates).unwrap();
-    fs::write(templates.join("editor.txt.tpl"), "${bg} ${color4}\n").unwrap();
-
-    fixture
-        .command()
-        .args(["color", "template", "editor.txt", "4", "#123456"])
-        .assert()
-        .success();
-    fixture
-        .command()
-        .args(["theme", "use", "base16-alpha"])
-        .assert()
-        .success();
-    assert_eq!(
-        fs::read_to_string(engine.join("current/editor.txt")).unwrap(),
-        "#101010 #123456\n"
-    );
-
-    let prior_render = fs::read_link(engine.join("current")).unwrap();
-    let mango = fixture.config_dir().join("mango/config.toml");
-    let prior_mango = fs::read(&mango).unwrap();
-    let prior_history = fs::read(fixture.history()).unwrap();
-    let zed = fixture.config_dir().join("zed/settings.json");
-    fs::write(&zed, r#"{"theme_overrides":[]}"#).unwrap();
-
-    fixture
-        .command()
-        .args(["theme", "use", "base16-beta"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("theme_overrides"));
-
-    assert_eq!(fs::read_link(engine.join("current")).unwrap(), prior_render);
-    assert_eq!(fs::read(&mango).unwrap(), prior_mango);
-    assert_eq!(fs::read(fixture.history()).unwrap(), prior_history);
-    assert!(fs::read_to_string(engine.join("colors.rasi"))
-        .unwrap()
-        .contains("#101010"));
-    assert_eq!(
-        fs::read_to_string(&zed).unwrap(),
-        r#"{"theme_overrides":[]}"#
-    );
-}
-
-#[test]
-fn custom_targets_and_desktop_roles_are_used_by_aspire() {
-    let fixture = Fixture::new();
-    let template = fixture.directory().join("sample.conf.tpl");
-    fs::write(
-        &template,
-        "focus=${focus}\nselected=${selected}\nfg=${fg}\n",
-    )
-    .unwrap();
-    fixture
-        .command()
-        .args(["targets", "add"])
-        .arg(&template)
-        .assert()
-        .success();
-    fixture
-        .command()
-        .args(["targets", "add"])
-        .arg(&template)
-        .assert()
-        .failure();
-    fixture
-        .command()
-        .args(["color", "set", "focus", "#123456"])
-        .assert()
-        .success();
-    fixture
-        .command()
-        .args(["color", "set", "selected", "#654321"])
-        .assert()
-        .success();
-    fixture
-        .command()
-        .args(["color", "set", "foreground", "#aabbcc"])
-        .assert()
-        .success();
-    fixture
-        .command()
-        .args(["color", "set", "border", "#223344"])
-        .assert()
-        .success();
-
-    let mango = fixture.config_dir().join("mango/config.toml");
-    let output = fixture.theme_engine().join("current/sample.conf");
-    assert_eq!(
-        fs::read_to_string(&output).unwrap(),
-        "focus=#123456\nselected=#654321\nfg=#aabbcc\n"
-    );
-    let config = fs::read_to_string(&mango).unwrap();
-    assert!(config.contains("focus_color = 0x123456ff"));
-    assert!(config.contains("border_color = 0x223344ff"));
-
-    fixture
-        .command()
-        .args(["targets", "set", "sample.conf", "off"])
-        .assert()
-        .success();
-    fixture
-        .command()
-        .args(["color", "reset", "focus"])
-        .assert()
-        .success();
-    fixture.command().args(["apply"]).assert().success();
-    assert!(!output.exists());
-    assert!(!fs::read_to_string(mango)
-        .unwrap()
-        .contains("focus_color = 0x123456ff"));
-}
-
-#[test]
-fn apply_only_wallpaper_and_borders_support_dry_run() {
+fn apply_only_wallpaper_supports_dry_run_and_legacy_border_mode_is_gone() {
     let fixture = Fixture::new();
     fixture
         .command()
@@ -700,9 +584,8 @@ fn apply_only_wallpaper_and_borders_support_dry_run() {
         .command()
         .args(["apply", "--only", "bordes", "--dry-run"])
         .assert()
-        .success()
-        .stdout(predicate::str::contains("simulado: aplicar bordes"));
-    assert!(!fixture.theme_engine().join("colors.rasi").exists());
+        .code(1)
+        .stderr(predicate::str::contains("possible values"));
 }
 
 #[test]
@@ -726,7 +609,8 @@ fn config_set_and_get_preserve_unknown_keys() {
         .command()
         .args(["config", "set", "targets", "kitty,waybar"])
         .assert()
-        .success();
+        .code(1)
+        .stderr(predicate::str::contains("clave desconocida"));
 
     let output = fixture
         .command()
@@ -742,7 +626,7 @@ fn config_set_and_get_preserve_unknown_keys() {
     let text = fs::read_to_string(&config).expect("config final");
     assert!(text.contains("clave_desconocida = 42"));
     assert!(text.contains("live = true"));
-    assert!(text.contains("targets = [\"kitty\", \"waybar\"]"));
+    assert!(!text.contains("targets"));
 }
 
 #[test]
@@ -883,36 +767,6 @@ fn import_export_copy_rename_favorite_and_delete() {
 }
 
 #[test]
-fn color_set_reapplies_and_persists_the_override() {
-    let fixture = Fixture::new();
-    let output = fixture
-        .command()
-        .args(["color", "set", "focus", "#123456", "--json"])
-        .output()
-        .expect("color set");
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let value = json_stdout(&output);
-    assert_eq!(value["role"], "focus");
-    assert_eq!(value["color"], "#123456");
-    assert_eq!(value["reapplied"], true);
-
-    let settings = fixture.home.join(".config/color-engine/settings.toml");
-    let text = fs::read_to_string(&settings).expect("settings del motor");
-    assert!(text.contains("focus = \"#123456\""));
-
-    fixture
-        .command()
-        .args(["color", "set", "rol-inventado", "#123456"])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("rol desconocido"));
-}
-
-#[test]
 fn broken_yaml_import_is_exit_one() {
     let fixture = Fixture::new();
     let broken = fixture.directory().join("roto.yaml");
@@ -966,7 +820,8 @@ fn doctor_json_reports_checks() {
     assert!(checks
         .iter()
         .any(|check| check["name"] == "tinty" && check["status"] == "ok"));
-    assert!(checks.iter().any(|check| check["name"] == "mango"));
+    assert!(checks.iter().any(|check| check["name"] == "aspire-shell"));
+    assert!(!checks.iter().any(|check| check["name"] == "mango"));
 }
 
 #[test]
@@ -983,7 +838,7 @@ fn missing_tinty_is_exit_code_three() {
         .command_without_tinty()
         .arg("doctor")
         .assert()
-        .code(3);
+        .success();
 }
 
 #[test]

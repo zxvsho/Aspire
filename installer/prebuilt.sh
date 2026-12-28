@@ -126,6 +126,9 @@ do_prebuilt_bins() {
     on "$id" || continue
     repo="$(m_repo "$id")" && prebuilt_take "$repo" || return 1
   done
+  if on loom; then
+    prebuilt_take loom && prebuilt_take loom-gui || return 1
+  fi
   rm -rf -- "$CACHE/prebuilt"
   return 0
 }

@@ -49,7 +49,7 @@ pub fn have(bin: &str) -> bool {
 /// какие бывают. Mod+T, «>» в поиске, программы с Terminal=true и установка пакетов идут сюда (#40:
 /// без kitty Mod+T молчал)
 const TERMS: &[&str] = &["kitty", "xdg-terminal-exec", "foot", "alacritty", "wezterm", "ghostty", "ptyxis", "kgx", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"];
-pub const TERMINAL_THEME_APPS: [&str; 3] = ["foot", "alacritty", "ghostty"];
+pub const TERMINAL_THEME_APPS: [&str; 4] = ["kitty", "foot", "alacritty", "ghostty"];
 
 fn configured_terminal(value: &str) -> Option<&'static str> {
     let exe = value.split_whitespace().next()?;
@@ -76,15 +76,70 @@ pub fn set_defaults(terminal: &str, files: &str) {
     let ti = TERMS.iter().position(|t| *t == terminal).map(|i| i + 1).unwrap_or(0);
     TERMINAL_PREF.store(ti, Ordering::Relaxed);
     FILES_PREF.store(match files {
-        "favnyr" => 1,
         "system" => 2,
         _ => 0,
     }, Ordering::Relaxed);
 }
 
+pub fn set_default_editor(editor: &str) {
+    if editor.is_empty() || !have("xdg-mime") {
+        return;
+    }
+    let _ = std::process::Command::new("xdg-mime").args(["default", editor, "text/plain"]).status();
+}
+
 /// Terminales instaladas, para el selector de los ajustes.
 pub fn terminals() -> Vec<&'static str> {
     TERMS.iter().copied().filter(|t| have(t)).collect()
+}
+
+fn system_default_browser() -> Option<String> {
+    for (command, args) in [
+        ("xdg-settings", &["get", "default-web-browser"][..]),
+        ("xdg-mime", &["query", "default", "x-scheme-handler/http"][..]),
+    ] {
+        let Ok(output) = std::process::Command::new(command).args(args).output() else { continue };
+        if !output.status.success() {
+            continue;
+        }
+        let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !id.is_empty() {
+            return Some(id);
+        }
+    }
+    None
+}
+
+pub fn browser_argv(browser_id: &str, apps: &[aspire_px::icons::App]) -> Option<Vec<String>> {
+    let id = browser_id.strip_suffix(".desktop").unwrap_or(browser_id);
+    let app = apps.iter().find(|app| {
+        app.id == id
+            && app.mime.iter().any(|mime| matches!(mime.as_str(), "x-scheme-handler/http" | "x-scheme-handler/https"))
+    })?;
+    let argv = crate::icons::exec_argv(&app.exec);
+    (!argv.is_empty()).then_some(argv)
+}
+
+pub fn open_browser(default_browser: &str) {
+    let apps = aspire_px::icons::load_apps();
+    let system_browser = system_default_browser().unwrap_or_default();
+    let mut browser_ids = vec![default_browser.to_string(), system_browser];
+    browser_ids.retain(|id| !id.trim().is_empty());
+    browser_ids.dedup();
+    for id in browser_ids {
+        let Some(argv) = browser_argv(&id, &apps) else { continue };
+        let executable = argv.first().map(String::as_str).unwrap_or_default();
+        let available = if std::path::Path::new(executable).is_absolute() {
+            std::path::Path::new(executable).is_file()
+        } else {
+            have(executable)
+        };
+        if available {
+            App::spawn(&argv);
+            return;
+        }
+    }
+    eprintln!("aspire-shell: cannot open browser: no available default browser was found");
 }
 
 /// terminal elegida en los ajustes, $TERMINAL del compositor o, si no está disponible, la primera instalada
@@ -248,7 +303,6 @@ impl App {
     pub fn open_dir(what: String) {
         use std::sync::atomic::Ordering;
         match FILES_PREF.load(Ordering::Relaxed) {
-            1 if have("favnyr") => App::spawn(&["favnyr".into(), what]),
             2 => App::spawn(&["xdg-open".into(), "--".into(), what]),
             _ if have("aspire-files") => App::spawn(&["aspire-files".into(), what]),
             _ => App::spawn(&["xdg-open".into(), "--".into(), what]),
@@ -277,6 +331,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{configured_terminal, select_terminal, zenity_pick_args};
+
+    #[test]
+    fn browser_shortcut_uses_the_selected_desktop_app() {
+        let app = aspire_px::icons::App {
+            id: "chromium".into(),
+            exec: "chromium %U".into(),
+            mime: vec!["x-scheme-handler/http".into()],
+            ..Default::default()
+        };
+        assert_eq!(super::browser_argv("chromium.desktop", std::slice::from_ref(&app)), Some(vec!["chromium".to_string()]));
+        assert_eq!(super::browser_argv("", &[app]), None);
+    }
 
     #[test]
     fn rio_is_not_a_supported_terminal_choice() {

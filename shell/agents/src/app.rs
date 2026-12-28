@@ -210,7 +210,7 @@ pub fn run(look: Look, cfg: crate::cfg::Cfg, lock: Option<std::fs::File>) -> i32
         reload_wanted: false,
         _lock: lock,
     };
-    app.icons.set_style(app.look.theme.icon_ramp(), app.look.icon_pixel, app.look.icon_tint);
+    app.icons.set_style(app.look.icon_style, app.look.icon_pixel);
     if queue.roundtrip(&mut app).is_err() {
         return 1;
     }
@@ -310,7 +310,7 @@ impl App {
         if look.icon_theme != self.look.icon_theme {
             self.icons = Icons::new(&look.icon_theme);
         }
-        self.icons.set_style(look.theme.icon_ramp(), look.icon_pixel, look.icon_tint);
+        self.icons.set_style(look.icon_style, look.icon_pixel);
         self.look = look;
     }
 

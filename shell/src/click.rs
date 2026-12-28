@@ -62,6 +62,7 @@ impl App {
             }
             // ── Selector de fondos ──────────────────────────────────────────
             Act::WallPick(i) => self.walls_pick(i),
+            Act::WallsStep(d) => self.walls_step(d),
             Act::WallsBack => self.walls_back(),
             Act::WallsDir => self.walls_ask(true),
             Act::WallsFile => self.walls_ask(false),
@@ -72,7 +73,6 @@ impl App {
             Act::ReplySend => self.reply_send(),
             Act::Power => self.toggle_modal(Modal::Power, false),
             Act::Settings => self.toggle_modal(Modal::Settings, false),
-            Act::Curtain => self.curtain_cmd(""),
             Act::Ws(id) => self.ws_click(Some(id), 0, button, &out),
             Act::WsAt(idx) => self.ws_click(None, idx, button, &out),
             Act::Task(id) => match button {
@@ -198,6 +198,18 @@ impl App {
             Act::MediaView => self.media_view_next(),
             Act::Wifi(on) => net::wifi_cmd(on, self.tx.clone(), self.st.net.clone()),
             Act::WifiNet(ssid) => self.wifi_connect(&ssid),
+            Act::WifiShare => {
+                self.st.wifi_qr = None;
+                self.st.wifi_qr_busy = true;
+                self.st.wifi_qr_note = crate::tf!("готовлю QR…", "Preparing Wi-Fi QR…", "Preparando QR de Wi-Fi…").to_string();
+                net::wifi_share(self.tx.clone(), self.st.net.backend.clone());
+            }
+            Act::WifiQrHide => {
+                self.st.wifi_qr = None;
+                self.st.wifi_qr_note.clear();
+                self.st.wifi_qr_busy = false;
+            }
+            Act::WifiQr => net::wifi_qr(self.tx.clone(), self.st.net.clone()),
             Act::WifiRescan => {
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
@@ -220,7 +232,7 @@ impl App {
                 }
                 self.open_settings_tab(tab);
             }
-            a @ (Act::BakSave | Act::BakSchedule | Act::BakKeep | Act::BakSure(_) | Act::BakRestore(_) | Act::BakExport(_) | Act::BakDelete(_) | Act::BakImport) => self.bak_click(a),
+            a @ (Act::BakSave | Act::BakOutside | Act::BakSchedule | Act::BakKeep | Act::BakSure(_) | Act::BakRestore(_) | Act::BakExport(_) | Act::BakDelete(_) | Act::BakImport) => self.bak_click(a),
             Act::BtSettings => {
                 self.close_popup();
                 self.open_settings_tab("bt");
@@ -272,7 +284,7 @@ impl App {
                     }
                 }
             }
-            Act::DockItem(i) => self.dock_click(i, button, sid, zone),
+            Act::DockDrag(i) => self.dock_click(i, button, sid, zone),
             Act::DockLauncher => self.toggle_modal(Modal::Launcher, button == RMB),
             Act::DockTrash => App::open_dir("trash:///".into()),
             Act::SysMon => {
@@ -325,7 +337,7 @@ impl App {
             }
             Act::Ws(_) | Act::WsAt(_) => self.ws_wheel(up),
             Act::SWs(k, _) if !matches!(k, "icons" | "scroll" | "rmb_move" | "blink" | "reset" | "labels_apply") => self.ws_set(k, if up { 1 } else { -1 }),
-            Act::DockItem(i) => self.dock_wheel(i, up),
+            Act::DockDrag(i) => self.dock_wheel(i, up),
             Act::Popup("profile") | Act::Prof(_) => self.prof_step(if up { -1 } else { 1 }),
             Act::Kb => self.st.wm.act(serde_json::json!({"SwitchLayout": {"layout": if up { "Prev" } else { "Next" }}})),
             Act::CalMonth(_) | Act::Popup("cal") => {
@@ -335,7 +347,9 @@ impl App {
             Act::LRun(_) | Act::LSelect(_) => {
                 let n = self.st.launcher.items.len();
                 if n > 0 {
-                    let c = self.st.launcher.cur as i32 + if up { -1 } else { 1 };
+                    let grid = !self.st.launcher.clip && self.st.launcher.cols > 1;
+                    let step = if grid { self.st.launcher.cols.max(1) as i32 } else { 1 };
+                    let c = self.st.launcher.cur as i32 + if up { -step } else { step };
                     self.st.launcher.cur = c.clamp(0, n as i32 - 1) as usize;
                     self.st.launcher.keep_visible();
                     self.st.launcher.preview_start(self.tx.clone());

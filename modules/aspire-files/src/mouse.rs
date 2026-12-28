@@ -580,7 +580,7 @@ impl App {
                 if target.is_dir() {
                     if let Some((Dlg::MoveTo { dir, rows, scroll, locations_scroll, err, .. }, _)) = &mut fm.dlg {
                         *dir = target.clone();
-                        *rows = crate::fsx::subdirs(dir);
+                        *rows = crate::fsx::move_contents(dir);
                         *scroll = 0;
                         *locations_scroll = 0;
                         err.clear();

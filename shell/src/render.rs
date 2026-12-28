@@ -22,18 +22,22 @@ impl App {
             self.resize_popup();
         }
         let mut ids: Vec<u32> = self.surfs.iter().filter(|(_, s)| s.dirty && s.configured && !s.frame_pending && !under(s)).map(|(i, _)| *i).collect();
-        // обои отложены в копии (wall_park): поверхность обоев ждёт полную картинку, шторка
-        // рисуется сразу (её видят зрители) и станет чёткой, когда та придёт
-        if self.st.wall_parked && ids.iter().any(|i| matches!(self.surfs[i].kind, SKind::Wall | SKind::Curtain)) {
+        if self.theme_wave_holds() {
+            ids.retain(|i| self.surfs.get(i).is_some_and(|s| s.kind == SKind::ThemeWave));
+        }
+        // обои отложены в копии (wall_park): поверхность обоев ждёт полную картинку
+        if self.st.wall_parked && ids.iter().any(|i| self.surfs[i].kind == SKind::Wall) {
             self.wall_need();
             ids.retain(|i| self.surfs[i].kind != SKind::Wall);
         }
         for id in ids {
             self.draw(id);
         }
-        for i in 0..self.lock_surfs.len() {
-            if self.lock_surfs[i].dirty {
-                self.draw_lock(i);
+        if !self.theme_wave_holds() {
+            for i in 0..self.lock_surfs.len() {
+                if self.lock_surfs[i].dirty {
+                    self.draw_lock(i);
+                }
             }
         }
         self.save_settings_if_changed();
@@ -101,6 +105,7 @@ impl App {
         let down = self.press.as_ref().map(|p| p.sid == id && p.button == 0x110).unwrap_or(false);
         let mut done_closing = false;
         let blur: Vec<R>;
+        let photos: Vec<aspire_px::photo::Placed>;
         {
             let mut ui = Ui {
                 cv: Canvas::new(buf, bw, bh),
@@ -120,9 +125,13 @@ impl App {
             let group = anim_group(&s.kind);
             let style = aspire_px::gfx::Reveal::from_id(st.set.reveal_for(group, s.closing));
             let pixel = !matches!(style, aspire_px::gfx::Reveal::Fade | aspire_px::gfx::Reveal::Off);
-            let (k, finished) = match s.kind {
-                SKind::Modal | SKind::Popup | SKind::Menu | SKind::Dim | SKind::Catcher | SKind::Osd | SKind::EditBar | SKind::Widget(_) | SKind::Dock | SKind::CurtainBadge => reveal_of(st, &s, group),
-                _ => (1.0, true),
+            let (k, finished) = if s.kind == SKind::Wall && self.wall_outline.is_some() {
+                (1.0, true)
+            } else {
+                match s.kind {
+                    SKind::Modal | SKind::Popup | SKind::Menu | SKind::Dim | SKind::Catcher | SKind::Osd | SKind::EditBar | SKind::Widget(_) | SKind::Dock | SKind::Wall => reveal_of(st, &s, group),
+                    _ => (1.0, true),
+                }
             };
             if !finished {
                 ui.anim = true;
@@ -133,7 +142,7 @@ impl App {
             let rise = match s.kind {
                 SKind::Modal | SKind::Popup => 12,
                 SKind::Widget(_) => crate::widgets::RISE,
-                SKind::Osd | SKind::EditBar | SKind::Dock | SKind::CurtainBadge => 8,
+                SKind::Osd | SKind::EditBar | SKind::Dock => 8,
                 SKind::Menu => 4,
                 _ => 0,
             };
@@ -144,7 +153,8 @@ impl App {
             ui.cv.oy = if moves { rise - ((1.0 - k) * rise as f32).round() as i32 } else { rise };
             let (w, h) = (s.w, s.h - rise);
             match &s.kind {
-                SKind::Wall => crate::wall::draw(&mut ui, st, w, h),
+                SKind::Wall => crate::wall::draw_for_output(&mut ui, st, &s.output, w, h, self.wall_outline.as_ref(), st.set.anim_speed),
+                SKind::ThemeWave => crate::theme_wave::draw(&mut ui, self.theme_wave.as_ref(), &s.output, w, h, st.set.anim_speed),
                 SKind::Bar => crate::bar::draw(&mut ui, st, &s.output, w, h),
                 SKind::Dim => {
                     // Sin atenuación: el escritorio se ve tal cual bajo las ventanas.
@@ -170,11 +180,9 @@ impl App {
                 SKind::EditGrid => crate::widgets::draw_grid(&mut ui, st, w, h),
                 SKind::Dock => crate::dock::draw(&mut ui, st, w, h),
                 SKind::DockEdge => {}
-                SKind::Curtain => crate::curtain::draw(&mut ui, st, &s.output, w, h),
-                SKind::CurtainBadge => crate::curtain::draw_badge(&mut ui, w, h),
             }
-            // развёртка — только панели: не обои, не оверлей скриншота, не шторка
-            if st.set.scanlines && !matches!(s.kind, SKind::Dim | SKind::Catcher | SKind::Wall | SKind::EditGrid | SKind::Curtain | SKind::CurtainBadge | SKind::DockEdge) {
+            // развёртка — только панели: не обои и не оверлей скриншота
+            if st.set.scanlines && !matches!(s.kind, SKind::Dim | SKind::Catcher | SKind::Wall | SKind::ThemeWave | SKind::EditGrid | SKind::DockEdge) {
                 ui.cv.scanlines(if st.t.light { 0.06 } else { 0.22 });
             }
             if pixel && k < 1.0 && !matches!(s.kind, SKind::Dim | SKind::Catcher) {
@@ -188,15 +196,16 @@ impl App {
             } else {
                 std::mem::take(&mut ui.cv.blur)
             };
+            photos = std::mem::take(&mut ui.cv.photos);
             s.zones = std::mem::take(&mut ui.zones);
             s.anim = ui.anim;
         }
         // тот же кадр, что уже у композитора (часы без секунд, датчики не сдвинулись): не отдавать —
-        // композитору нечего пересобирать. Обои, скриншот и шторка рисуются один раз и так
-        let hash = if s.anim || done_closing || matches!(s.kind, SKind::Wall | SKind::Curtain) { 0 } else { frame_hash(buf, [s.w, s.h, pw, ph]) };
+        // композитору нечего пересобирать. Обои и скриншот рисуются один раз и так
+        let hash = if s.anim || done_closing || s.kind == SKind::Wall { 0 } else { frame_hash(buf, [s.w, s.h, pw, ph]) };
         if hash != 0 && hash == s.drawn && s.input == s.input_set && blur == s.blur_set {
             drop(buffer);
-            self.scratch = if scratch.capacity() > 64 << 10 { Vec::new() } else { scratch };
+            self.scratch = if scratch.capacity() > 32 << 10 { Vec::new() } else { scratch };
             self.surfs.insert(id, s);
             return;
         }
@@ -204,9 +213,10 @@ impl App {
         if up {
             let dst = unsafe { std::slice::from_raw_parts_mut(out_ptr, out_len) };
             crate::gfx::upscale(&scratch, bw, bh, dst, pw, ph);
+            aspire_px::photo::sharpen(&photos, &scratch, (bw, bh), dst, (pw, ph));
         }
         // большой холст (обои, скриншот, HiDPI) не держим
-        self.scratch = if scratch.capacity() > 128 << 10 { Vec::new() } else { scratch };
+        self.scratch = if scratch.capacity() > 32 << 10 { Vec::new() } else { scratch };
         let surf = s.layer.wl_surface().clone();
         if let Some(vp) = &s.viewport {
             vp.set_destination(s.w.max(1), s.h.max(1));
@@ -247,21 +257,21 @@ impl App {
             self.destroy(id);
             return;
         }
-        let wants_frame = s.anim || matches!(s.kind, SKind::Wall | SKind::Curtain);
+        let wants_frame = s.anim || s.kind == SKind::Wall;
         if wants_frame {
             surf.frame(&self.qh, surf.clone());
             s.frame_pending = true;
         }
         let _ = buffer.attach_to(&surf);
         s.layer.commit();
-        // обои и шторка рисуются один раз: буфер у композитора, свой не держим
-        if matches!(s.kind, SKind::Wall | SKind::Curtain) {
+        // обои рисуются один раз: буфер у композитора, свой не держим
+        if s.kind == SKind::Wall && !s.anim {
             s.release_pool = true;
         }
-        let curtain = (s.kind == SKind::Curtain).then(|| s.output.clone());
+        let theme_wave = (s.kind == SKind::ThemeWave).then(|| s.output.clone());
         self.surfs.insert(id, s);
-        if let Some(out) = curtain {
-            self.curtain_drawn(id, &out);
+        if let Some(out) = theme_wave {
+            self.theme_wave_shown(&out);
         }
     }
 }

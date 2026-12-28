@@ -9,7 +9,7 @@ use crate::cmd::Sty;
 /// Programa → función (RU, EN); true indica que la función principal no puede operar sin ella.
 const DEPS: &[(&str, &str, &str, bool)] = &[
     ("setsid", "запуск программ", "launching programs", true),
-    ("grim", "скриншоты, шторка", "screenshots, the curtain", false),
+    ("grim", "скриншоты", "screenshots", false),
     ("wl-copy", "буфер обмена", "clipboard", false),
     ("wl-paste", "буфер обмена", "clipboard", false),
     ("gio", "сеть и съёмные носители в файлах (gvfs)", "network shares and removable media in files (gvfs)", false),

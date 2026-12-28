@@ -16,6 +16,8 @@ use std::time::Instant;
 pub enum Act {
     Block,
     Field,
+    TogglePass,
+    NextMonitor,
     UserPrev,
     UserNext,
     Session,
@@ -64,6 +66,7 @@ pub struct G {
     pub layouts: Vec<String>,
     pub layout: usize,
     pub caps: bool,
+    pub show_pass: bool,
     pub field: Field,
     pub phase: Phase,
     /// вопрос PAM над полем
@@ -77,6 +80,8 @@ pub struct G {
     /// выключить и перезагрузить можно (logind или elogind)
     pub power: bool,
     pub blink: bool,
+    /// multiple outputs connected: show monitor switcher
+    pub multi_mon: bool,
     /// появление; уход — с момента входа
     pub born: Instant,
     pub gone: Option<Instant>,
@@ -192,6 +197,15 @@ pub fn draw(ui: &mut Ui, g: &G, w: i32, h: i32, main: bool) {
                 x += bw + 8;
             }
         }
+        if g.multi_mon {
+            let r = R::new(w - 56, 16, 36, 28);
+            let hov = ui.hover(r);
+            ui.cv.pxbox(r, &BoxStyle::new(if hov { t.surface_hi } else { t.glass_panel() }, if hov { t.red } else { t.border }));
+            ui.cv.icon_in("grid", r, 2, if hov { t.red } else { t.text_dim });
+            ui.zone(r, Act::NextMonitor, Cur::Pointer);
+        }
+    } else if g.multi_mon {
+        ui.zone(R::new(0, 0, w, h), Act::NextMonitor, Cur::Pointer);
     }
     if k < 1.0 {
         ui.cv.dissolve(k, 2);
@@ -230,10 +244,11 @@ fn draw_login(ui: &mut Ui, g: &G, w: i32, dy: i32) {
         ui.ghost(R::new(fx + fw - 54, fy - 34, 26, 24), "left", Act::UserPrev);
         ui.ghost(R::new(fx + fw - 26, fy - 34, 26, 24), "right", Act::UserNext);
     }
-    let fr = R::new(fx, fy, fw, 36);
-    ui.cv.pxbox(R::new(fr.x - 6, fr.y - 6, fr.w + 12, fr.h + 12), &BoxStyle::new(t.glass_panel(), t.border).shadow(4));
-    // скрыт ли ввод — из фазы, подсказка — отдельно (CodeQL принимал литерал рядом с ней за пароль)
-    let masked = !matches!(g.phase, Phase::Name | Phase::Prompt { hidden: false });
+    let can_reveal = matches!(g.phase, Phase::Pass | Phase::Prompt { hidden: true });
+    let fr = R::new(fx, fy, if can_reveal { fw - 36 } else { fw }, 36);
+    ui.cv.pxbox(R::new(fx - 6, fy - 6, fw + 12, 36 + 12), &BoxStyle::new(t.glass_panel(), t.border).shadow(4));
+    // скрыт ли ввод — из фазы и кнопки показа пароля
+    let masked = can_reveal && !g.show_pass;
     let hint = match g.phase {
         Phase::Name => "имя пользователя".to_string(),
         Phase::Prompt { .. } => g.prompt.trim().trim_end_matches(':').to_lowercase(),
@@ -241,6 +256,15 @@ fn draw_login(ui: &mut Ui, g: &G, w: i32, dy: i32) {
     };
     let focused = g.phase != Phase::Busy && g.phase != Phase::Done;
     ui.field_thin_caret(fr, &g.field, &hint, focused, masked, Act::Field);
+    if can_reveal {
+        let er = R::new(fx + fw - 30, fy + 4, 28, 28);
+        let hov = ui.hover(er);
+        if hov || g.show_pass {
+            ui.cv.fill(er, if g.show_pass { t.red.fade(0.2) } else { t.surface_hi });
+        }
+        ui.cv.icon_in(if g.show_pass { "eyeoff" } else { "eye" }, er, 2, if g.show_pass { t.red } else if hov { t.text } else { t.text_faint });
+        ui.zone(er, Act::TogglePass, Cur::Pointer);
+    }
     // состояние: проверка, ошибка, caps lock, подсказка
     let (status, sc) = if !g.status.is_empty() {
         (g.status.clone(), if g.bad || g.fails > 0 { t.ember } else { t.text_dim })

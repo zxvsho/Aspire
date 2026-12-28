@@ -84,7 +84,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 Some(v) if !v.is_empty() => o.lang = Some(v.to_string()),
                 _ => return Err("--lang ru|en|pt-BR".into()),
             },
-            other => return Err(format!("unknown option: {other} (--yes, --all, --look plain|aspire, --lang ru|en|pt-BR)")),
+            other => return Err(format!(
+                "unknown option: {other} (--yes, --all, --look plain|aspire, --lang ru|en|pt-BR)"
+            )),
         }
     }
     Ok(o)
@@ -117,7 +119,9 @@ fn prompt(text: &str) {
 }
 
 fn is_yes(a: &str) -> bool {
-    a.chars().next().is_some_and(|c| matches!(c.to_lowercase().next(), Some('y' | 'д' | 's')))
+    a.chars()
+        .next()
+        .is_some_and(|c| matches!(c.to_lowercase().next(), Some('y' | 'д' | 's')))
 }
 
 /// Solicita una respuesta afirmativa o negativa; una línea vacía o el fin de la entrada cuentan como «no».
@@ -133,7 +137,10 @@ fn ask_pick(q: &str, items: &[(&'static str, Tr)]) -> &'static str {
         println!("  {}) {}", i + 1, tr(label));
     }
     prompt(&format!("[1-{}] ", items.len()));
-    let i = line().and_then(|a| a.parse::<usize>().ok()).filter(|n| (1..=items.len()).contains(n)).unwrap_or(1);
+    let i = line()
+        .and_then(|a| a.parse::<usize>().ok())
+        .filter(|n| (1..=items.len()).contains(n))
+        .unwrap_or(1);
     items[i - 1].0
 }
 
@@ -146,10 +153,18 @@ const NO_TTY: Tr = [
     "There is no one to ask for confirmation. Run it in a terminal or add --yes.",
     "Não há quem confirme. Execute em um terminal ou adicione --yes.",
 ];
-const CANCELLED: Tr = ["Отменено, ничего не изменено.", "Cancelled, nothing was changed.", "Cancelado, nada foi alterado."];
+const CANCELLED: Tr = [
+    "Отменено, ничего не изменено.",
+    "Cancelled, nothing was changed.",
+    "Cancelado, nada foi alterado.",
+];
 
 fn bin_dir() -> PathBuf {
-    std::env::var_os("PREFIX").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| paths::home().join(".local")).join("bin")
+    std::env::var_os("PREFIX")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| paths::home().join(".local"))
+        .join("bin")
 }
 
 fn short(p: &Path) -> String {
@@ -160,11 +175,21 @@ fn short(p: &Path) -> String {
 }
 
 fn desktop_of(spec: &Spec) -> Option<&'static Asset> {
-    spec.assets.iter().find(|a| a.path.starts_with("applications/") && a.path.ends_with(&format!("/{}.desktop", spec.name)))
+    spec.assets.iter().find(|a| {
+        a.path.starts_with("applications/") && a.path.ends_with(&format!("/{}.desktop", spec.name))
+    })
 }
 
 fn mimes(body: &str) -> Vec<String> {
-    body.lines().find_map(|l| l.strip_prefix("MimeType=")).map(|v| v.split(';').filter(|m| !m.is_empty()).map(String::from).collect()).unwrap_or_default()
+    body.lines()
+        .find_map(|l| l.strip_prefix("MimeType="))
+        .map(|v| {
+            v.split(';')
+                .filter(|m| !m.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Copia en un archivo temporal y renombra al terminar: el programa en ejecución conserva el archivo antiguo y un disco lleno
@@ -186,7 +211,12 @@ fn put_self(to: &Path) -> std::io::Result<()> {
         let mut opened = None;
         for i in 0..32u32 {
             let cand = dir.join(format!(".{name}.new~{pid}-{i}"));
-            match std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(&cand) {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&cand)
+            {
                 Ok(f) => {
                     opened = Some((cand, f));
                     break;
@@ -228,7 +258,10 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
             (None, false) => String::new(),
             (None, true) => {
                 // Muestra los nombres de los idiomas en sus propios idiomas.
-                let mut items: Vec<(&'static str, Tr)> = vec![("", ["как в системе", "same as the system", "o mesmo do sistema"])];
+                let mut items: Vec<(&'static str, Tr)> = vec![(
+                    "",
+                    ["как в системе", "same as the system", "o mesmo do sistema"],
+                )];
                 items.extend(i18n::LANGS.iter().map(|(c, n)| (*c, [*n; 3])));
                 ask_pick(tr(&["Язык:", "Language:", "Idioma:"]), &items).to_string()
             }
@@ -237,7 +270,21 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
         let look = match (&o.look, ask) {
             (Some(l), _) => l.clone(),
             (None, false) => "plain".to_string(),
-            (None, true) => ask_pick(tr(&["Вид:", "Look:", "Aparência:"]), &[("plain", ["нейтральный", "neutral", "neutra"]), ("aspire", ["пиксельный Aspire", "the Aspire pixel look", "o visual em pixels do Aspire"])]).to_string(),
+            (None, true) => ask_pick(
+                tr(&["Вид:", "Look:", "Aparência:"]),
+                &[
+                    ("plain", ["нейтральный", "neutral", "neutra"]),
+                    (
+                        "aspire",
+                        [
+                            "пиксельный Aspire",
+                            "the Aspire pixel look",
+                            "o visual em pixels do Aspire",
+                        ],
+                    ),
+                ],
+            )
+            .to_string(),
         };
         let mut v = serde_json::json!({ "preset": look });
         if look == "aspire" {
@@ -249,25 +296,53 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
         settings = Some(v);
     }
 
-    let picked: Vec<&Choice> = spec.choices.iter().filter(|c| o.all || (ask && ask_yes(tr(&c.ask)))).collect();
+    let picked: Vec<&Choice> = spec
+        .choices
+        .iter()
+        .filter(|c| o.all || (ask && ask_yes(tr(&c.ask))))
+        .collect();
 
     let bin = bin_dir().join(spec.name);
     let data = paths::data_dir();
-    let assets: Vec<&Asset> = spec.assets.iter().chain(picked.iter().flat_map(|c| c.assets.iter())).collect();
-    let default_for = if picked.iter().any(|c| c.default_app) { desktop_of(spec).map(|a| mimes(a.body)).unwrap_or_default() } else { vec![] };
+    let assets: Vec<&Asset> = spec
+        .assets
+        .iter()
+        .chain(picked.iter().flat_map(|c| c.assets.iter()))
+        .collect();
+    let default_for = if picked.iter().any(|c| c.default_app) {
+        desktop_of(spec).map(|a| mimes(a.body)).unwrap_or_default()
+    } else {
+        vec![]
+    };
 
-    println!("\n{}", tr(&["Будет сделано:", "This will be done:", "Será feito:"]));
+    println!(
+        "\n{}",
+        tr(&["Будет сделано:", "This will be done:", "Será feito:"])
+    );
     println!("  + {}", short(&bin));
     for a in &assets {
         println!("  + {}", short(&data.join(a.path)));
     }
     if !default_for.is_empty() {
-        println!("  + {} ({})", tr(&["программа по умолчанию, типов файлов", "the default program, file types", "o programa padrão, tipos de arquivo"]), default_for.len());
+        println!(
+            "  + {} ({})",
+            tr(&[
+                "программа по умолчанию, типов файлов",
+                "the default program, file types",
+                "o programa padrão, tipos de arquivo"
+            ]),
+            default_for.len()
+        );
     }
     if let Some(v) = &settings {
         println!("  + {}  {v}", short(&style));
     }
-    if ask && !ask_yes(&format!("\n{}", tr(&["Поставить?", "Install?", "Instalar?"]))) {
+    if ask
+        && !ask_yes(&format!(
+            "\n{}",
+            tr(&["Поставить?", "Install?", "Instalar?"])
+        ))
+    {
         println!("{}", tr(&CANCELLED));
         return 1;
     }
@@ -321,13 +396,27 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
         eprintln!("{}: {e}", spec.name);
         return 1;
     }
-    let has_dbus = assets.iter().any(|a| a.path.starts_with("dbus-1/services/"));
+    let has_dbus = assets
+        .iter()
+        .any(|a| a.path.starts_with("dbus-1/services/"));
     let has_desktop = assets.iter().any(|a| a.path.ends_with(".desktop"));
     refresh_session_caches(has_dbus, has_desktop);
     if !default_for.is_empty() {
-        let ok = std::process::Command::new("xdg-mime").arg("default").arg(format!("{}.desktop", spec.name)).args(&default_for).status().is_ok_and(|s| s.success());
+        let ok = std::process::Command::new("xdg-mime")
+            .arg("default")
+            .arg(format!("{}.desktop", spec.name))
+            .args(&default_for)
+            .status()
+            .is_ok_and(|s| s.success());
         if !ok {
-            eprintln!("{}", tr(&["Не вышло назначить программой по умолчанию: нужен xdg-mime.", "Could not set the default program: xdg-mime is needed.", "Não foi possível definir o programa padrão: é preciso o xdg-mime."]));
+            eprintln!(
+                "{}",
+                tr(&[
+                    "Не вышло назначить программой по умолчанию: нужен xdg-mime.",
+                    "Could not set the default program: xdg-mime is needed.",
+                    "Não foi possível definir o programa padrão: é preciso o xdg-mime."
+                ])
+            );
         }
     }
     println!("\n{}: {}", spec.name, short(&bin));
@@ -336,9 +425,18 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
             println!("{}", tr(n));
         }
     }
-    let in_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| Some(d.as_path()) == bin.parent()));
+    let in_path = std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| Some(d.as_path()) == bin.parent()));
     if !in_path {
-        println!("{} {}", tr(&["Этой папки нет в PATH:", "This folder is not in PATH:", "Esta pasta não está no PATH:"]), bin.parent().map(short).unwrap_or_default());
+        println!(
+            "{} {}",
+            tr(&[
+                "Этой папки нет в PATH:",
+                "This folder is not in PATH:",
+                "Esta pasta não está no PATH:"
+            ]),
+            bin.parent().map(short).unwrap_or_default()
+        );
     }
     0
 }
@@ -384,10 +482,25 @@ fn desktop_exec(bin: &str) -> String {
 /// Actualiza silenciosamente las cachés de D-Bus y .desktop después de instalar o desinstalar.
 fn refresh_session_caches(has_dbus: bool, has_desktop: bool) {
     let quiet = |prog: &str, args: &[&str]| {
-        let _ = std::process::Command::new(prog).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        let _ = std::process::Command::new(prog)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     };
     if has_dbus {
-        quiet("busctl", &["--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig"]);
+        quiet(
+            "busctl",
+            &[
+                "--user",
+                "call",
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "ReloadConfig",
+            ],
+        );
     }
     if has_desktop {
         let apps = paths::data_dir().join("applications");
@@ -402,7 +515,12 @@ fn refresh_session_caches(has_dbus: bool, has_desktop: bool) {
 /// Detiene antes de desinstalar el daemon activo de este módulo (del mismo UID y distinto del proceso actual).
 fn stop_running_daemon(name: &str, bin: &Path) {
     if name == "aspire-connect" && bin.is_file() {
-        let _ = std::process::Command::new(bin).arg("quit").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        let _ = std::process::Command::new(bin)
+            .arg("quit")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
         return;
     }
     if name != "aspire-agents" && name != "aspire-files" {
@@ -411,9 +529,13 @@ fn stop_running_daemon(name: &str, bin: &Path) {
     use std::os::unix::fs::MetadataExt;
     let me_uid = unsafe { libc::getuid() };
     let self_pid = std::process::id();
-    let Ok(rd) = std::fs::read_dir("/proc") else { return };
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return;
+    };
     for e in rd.flatten() {
-        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
         if pid == self_pid || pid <= 1 {
             continue;
         }
@@ -421,12 +543,16 @@ fn stop_running_daemon(name: &str, bin: &Path) {
         if !std::fs::metadata(&dir).is_ok_and(|m| m.uid() == me_uid) {
             continue;
         }
-        let Ok(comm) = std::fs::read_to_string(dir.join("comm")) else { continue };
+        let Ok(comm) = std::fs::read_to_string(dir.join("comm")) else {
+            continue;
+        };
         if comm.trim_end_matches('\n') != name {
             continue;
         }
         if name == "aspire-files" {
-            let Ok(cmd) = std::fs::read(dir.join("cmdline")) else { continue };
+            let Ok(cmd) = std::fs::read(dir.join("cmdline")) else {
+                continue;
+            };
             if !cmd.split(|&b| b == 0).any(|a| a == b"--portal") {
                 continue;
             }
@@ -441,7 +567,9 @@ fn drop_portal_backend(backend: &str) {
     let dir = paths::config_dir().join("xdg-desktop-portal");
     for name in ["mango-portals.conf", "sway-portals.conf"] {
         let p = dir.join(name);
-        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        let Ok(text) = std::fs::read_to_string(&p) else {
+            continue;
+        };
         if !text.starts_with("# aspire:") && !text.starts_with("# yami:") {
             continue;
         }
@@ -473,8 +601,13 @@ fn mime_without(text: &str, app: &str) -> String {
     let mut out = String::new();
     for l in text.lines() {
         match l.split_once('=') {
-            Some((k, v)) if !l.starts_with('[') && !l.starts_with('#') && v.split(';').any(|a| a == app) => {
-                let rest: Vec<&str> = v.split(';').filter(|a| !a.is_empty() && *a != app).collect();
+            Some((k, v))
+                if !l.starts_with('[') && !l.starts_with('#') && v.split(';').any(|a| a == app) =>
+            {
+                let rest: Vec<&str> = v
+                    .split(';')
+                    .filter(|a| !a.is_empty() && *a != app)
+                    .collect();
                 if !rest.is_empty() {
                     out.push_str(&format!("{k}={};\n", rest.join(";")));
                 }
@@ -496,17 +629,33 @@ fn uninstall(spec: &Spec, o: &Opts) -> i32 {
     let data = paths::data_dir();
     let bin = bin_dir().join(spec.name);
     let mut files = vec![bin.clone()];
-    files.extend(spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())).map(|a| data.join(a.path)));
+    files.extend(
+        spec.assets
+            .iter()
+            .chain(spec.choices.iter().flat_map(|c| c.assets.iter()))
+            .map(|a| data.join(a.path)),
+    );
     let icon = data.join(format!("icons/hicolor/scalable/apps/{}.svg", spec.name));
     if icon.symlink_metadata().is_ok() {
         files.push(icon);
     }
     files.retain(|f| f.symlink_metadata().is_ok());
     if files.is_empty() {
-        println!("{}: {}", spec.name, tr(&["не установлен", "not installed", "não instalado"]));
+        println!(
+            "{}: {}",
+            spec.name,
+            tr(&["не установлен", "not installed", "não instalado"])
+        );
         return 0;
     }
-    println!("{}", tr(&["Будет удалено (настройки останутся):", "This will be removed (settings stay):", "Será removido (as configurações ficam):"]));
+    println!(
+        "{}",
+        tr(&[
+            "Будет удалено (настройки останутся):",
+            "This will be removed (settings stay):",
+            "Será removido (as configurações ficam):"
+        ])
+    );
     for f in &files {
         println!("  - {}", short(f));
     }
@@ -530,13 +679,29 @@ fn uninstall(spec: &Spec, o: &Opts) -> i32 {
         }
     }
     // Si el módulo instaló un backend de portal, elimínalo de los archivos *-portals.conf administrados por Aspire.
-    for a in spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())) {
-        if let Some(backend) = a.path.strip_prefix("xdg-desktop-portal/portals/").and_then(|n| n.strip_suffix(".portal")) {
+    for a in spec
+        .assets
+        .iter()
+        .chain(spec.choices.iter().flat_map(|c| c.assets.iter()))
+    {
+        if let Some(backend) = a
+            .path
+            .strip_prefix("xdg-desktop-portal/portals/")
+            .and_then(|n| n.strip_suffix(".portal"))
+        {
             drop_portal_backend(backend);
         }
     }
-    let has_dbus = spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())).any(|a| a.path.starts_with("dbus-1/services/"));
-    let has_desktop = spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())).any(|a| a.path.ends_with(".desktop"));
+    let has_dbus = spec
+        .assets
+        .iter()
+        .chain(spec.choices.iter().flat_map(|c| c.assets.iter()))
+        .any(|a| a.path.starts_with("dbus-1/services/"));
+    let has_desktop = spec
+        .assets
+        .iter()
+        .chain(spec.choices.iter().flat_map(|c| c.assets.iter()))
+        .any(|a| a.path.ends_with(".desktop"));
     refresh_session_caches(has_dbus, has_desktop);
     if code == 0 {
         println!("{}", tr(&["Удалено.", "Removed.", "Removido."]));
@@ -554,8 +719,27 @@ mod tests {
 
     #[test]
     fn options() {
-        assert_eq!(parse(&s(&["--yes", "--all", "--look", "aspire", "--lang", "pt_BR.UTF-8"])).unwrap(), Opts { yes: true, all: true, look: Some("aspire".into()), lang: Some("pt-BR".into()) });
-        assert_eq!(parse(&s(&["--look", "yami"])).unwrap().look.as_deref(), Some("aspire"));
+        assert_eq!(
+            parse(&s(&[
+                "--yes",
+                "--all",
+                "--look",
+                "aspire",
+                "--lang",
+                "pt_BR.UTF-8"
+            ]))
+            .unwrap(),
+            Opts {
+                yes: true,
+                all: true,
+                look: Some("aspire".into()),
+                lang: Some("pt-BR".into())
+            }
+        );
+        assert_eq!(
+            parse(&s(&["--look", "yami"])).unwrap().look.as_deref(),
+            Some("aspire")
+        );
         assert!(parse(&s(&["--look", "shiny"])).is_err());
         assert!(parse(&s(&["--lang", "ja"])).is_err());
         assert!(parse(&s(&["--force"])).is_err());
@@ -573,7 +757,14 @@ mod tests {
 
     #[test]
     fn other_commands_are_left_to_the_program() {
-        let spec = Spec { name: "x", version: "1", about: ["", "", ""], deps: "none", assets: &[], choices: &[] };
+        let spec = Spec {
+            name: "x",
+            version: "1",
+            about: ["", "", ""],
+            deps: "none",
+            assets: &[],
+            choices: &[],
+        };
         assert_eq!(dispatch(&spec, &s(&["shot"])), None);
         assert_eq!(dispatch(&spec, &[]), None);
         assert_eq!(dispatch(&spec, &s(&["deps"])), Some(0));
@@ -582,7 +773,10 @@ mod tests {
 
     #[test]
     fn mime_types_come_from_the_desktop_file() {
-        assert_eq!(mimes("[Desktop Entry]\nMimeType=image/png;image/gif;\nExec=x"), vec!["image/png", "image/gif"]);
+        assert_eq!(
+            mimes("[Desktop Entry]\nMimeType=image/png;image/gif;\nExec=x"),
+            vec!["image/png", "image/gif"]
+        );
         assert!(mimes("[Desktop Entry]\nExec=x").is_empty());
     }
 

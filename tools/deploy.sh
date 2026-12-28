@@ -146,7 +146,9 @@ rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/aspire-shell/built"
 # the shell itself: aspire-shell without arguments (CLI commands like `update apply` have them)
 pid=""
 for p in $(pgrep -u "$(id -u)" -x aspire-shell 2>/dev/null || true); do
-  if [[ -r /proc/$p/cmdline ]] && [[ $(tr '\0' '\n' <"/proc/$p/cmdline" 2>/dev/null | wc -l) -le 1 ]]; then
+  if [[ -r /proc/$p/cmdline ]]; then
+    argv="$(tr '\0' '\n' <"/proc/$p/cmdline" 2>/dev/null || true)"
+    [[ $argv == "$BIN" || $argv == "$BIN"$'\n'run ]] || continue
     pid=$p
     break
   fi

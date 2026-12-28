@@ -4,7 +4,7 @@
 %global __brp_strip %{nil}
 
 Name:           aspire
-Version:        1.2.0
+Version:        2.0.0
 Release:        1%{?dist}
 Summary:        Lightweight pixel-art desktop shell for Wayland (MangoWM, sway, wlroots)
 License:        MIT
@@ -19,7 +19,7 @@ The Aspire Shell for Wayland (MangoWM, sway, wlroots) and its app modules, each 
 Summary:        Bar, launcher, dock, lock screen, notifications and widgets for Wayland compositors
 Requires:       pam polkit libxkbcommon
 Recommends:     (mango or sway)
-Recommends:     aspire-files aspire-view aspire-play aspire-shot xdg-desktop-portal-wlr udisks2 gvfs grim wl-clipboard cliphist playerctl brightnessctl
+Recommends:     aspire-files aspire-view aspire-play aspire-shot aspire-loom xdg-desktop-portal-wlr udisks2 gvfs grim wl-clipboard cliphist playerctl brightnessctl
 %description shell
 The Aspire Shell: a pixel-art desktop shell for MangoWM, sway and other wlroots compositors.
 
@@ -48,6 +48,12 @@ Requires:       grim libxkbcommon
 Recommends:     tesseract zbar
 %description shot
 aspire-shot.
+
+%package loom
+Summary:        LOOM color theme editor
+Requires:       fontconfig
+%description loom
+LOOM, Aspire's color theme editor.
 
 %prep
 %setup -q -n aspire-%{version}-x86_64-linux
@@ -85,3 +91,11 @@ aspire-shot.
 %files shot
 %{_bindir}/aspire-shot
 %{_datadir}/licenses/aspire-shot
+
+%files loom
+%{_bindir}/loom
+%{_bindir}/loom-gui
+%{_datadir}/applications/loom.desktop
+%{_datadir}/icons/hicolor/scalable/apps/loom.svg
+%{_datadir}/icons/hicolor/symbolic/apps/loom-symbolic.svg
+%{_datadir}/licenses/loom

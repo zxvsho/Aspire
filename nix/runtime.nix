@@ -17,7 +17,6 @@ pkgs: {
   apps = with pkgs; [
     kitty
     foot
-    fastfetch
     btop
     ffmpegthumbnailer
     libarchive # bsdtar

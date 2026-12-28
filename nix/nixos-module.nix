@@ -1,5 +1,5 @@
 # NixOS: programs.aspire. The system half of what install.sh does: the services the shell talks
-# to (iwd via D-Bus, BlueZ, udisks, gvfs, polkit, power profiles), the portals with Aspire's file
+# to (iwd or NetworkManager, BlueZ, udisks, gvfs, polkit, power profiles), the portals with Aspire's file
 # chooser and xdg-desktop-portal-wlr for screen sharing and screenshots, fonts and the commands
 # the shell runs. MangoWM itself is installed and configured separately (docs/PACKAGING.md).
 self:
@@ -40,7 +40,7 @@ in
     apps = lib.mkOption {
       type = lib.types.bool;
       default = true;
-      description = "kitty, fastfetch, btop, video thumbnails and bsdtar, as install.sh puts them.";
+      description = "kitty, btop, video thumbnails and bsdtar, as install.sh puts them.";
     };
 
     tools = lib.mkOption {
@@ -53,6 +53,12 @@ in
       type = lib.types.bool;
       default = true;
       description = "qt6ct and adw-gtk3: Qt and GTK apps in the palette (`aspire-shell recolor` writes their configs).";
+    };
+
+    networkService = lib.mkOption {
+      type = lib.types.enum [ "iwd" "networkmanager" ];
+      default = "iwd";
+      description = "Wi-Fi service managed by NixOS; Aspire can also fall back to another available backend.";
     };
   };
 
@@ -72,6 +78,8 @@ in
     services.gnome.gnome-keyring.enable = lib.mkDefault true;
     services.power-profiles-daemon.enable = lib.mkDefault true;
     hardware.bluetooth.enable = lib.mkDefault true;
+    services.iwd.enable = lib.mkDefault (cfg.networkService == "iwd");
+    networking.networkmanager.enable = lib.mkDefault (cfg.networkService == "networkmanager");
 
     # FileChooser from aspire-files, ScreenCast and Screenshot from xdg-desktop-portal-wlr, the rest
     # from GTK. The shell rewrites mango-portals.conf (settings → services).

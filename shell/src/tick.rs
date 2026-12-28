@@ -10,8 +10,8 @@ impl App {
     // ── ticks: relojes, sensores, archivo de configuración ───────────────────────────────────
     pub(crate) fn tick_interval(&self) -> Duration {
         let fast = !self.st.notifs.popups.is_empty() || self.st.osd.is_some() || self.st.field_focus.is_some() || self.st.locked || self.st.modal == Some(Modal::Launcher);
-        let fast = fast || self.st.upd.busy.is_some() || self.st.dock_leave.is_some() || !self.st.dock_bounce.is_empty();
-        let ms = if fast { 100 } else { 1000 };
+        let fast = fast || self.st.upd.busy.is_some() || self.st.dock_leave.is_some() || !self.st.dock_bounce.is_empty() || self.theme_wave.is_some() || self.wall_outline.is_some();
+        let ms = if self.wall_outline.is_some() { 50 } else if fast { 100 } else { 1000 };
         // texto con marcas: siguiente tick — al cambio de línea, no al segundo
         let next = self.lyrics_live().then(|| self.st.lyrics.next_in(self.st.media.now_pos())).flatten().map(|s| (s * 1000.0) as u64 + 20);
         let base = next.map_or(ms, |n| n.clamp(40, ms));
@@ -40,6 +40,8 @@ impl App {
 
     pub(crate) fn tick(&mut self) {
         reap_inherited();
+        self.theme_wave_tick();
+        self.wall_outline_tick();
         let now = Instant::now();
         // старт позади (конфиги, темы значков, шрифты, все модули) или окно закрыто полминуты
         // назад: их код больше не исполняется — из памяти; нужное вернётся из кеша страниц

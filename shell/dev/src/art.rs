@@ -129,14 +129,13 @@ impl D<'_> {
     }
 }
 
-const CARDS: [[&str; 7]; 10] = [
+const CARDS: [[&str; 7]; 9] = [
     ["ram", "~15 MB shell", "bar, dock, launcher, widgets: one Rust binary", "for MangoWM", "шелл на 15 МБ", "бар, док, лаунчер, виджеты: один бинарь", "на Rust для MangoWM"],
     ["drop", "one accent", "pick a colour: Qt, KDE, GTK, kitty, browser,", "the cursor and the login screen follow", "один акцент", "выбери цвет: Qt, KDE, GTK, kitty, браузер,", "курсор и экран входа перекрасятся"],
     ["lock", "login screen", "our own greeter in Rust: the lock screen's", "face; greetd checks the password", "экран входа", "свой, на Rust: лицо экрана блокировки;", "пароль проверяет greetd"],
     ["play", "made for games", "own MangoWM config; notifications wait and", "power goes to max while you play", "для игр", "свой MangoWM; уведомления ждут,", "уведомления ждут, питание на максимум"],
     ["folder", "files and player", "aspire-files: tabs, split view, trash and the", "apps get file dialogs; aspire-view and play", "файлы и плеер", "aspire-files: вкладки, корзина и диалог", "выбора файлов для всех; просмотр, плеер"],
     ["camera", "screenshots", "area, window or screen; loupe, colour picker,", "pen, arrows, mosaic, numbered badges", "скриншоты", "область, окно или экран; лупа, пипетка,", "перо, стрелки, мозаика, номерки"],
-    ["eye", "stream curtain", "viewers of a stream see a frozen, blurred", "screen while you keep working", "шторка стрима", "зрители видят размытый стоп-кадр,", "а ты спокойно работаешь дальше"],
     ["down", "signed updates", "one click or aspire-shell update; built locally", "tags checked by the author's key, rollback", "обновления", "в один клик или aspire-shell update, сборка", "из исходников, подпись автора, откат"],
     ["screen", "any distro", "Arch, Fedora, Debian, openSUSE, Void, Alpine,", "Gentoo: one installer; NixOS: a flake", "8 дистрибутивов", "Arch, Fedora, Debian, openSUSE, Void, Alpine,", "Gentoo — установщик; NixOS — flake"],
     ["text", "eight languages", "en ru pt-BR es de fr uk pl,", "switched live, the login screen too", "восемь языков", "en ru pt-BR es de fr uk pl,", "на лету, экран входа тоже"],

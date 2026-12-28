@@ -7,6 +7,9 @@ use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "../theme_colors.rs"]
+mod theme_colors;
+
 slint::include_modules!();
 
 struct HeadlessPlatform {
@@ -56,9 +59,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         assert_eq!(ui.get_window_width().round() as u32, width);
         assert_eq!(ui.get_window_height().round() as u32, height);
-        assert_eq!(ui.get_body_height().round() as u32, height - 132);
+        assert_eq!(ui.get_body_height().round() as u32, height - 92);
         assert_eq!(ui.get_top_bar_height().round() as u32, 44);
-        assert_eq!(ui.get_targets_bar_height().round() as u32, 40);
         assert_eq!(ui.get_footer_bar_height().round() as u32, 48);
         assert!(
             ui.get_footer_menu_right() <= width as f32 - 8.0,
@@ -85,12 +87,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let png_path = output_dir.join(format!("loom-{width}x{height}.png"));
         encode_png(pixels.as_bytes(), width, height, &png_path)?;
         eprintln!(
-            "[headless] size={width}x{height} output={}x{} body={} top={} targets={} footer={} overlay={} docked={} dock-width={} scroll={}/{}/{} render={}us png={}",
+            "[headless] size={width}x{height} output={}x{} body={} top={} footer={} overlay={} docked={} dock-width={} scroll={}/{}/{} render={}us png={}",
             output_size.width,
             output_size.height,
             ui.get_body_height(),
             ui.get_top_bar_height(),
-            ui.get_targets_bar_height(),
             ui.get_footer_bar_height(),
             ui.get_inspector_overlay(),
             ui.get_inspector_docked(),
@@ -113,32 +114,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn set_headless_fixture(ui: &MainWindow) {
     let tokens = ui.global::<LoomTokens>();
-    let theme = aspire_core::colors::load_theme_colors();
-    let rgb = |value: Option<aspire_core::colors::RgbColor>, fallback: (u8, u8, u8)| {
+    let theme = theme_colors::load_theme_colors();
+    let rgb = |value: Option<theme_colors::RgbColor>, fallback: (u8, u8, u8)| {
         value
             .map(|value| (value.r, value.g, value.b))
             .unwrap_or(fallback)
     };
     let color = |value: (u8, u8, u8)| slint::Color::from_rgb_u8(value.0, value.1, value.2);
     let background = rgb(theme.background_alt, (24, 24, 28));
+    let panel = rgb(theme.background, (24, 24, 28));
     let foreground = rgb(theme.foreground, (226, 226, 230));
-    let muted = rgb(theme.ansi[8], (128, 128, 136));
+    let muted = (128, 128, 136);
     let accent = rgb(theme.active, (126, 181, 143));
     let border = rgb(theme.selected, (74, 76, 84));
     let urgent = rgb(theme.urgent, (210, 92, 92));
     let black = loom_core::color::Rgb::new(0, 0, 0);
     let white = loom_core::color::Rgb::new(255, 255, 255);
     let accent_rgb = loom_core::color::Rgb::new(accent.0, accent.1, accent.2);
-    let primary_text = if loom_core::color::contrast_ratio(black, accent_rgb)
-        >= loom_core::color::contrast_ratio(white, accent_rgb)
-    {
-        (0, 0, 0)
-    } else {
-        (255, 255, 255)
-    };
+    let primary_text = theme
+        .selectedtext
+        .filter(|text| {
+            loom_core::color::contrast_ratio(
+                loom_core::color::Rgb::new(text.r, text.g, text.b),
+                accent_rgb,
+            ) >= 4.5
+        })
+        .map(|text| (text.r, text.g, text.b))
+        .unwrap_or_else(|| {
+            if loom_core::color::contrast_ratio(black, accent_rgb)
+                >= loom_core::color::contrast_ratio(white, accent_rgb)
+            {
+                (0, 0, 0)
+            } else {
+                (255, 255, 255)
+            }
+        });
     tokens.set_window_bg(color(background));
-    tokens.set_panel(color(background));
-    tokens.set_toolbar(color(background));
+    tokens.set_panel(color(panel));
+    tokens.set_toolbar(color(panel));
     tokens.set_foreground(color(foreground));
     tokens.set_muted(color(muted));
     tokens.set_accent(color(accent));
@@ -267,15 +280,11 @@ fn assert_global_bands(
     };
 
     let top_fill = pixel_at(4, 3)?;
-    let targets_fill = pixel_at(4, height - 86)?;
     let footer_fill = pixel_at(4, height - 46)?;
-    assert_eq!(top_fill, targets_fill, "TARGETS bar is not globally themed");
     assert_eq!(top_fill, footer_fill, "footer is not globally themed");
 
     let top_border = pixel_at(4, 43)?;
-    let targets_border = pixel_at(4, height - 88)?;
     let footer_border = pixel_at(4, height - 48)?;
-    assert_eq!(top_border, targets_border, "TARGETS border band mismatch");
     assert_eq!(top_border, footer_border, "footer border band mismatch");
     Ok(())
 }

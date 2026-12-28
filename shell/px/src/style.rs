@@ -61,8 +61,22 @@ pub struct Style {
 }
 
 impl Style {
-    pub const PIXEL: Style = Style { corners: Corners::Notch, radius: 0, shadow: Shadow::Hard, bevel: true, cells: true, smooth: false };
-    pub const PLAIN: Style = Style { corners: Corners::Round, radius: 8, shadow: Shadow::Soft, bevel: false, cells: false, smooth: true };
+    pub const PIXEL: Style = Style {
+        corners: Corners::Notch,
+        radius: 0,
+        shadow: Shadow::Hard,
+        bevel: true,
+        cells: true,
+        smooth: false,
+    };
+    pub const PLAIN: Style = Style {
+        corners: Corners::Round,
+        radius: 8,
+        shadow: Shadow::Soft,
+        bevel: false,
+        cells: false,
+        smooth: true,
+    };
 
     fn pack(self) -> u32 {
         let c = match self.corners {
@@ -75,7 +89,11 @@ impl Style {
             Shadow::Soft => 1,
             Shadow::Off => 2,
         };
-        c | s << 2 | (self.bevel as u32) << 4 | (self.cells as u32) << 5 | (self.smooth as u32) << 6 | (self.radius as u32) << 8
+        c | s << 2
+            | (self.bevel as u32) << 4
+            | (self.cells as u32) << 5
+            | (self.smooth as u32) << 6
+            | (self.radius as u32) << 8
     }
 
     fn unpack(v: u32) -> Style {
@@ -118,7 +136,18 @@ mod tests {
     #[test]
     fn pack_is_lossless_and_the_static_starts_as_pixel() {
         assert_eq!(Style::PIXEL.pack(), 0x30);
-        for s in [Style::PIXEL, Style::PLAIN, Style { corners: Corners::Square, radius: 255, shadow: Shadow::Off, bevel: true, cells: false, smooth: true }] {
+        for s in [
+            Style::PIXEL,
+            Style::PLAIN,
+            Style {
+                corners: Corners::Square,
+                radius: 255,
+                shadow: Shadow::Off,
+                bevel: true,
+                cells: false,
+                smooth: true,
+            },
+        ] {
             assert_eq!(Style::unpack(s.pack()), s);
         }
     }

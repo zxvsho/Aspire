@@ -2,6 +2,7 @@
 #[rustfmt::skip]
 const FR: &[(&str, &str)] = &[
     ("QR code", "code QR"),
+    ("Wi-Fi credentials hidden", "identifiants Wi-Fi masqués"),
     ("QR code to clipboard", "code QR dans le presse-papiers"),
     ("area", "zone"),
     ("arrow", "flèche"),

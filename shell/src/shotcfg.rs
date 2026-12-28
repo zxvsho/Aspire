@@ -13,6 +13,8 @@ pub struct ShotCfg {
     pub save: bool,
     pub loupe: bool,
     pub notify: bool,
+    /// mantener visibles los paneles del shell al capturar
+    pub capture_panels: bool,
     pub delay: u32,
     pub confirm: String,
     pub prefix: String,
@@ -23,7 +25,7 @@ pub struct ShotCfg {
 
 impl Default for ShotCfg {
     fn default() -> ShotCfg {
-        ShotCfg { dir: String::new(), copy: true, save: true, loupe: true, notify: true, delay: 3, confirm: "space".into(), prefix: "aspire".into(), mtime: None }
+        ShotCfg { dir: String::new(), copy: true, save: true, loupe: true, notify: true, capture_panels: false, delay: 3, confirm: "space".into(), prefix: "aspire".into(), mtime: None }
     }
 }
 
@@ -52,6 +54,7 @@ impl ShotCfg {
             save: b("shotSave", d.save),
             loupe: b("shotLoupe", d.loupe),
             notify: b("shotNotify", d.notify),
+            capture_panels: d.capture_panels,
             delay: old.get("shotDelay").and_then(Value::as_u64).map_or(d.delay, |v| v as u32),
             confirm: if old.get("shotConfirm").and_then(Value::as_str) == Some("instant") { "instant".into() } else { d.confirm.clone() },
             prefix: d.prefix,
@@ -83,5 +86,26 @@ impl ShotCfg {
         } else {
             aspire_px::paths::expand(d)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ShotCfg;
+
+    #[test]
+    fn panel_capture_is_opt_in_and_survives_serialization() {
+        let defaults = ShotCfg::default();
+        assert!(!defaults.capture_panels);
+
+        let old: ShotCfg = serde_json::from_str(r#"{"copy":true}"#).unwrap();
+        assert!(!old.capture_panels);
+
+        let mut enabled = defaults;
+        enabled.capture_panels = true;
+        let serialized = serde_json::to_string(&enabled).unwrap();
+        assert!(serialized.contains("\"capturePanels\":true"));
+        let loaded: ShotCfg = serde_json::from_str(&serialized).unwrap();
+        assert!(loaded.capture_panels);
     }
 }

@@ -52,10 +52,9 @@ BIN="$ROOT/shell/target/release/aspire-shell"
 step "versions"
 want="$(cat "$ROOT/VERSION")"
 vbad=0
-for f in "$ROOT"/shell/Cargo.toml "$ROOT"/shell/*/Cargo.toml; do
+for f in "$ROOT"/shell/Cargo.toml "$ROOT"/shell/*/Cargo.toml "$ROOT"/modules/aspire-*/Cargo.toml; do
   [[ -f $f ]] || continue
-  # aspire-px keeps its own version so the shared drawing crate can evolve (see shell/px/Cargo.toml)
-  [[ $f == */shell/px/Cargo.toml ]] && continue
+  # Every shipped Aspire crate, including aspire-px and standalone modules, follows VERSION.
   v="$(sed -n '0,/^version = "\(.*\)"/s//\1/p' "$f")"
   [[ $v == "$want" ]] || { echo "${f#"$ROOT"/}: $v, VERSION: $want"; vbad=1; }
 done

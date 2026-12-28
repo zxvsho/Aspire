@@ -209,7 +209,8 @@ pub const BINDS: &[Bind] = &[
     b("walls", "SUPER+w", "spawn_shell,~/.local/bin/aspire-shell open walls", "выбор обоев", "Wallpaper picker"),
     b("lock", "SUPER+Escape", "spawn_shell,~/.local/bin/aspire-shell open lock", "заблокировать", "Lock screen"),
     b("power", "SUPER+x", "spawn_shell,~/.local/bin/aspire-shell open power", "меню питания", "Power menu"),
-    b("bar", "SUPER+b", "spawn_shell,~/.local/bin/aspire-shell msg bar", "спрятать бар", "Toggle bar"),
+    b("bar", "SUPER+q", "spawn_shell,~/.local/bin/aspire-shell msg bar", "спрятать бар", "Toggle bar"),
+    b("browser", "SUPER+B", "spawn_shell,~/.local/bin/aspire-shell open browser", "браузер по умолчанию", "Default browser"),
     b("layout", "SUPER+n", "switch_layout", "следующая раскладка окон", "Next window layout"),
     b("minimize", "SUPER+i", "minimized,", "свернуть окно", "Minimize window"),
     b("restore", "SUPER+SHIFT+I", "restore_minimized", "вернуть свёрнутое", "Restore minimized"),
@@ -240,7 +241,7 @@ pub const BINDS: &[Bind] = &[
     b("shot-screen", "Print", "spawn_shell,~/.local/bin/aspire-shell open screenshot:screen", "скриншот монитора", "Screenshot: monitor"),
     b("shot-window", "SUPER+CTRL+s", "spawn_shell,~/.local/bin/aspire-shell open screenshot:window", "скриншот окна", "Screenshot: window"),
 
-    b("vol-up", "XF86AudioRaiseVolume", "spawn_shell,wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+", "громче", "Volume up"),
+    b("vol-up", "XF86AudioRaiseVolume", "spawn_shell,wpctl set-volume -l 3.0 @DEFAULT_AUDIO_SINK@ 5%+", "громче", "Volume up"),
     b("vol-down", "XF86AudioLowerVolume", "spawn_shell,wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-", "тише", "Volume down"),
     b("mute", "XF86AudioMute", "spawn_shell,wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle", "без звука", "Mute"),
     b("mic-mute", "XF86AudioMicMute", "spawn_shell,wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle", "микрофон выкл / вкл", "Mute microphone"),
@@ -267,7 +268,7 @@ pub const CATEGORIES: &[(&str, &str, &str)] = &[
 
 pub fn category_of(bind: &Bind) -> &'static str {
     match bind.id {
-        "terminal" | "terminal-foot" | "launcher" | "files" => "apps",
+        "terminal" | "terminal-foot" | "launcher" | "files" | "browser" => "apps",
         "minimize" | "restore" | "close" | "fullscreen" | "fake-fullscreen" | "maximize" | "float" | "scratchpad" => "windows",
         id if id.starts_with("focus-") => "focus",
         "tag-move-left" | "tag-move-right" => "moving",
@@ -443,6 +444,98 @@ fn rewrite_bind(text: &str, bind: &Bind, key: &str) -> Option<String> {
     changed.then(|| lines.join("\n") + "\n")
 }
 
+fn active_binding(text: &str, key: &str) -> Option<(String, String)> {
+    let mut in_default = false;
+    for line in text.lines() {
+        if line.trim().starts_with('[') {
+            in_default = line.trim() == "[bind.default]";
+        }
+        if !in_default {
+            continue;
+        }
+        if let Some((false, bound_key, action)) = bind_entry(line) {
+            if bound_key.eq_ignore_ascii_case(key) {
+                return Some((bound_key, action));
+            }
+        }
+    }
+    None
+}
+
+fn migrate_legacy_browser_bind(text: &str, key: &str) -> String {
+    const OLD_ACTION: &str = "spawn,xdg-open about:blank";
+    let Some(browser) = BINDS.iter().find(|bind| bind.id == "browser") else { return text.to_string() };
+    let mut in_default = false;
+    let mut changed = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.trim().starts_with('[') {
+            in_default = line.trim() == "[bind.default]";
+        }
+        if in_default && !changed {
+            if let Some((_, old_key, action)) = bind_entry(line) {
+                if action == OLD_ACTION {
+                    let indent = &line[..line.len() - line.trim_start().len()];
+                    let replacement = if key.is_empty() {
+                        format!("{indent}# ASPIRE-SHELL disabled: {} = {}", toml_str(&old_key), toml_str(browser.act))
+                    } else {
+                        format!("{indent}{} = {}", toml_str(key), toml_str(browser.act))
+                    };
+                    out.push(replacement);
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    if changed { out.join("\n") + "\n" } else { text.to_string() }
+}
+
+fn ensure_browser_bind(text: &str, set: &crate::config::Settings) -> String {
+    let Some(browser) = BINDS.iter().find(|bind| bind.id == "browser") else { return text.to_string() };
+    let key = mango_key(&key_of(set, browser));
+    if key.is_empty() || !key_ok(&key) {
+        return text.to_string();
+    }
+
+    let mut out = text.to_string();
+    if !set.binds.contains_key("bar") {
+        if let Some(bar) = BINDS.iter().find(|bind| bind.id == "bar") {
+            let mut in_default = false;
+            let mut lines = Vec::new();
+            for line in out.lines() {
+                if line.trim().starts_with('[') {
+                    in_default = line.trim() == "[bind.default]";
+                }
+                if in_default {
+                    if let Some((false, old_key, action)) = bind_entry(line) {
+                        if old_key.eq_ignore_ascii_case(&key) && action == bar.act {
+                            lines.push(format!("# ASPIRE-SHELL disabled: {} = {}", toml_str(&old_key), toml_str(&action)));
+                            continue;
+                        }
+                    }
+                }
+                lines.push(line.to_string());
+            }
+            out = lines.join("\n") + "\n";
+        }
+    }
+
+    if out.lines().any(|line| bind_entry(line).is_some_and(|(_, _, action)| action == browser.act)) {
+        return out;
+    }
+    if shortcut_conflict(set, "browser", &key) {
+        eprintln!("aspire-shell: browser shortcut {key} conflicts with another Aspire shortcut");
+        return out;
+    }
+    if let Some((_, action)) = active_binding(&out, &key) {
+        eprintln!("aspire-shell: browser shortcut {key} is already used by {action}");
+        return out;
+    }
+    append_bind(&out, &key, browser.act)
+}
+
 /// Quita líneas activas repetidas dentro de `[bind.default]` (misma tecla y misma orden):
 /// una tecla con dos órdenes distintas se conserva para que MangoWM avise del conflicto real.
 fn dedupe_binds(text: &str) -> String {
@@ -468,22 +561,25 @@ fn dedupe_binds(text: &str) -> String {
 }
 
 pub fn write(set: &crate::config::Settings) {
-    if set.binds.is_empty() && set.custom_binds.is_empty() {
-        return;
-    }
     let path = crate::config::config_dir().join("mango/bind.toml");
     let Ok(original) = std::fs::read_to_string(&path) else { return };
     let mut text = original.clone();
-    for bind in BINDS {
-        let Some(key) = set.binds.get(bind.id) else { continue };
-        let key = mango_key(key);
-        if !key.is_empty() && !key_ok(&key) {
-            continue;
-        }
-        if let Some(updated) = rewrite_bind(&text, bind, &key) {
-            text = updated;
+    let has_bind_settings = !set.binds.is_empty() || !set.custom_binds.is_empty();
+    if has_bind_settings {
+        for bind in BINDS {
+            let Some(key) = set.binds.get(bind.id) else { continue };
+            let key = mango_key(key);
+            if !key.is_empty() && !key_ok(&key) {
+                continue;
+            }
+            if let Some(updated) = rewrite_bind(&text, bind, &key) {
+                text = updated;
+            }
         }
     }
+    let browser_key = set.binds.get("browser").map(|key| mango_key(key)).unwrap_or_else(|| mango_key("SUPER+B"));
+    text = migrate_legacy_browser_bind(&text, &browser_key);
+    text = ensure_browser_bind(&text, set);
     // atajos propios: se añaden al final de [bind.default] si aún no están
     for c in &set.custom_binds {
         let key = mango_key(&c.key);
@@ -496,7 +592,9 @@ pub fn write(set: &crate::config::Settings) {
             text = append_bind(&text, &key, &action);
         }
     }
-    text = dedupe_binds(&text);
+    if has_bind_settings {
+        text = dedupe_binds(&text);
+    }
     if text == original {
         return;
     }
@@ -1004,6 +1102,25 @@ mod tests {
         assert!(out.contains("\"SUPER+b\" = \"killclient\""));
         // otras secciones no se tocan
         assert_eq!(out.matches("\"q\" = \"killclient\"").count(), 2);
+    }
+
+    #[test]
+    fn browser_shortcut_is_added_and_frees_its_legacy_bar_key() {
+        let set = crate::config::Settings::default();
+        let bar = super::BINDS.iter().find(|bind| bind.id == "bar").unwrap().act;
+        let old = format!("[bind.default]\n\"SUPER+b\" = {}\n", super::toml_str(bar));
+        let migrated = super::ensure_browser_bind(&old, &set);
+        assert!(migrated.contains("# ASPIRE-SHELL disabled: \"SUPER+b\" = "));
+        assert!(migrated.contains("\"SUPER+B\" = \"spawn_shell,~/.local/bin/aspire-shell open browser\""));
+    }
+
+    #[test]
+    fn legacy_browser_shortcut_is_migrated_to_the_shell_default() {
+        let bind = super::BINDS.iter().find(|bind| bind.id == "browser").unwrap();
+        let old = "[bind.default]\n\"SUPER+B\" = \"spawn,xdg-open about:blank\"\n";
+        let migrated = super::migrate_legacy_browser_bind(old, bind.key);
+        assert!(migrated.contains(&format!("\"{}\" = {}", bind.key, super::toml_str(bind.act))));
+        assert!(!migrated.contains("xdg-open about:blank"));
     }
 
     #[test]

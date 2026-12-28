@@ -2,7 +2,7 @@
 # Librería compartida; no la compila ni instala `build.sh` (ver ASPIRE_LIB_CRATES).
 [package]
 name = "aspire-graph"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2021"
 rust-version = "1.75"
 description = "Primitivas de renderizado (tiny-skia), texto (cosmic-text) y vigilancia del tema para las apps aspire layer-shell"

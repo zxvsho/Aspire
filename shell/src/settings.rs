@@ -17,6 +17,7 @@ pub const SIZE: (i32, i32) = (800, 600);
 const SIDE_W: i32 = 168;
 const ROW_H: i32 = 26;
 const HEAD_H: i32 = 22;
+const SEARCH_H: i32 = 36;
 /// шаг колеса, пикселей
 const WHEEL: i32 = 48;
 
@@ -45,13 +46,15 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
             tab("look", "вид", "eye", "пиксельность пиксели лёгкий режим слабый тормозит виртуалка эффекты развёртка размытие значки иконки курсор pixel pixelation lite slow lag vm animation effects reveal scanlines blur icons cursor visual aparência pixels pixelização leve lento animação efeitos desfoque ícones cursor", tab_look), // i18n-ok
             tab("anim", "анимации", "slides", "анимации появление закрытие скорость длительность узор дизеринг развёртка шум диагональ блоки плавно сразу движение animations reveal open close speed duration pattern dither fade motion animações abrir fechar velocidade duração padrão movimento", crate::animtab::tab), // i18n-ok
             tab("fonts", "шрифты", "text", "шрифт размер браузер fonts size browser fonte fontes tamanho navegador", crate::fonttab::tab), // i18n-ok
-            tab("terminal", "терминал", "term", "терминал китти фастфетч kitty fastfetch terminal pixel", crate::fonttab::terminal_tab), // i18n-ok
+            tab("terminal", "терминал", "term", "терминал kitty terminal pixel шрифт размер моно font mono size", crate::fonttab::terminal_tab), // i18n-ok
         ],
     ),
     (
         "рабочий стол",
         &[
             tab("bar", "бар", "menu", "бар модули часы разделитель плавающий плашка ширина центр трей стрелка температура bar modules clock separator floating pill width center tray arrow temperature barra módulos relógio separador flutuante largura centro bandeja temperatura", crate::bartab::tab_bar), // i18n-ok
+            tab("music", "музыка", "music", "музыка обложка винил диск винил аудио эквалайзер lyrics cover vinyl disc audio equalizer visualizer mini-player música capa vinil disco áudio equalizador", crate::bartab::tab_music), // i18n-ok
+            tab("launcher", "lanzador", "search", "лаунчер запуск поиск стили карточки выделение образы launcher search styles cards highlight images lanzador estilos destacado imagens", crate::launcher::tab), // i18n-ok
             tab("widgets", "виджеты", "grid", "виджеты график часы заметка widgets graph clock note widgets gráfico relógio nota", tab_widgets), // i18n-ok
             tab("dock", "док", "tile", "док закреплённые dock pinned dock fixados", tab_dock), // i18n-ok
             tab("windows", "окна", "float", "окна отступы плавающие углы скругление рамка gaps floating windows corners rounded radius border janelas espaço flutuantes cantos arredondados borda mosaico", tab_windows), // i18n-ok
@@ -93,6 +96,23 @@ pub fn tabs() -> impl Iterator<Item = &'static Tab> {
 /// вкладка по ключу (из IPC, лаунчера, `shot settings:<id>`)
 pub fn find(id: &str) -> Option<&'static Tab> {
     tabs().find(|t| t.id == id)
+}
+
+fn search_text_matches(text: &str, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    !query.is_empty()
+        && (text.to_lowercase().contains(&query)
+            || crate::i18n::tr(text).to_lowercase().contains(&query)
+            || text.split_whitespace().any(|word| crate::i18n::tr(word).to_lowercase().contains(&query)))
+}
+
+fn tab_matches_query(tab: &Tab, query: &str) -> bool {
+    query.trim().is_empty()
+        || [tab.id, tab.name, tab.find].into_iter().any(|text| search_text_matches(text, query))
+}
+
+fn first_matching_tab(st: &State, query: &str) -> Option<&'static Tab> {
+    tabs().find(|tab| st.mods_here.shows(tab.id) && tab_matches_query(tab, query))
 }
 
 /// где рисовать содержимое (видимая часть) — общее для рисования и колеса
@@ -151,20 +171,28 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     // за заголовок окно двигается (крестик зарегистрирован позже — он сверху)
     ui.zone(R::new(1, 1, fr.w - 2, 30), Act::MDrag, Cur::Default);
     ui.ghost(R::new(fr.right() - 28, 5, 24, 22), "close", Act::CloseModal);
-    // вкладки группами; список длиннее окна — листается колесом
+    // Barra de búsqueda, igual que en Yami 4; los resultados conservan los grupos existentes.
     let sw = side_w(ui, st);
     let side = side_rect(h, sw);
     ui.cv.notched(side, 2, t.panel.alpha(0.5));
     ui.cv.fill(R::new(side.right(), side.y, 1, side.h), t.border);
     ui.zone(side, Act::SSideScroll, Cur::Default);
-    ui.cv.push_clip(side);
-    let mut y = side.y + 8 - st.stab_scroll;
+    let search_hint = "Search...";
+    ui.field(R::new(side.x + 8, side.y + 5, side.w - 16, 26), &st.settings_query, &search_hint, st.field_focus == Some("settings_search"), false, Act::SField("settings_search"));
+    let list = R::new(side.x, side.y + SEARCH_H, side.w, side.h - SEARCH_H);
+    ui.cv.push_clip(list);
+    let query = st.settings_query.text.trim();
+    let mut y = list.y + 6 - st.stab_scroll;
     for (gname, tabs) in GROUPS {
+        let visible: Vec<_> = tabs.iter().filter(|tb| st.mods_here.shows(tb.id) && tab_matches_query(tb, query)).collect();
+        if visible.is_empty() {
+            continue;
+        }
         ui.cv.fill(R::new(side.x + 12, y + 8, 4, 4), t.red.alpha(0.7));
         ui.text_in(PX, R::new(side.x + 22, y, side.w - 30, HEAD_H - 4), gname, t.text_faint);
         y += HEAD_H;
         // вкладки модулей, которых нет (скриншоты без aspire-shot, экран входа без aspire-greet), прячутся
-        for tb in tabs.iter().filter(|tb| st.mods_here.shows(tb.id)) {
+        for tb in visible {
             let r = R::new(side.x + 8, y, side.w - 16, ROW_H - 2);
             ui.button(r, tb.name, tb.icon, Tone::Ghost, st.stab == tb.id, true, Act::STab(tb.id));
             if st.stab == tb.id {
@@ -174,13 +202,24 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         }
         y += 6;
     }
-    let side_full = y + st.stab_scroll - side.y;
-    st.stab_h.set(side_full);
+    if query.is_empty() || first_matching_tab(st, query).is_some() {
+        let side_full = y + st.stab_scroll - list.y;
+        st.stab_h.set(side_full);
+    } else {
+        let note = crate::tf!("ничего не найдено", "No settings found", "No se encontraron ajustes");
+        ui.text_in(PX, R::new(list.x + 8, list.y + 8, list.w - 16, 24), &note, t.text_faint);
+        st.stab_h.set(list.h);
+    }
     ui.cv.pop_clip();
-    scrollbar(ui, R::new(side.right() - 5, side.y + 2, 4, side.h - 4), side.h, side_full, st.stab_scroll);
+    scrollbar(ui, R::new(side.right() - 5, list.y + 2, 4, list.h - 4), list.h, st.stab_h.get(), st.stab_scroll);
     // содержимое: фон-зона для колеса, вкладка со сдвигом, полоса прокрутки справа
     let body = body_rect(w, h, sw);
-    let tb = find(st.stab).unwrap_or(&GROUPS[0].1[0]);
+    let Some(tb) = find(st.stab).filter(|tb| tab_matches_query(tb, query)) else {
+        let note = crate::tf!("ничего не найдено", "No settings found", "No se encontraron ajustes");
+        ui.text_in(PX, R::new(body.x, body.cy() - 10, body.w, 20), &note, t.text_faint);
+        st.sscroll_h.set(body.h);
+        return;
+    };
     let off = if tb.own_scroll { 0 } else { scroll_of(st) };
     ui.zone(R::new(side.right() + 1, 31, fr.right() - side.right() - 2, fr.h - 32), Act::SScroll, Cur::Default);
     ui.cv.push_clip(R::new(body.x - 4, body.y - 4, body.w + 8, body.h + 8));
@@ -193,6 +232,17 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
 }
 
 impl App {
+    pub fn settings_remember(&mut self) {
+        let tab = self.st.stab;
+        let color_page = self.st.color_page;
+        if self.st.set.last_settings_tab != tab || self.st.set.last_settings_color_page != color_page || self.st.set.last_settings_scroll != self.st.stab_scroll {
+            self.st.set.last_settings_tab = tab.into();
+            self.st.set.last_settings_color_page = color_page;
+            self.st.set.last_settings_scroll = self.st.stab_scroll;
+            self.save_now();
+        }
+    }
+
     /// колесо над вкладкой: листать, если есть куда (true — пролистали)
     pub fn settings_scroll(&mut self, d: i32) -> bool {
         let (w, h) = SIZE;
@@ -213,9 +263,21 @@ impl App {
     /// колесо над списком вкладок
     pub fn settings_side_scroll(&mut self, d: i32) {
         let h = SIZE.1;
-        let max = (self.st.stab_h.get() - side_rect(h, SIDE_W).h).max(0);
+        let max = (self.st.stab_h.get() - side_rect(h, SIDE_W).h + SEARCH_H).max(0);
         self.st.stab_scroll = (self.st.stab_scroll + d * WHEEL).clamp(0, max);
         self.dirty(&SKind::Modal);
+    }
+
+    pub fn settings_search_changed(&mut self) {
+        self.st.stab_scroll = 0;
+        let query = self.st.settings_query.text.clone();
+        if let Some(tab) = first_matching_tab(&self.st, &query) {
+            if self.st.stab != tab.id {
+                self.st.stab = tab.id;
+                self.st.sscroll = (0, tab.id);
+                self.tab_probe();
+            }
+        }
     }
 }
 
@@ -225,6 +287,18 @@ pub fn title(ui: &mut Ui, x: i32, y: i32, w: i32, s: &str) -> i32 {
     ui.text_in(PX, R::new(x + 14, y, w - 14, 20), s, t.text);
     ui.cv.fill(R::new(x, y + 24, w, 1), t.border);
     y + 34
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find, tab_matches_query};
+
+    #[test]
+    fn settings_search_finds_music_dock_and_visual_controls() {
+        assert!(tab_matches_query(find("music").unwrap(), "lyrics"));
+        assert!(tab_matches_query(find("dock").unwrap(), "pinned"));
+        assert!(tab_matches_query(find("look").unwrap(), "blur"));
+    }
 }
 
 /// число в пикселях: ‹ значение › — щелчок по стрелке или колесо меняют на шаг
@@ -283,12 +357,16 @@ impl App {
             "screens" => self.disp_open(),
             "mango" => self.comp_open(),
             "games" => self.st.game_probe = crate::gameboost::probe(),
-            "wall" => self.st.skwd_here = crate::skwd::installed(),
+            "wall" => {
+                self.st.skwd_here = crate::skwd::installed();
+                self.wall_preview_open();
+            }
             "login" => self.st.login_probe = crate::login::probe(),
             "look" if self.st.sets.is_none() => self.sets_load(),
             "net" => crate::net::refresh_wifi(self.tx.clone()),
             "bt" => crate::net::refresh_bt(self.tx.clone()),
             "backups" => self.bak_open(),
+            "color" if self.st.color_page == 1 => self.theme_do("list", 0),
             _ => {}
         }
     }
@@ -298,9 +376,14 @@ impl App {
             return;
         }
         if let Some(f) = self.st.field_focus {
+            let old_search = (f == "settings_search").then(|| self.st.settings_query.text.clone());
             match e.keysym {
                 Keysym::Escape => {
-                    self.st.field_focus = None;
+                    if f == "settings_search" && !self.st.settings_query.text.is_empty() {
+                        self.st.settings_query.set("");
+                    } else {
+                        self.st.field_focus = None;
+                    }
                     if f == "wifi" {
                         self.st.wifi_target.clear();
                     }
@@ -308,6 +391,10 @@ impl App {
                 Keysym::Return | Keysym::KP_Enter => {
                     if f == "hex" {
                         self.apply_hex();
+                    } else if f == "settings_search" {
+                        self.st.field_focus = None;
+                    } else if f == "font_query" {
+                        self.st.field_focus = None;
                     } else if f == "wifi" {
                         let ssid = self.st.wifi_target.clone();
                         self.wifi_connect(&ssid);
@@ -321,8 +408,13 @@ impl App {
                         self.settings_click(&Act::SCycle("game_apply"));
                     } else if f == "weather_city" {
                         self.settings_click(&Act::SCycle("weather_apply"));
-                    } else if f == "font_own" {
-                        self.font_cycle("font_own_shell");
+                    } else if f == "launcher_img_dir" {
+                        self.st.set.launcher_img_dir = self.st.launcher.img_dir_field.text.trim().to_string();
+                        self.st.field_focus = None;
+                        self.settings_changed();
+                        self.dirty(&SKind::Modal);
+                    } else if f == "app_icon" {
+                        self.settings_click(&Act::SCycle("app_icon_apply"));
                     } else if f == "kb_layout" {
                         self.settings_click(&Act::SCycle("kb_apply"));
                     } else if f == "custom_bind" {
@@ -345,12 +437,15 @@ impl App {
                         "hex" => &mut self.st.hex,
                         "yaml_theme" => &mut self.st.yaml_field,
                         "yaml_name_theme" => &mut self.st.yaml_name_field,
+                        "settings_search" => &mut self.st.settings_query,
+                        "font_query" => &mut self.st.font_query,
                         "shot_dir" => &mut self.st.shot_field,
                         "float_apps" => &mut self.st.float_field,
                         "cast_hide" => &mut self.st.cast_field,
                         "game_apps" => &mut self.st.game_field,
                         "weather_city" => &mut self.st.weather_field,
-                        "font_own" => &mut self.st.font_field,
+                        "launcher_img_dir" => &mut self.st.launcher.img_dir_field,
+                        "app_icon" => &mut self.st.app_icon_field,
                         "bak_label" => &mut self.st.bak.label,
                         "app_rule" => &mut self.st.comp.app_field,
                         "ws_labels" => &mut self.st.bar_ed.labels,
@@ -370,6 +465,9 @@ impl App {
                         App::edit_text(field, e, &mods);
                     }
                 }
+            }
+            if old_search.as_ref().is_some_and(|old| old != &self.st.settings_query.text) {
+                self.settings_search_changed();
             }
             self.dirty(&SKind::Modal);
             return;
@@ -400,10 +498,21 @@ impl App {
             Keysym::Escape => self.close_modal(),
             Keysym::Tab | Keysym::ISO_Left_Tab | Keysym::Down | Keysym::Up => {
                 let back = e.keysym == Keysym::ISO_Left_Tab || e.keysym == Keysym::Up || self.mods.shift;
-                let ids: Vec<&'static str> = tabs().filter(|t| self.st.mods_here.shows(t.id)).map(|t| t.id).collect();
+                let query = self.st.settings_query.text.clone();
+                let ids: Vec<&'static str> = tabs()
+                    .filter(|t| self.st.mods_here.shows(t.id) && tab_matches_query(t, &query))
+                    .map(|t| t.id)
+                    .collect();
                 let n = ids.len();
+                if n == 0 {
+                    return;
+                }
                 let i = ids.iter().position(|x| *x == self.st.stab).unwrap_or(0);
                 self.st.stab = ids[if back { (i + n - 1) % n } else { (i + 1) % n }];
+                if self.st.set.last_settings_tab != self.st.stab {
+                    self.st.set.last_settings_tab = self.st.stab.into();
+                    self.save_now();
+                }
                 self.tab_probe();
             }
             // листать вкладку: страница, начало, конец

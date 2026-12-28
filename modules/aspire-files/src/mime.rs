@@ -245,6 +245,10 @@ pub fn kind(m: &str) -> Kind {
     Kind::Other
 }
 
+pub fn is_appimage(mime: &str, name: &str) -> bool {
+    mime == "application/vnd.appimage" || Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("appimage"))
+}
+
 /// «изображение · PNG»
 pub fn label(m: &str, name: &str) -> String {
     let k = kind(m);

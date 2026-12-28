@@ -86,6 +86,7 @@ pub struct App {
     icons: Icons,
     pub look: Look,
     pub cfg: crate::cfg::Cfg,
+    pub(crate) qr_stdout: bool,
     pub snap: Option<Snap>,
     pub tx: Sender<Msg>,
     t0: Instant,
@@ -106,7 +107,7 @@ fn focused_output() -> Option<String> {
     v["monitors"].as_array()?.iter().find(|m| m["active"].as_bool() == Some(true))?["name"].as_str().map(str::to_string)
 }
 
-pub fn run(mode: Mode, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Option<std::fs::File>) -> i32 {
+pub fn run(mode: Mode, direct_mode: bool, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Option<std::fs::File>, qr_stdout: bool) -> i32 {
     let Ok(conn) = Connection::connect_to_env() else {
         eprintln!("aspire-shot: no Wayland display");
         return 1;
@@ -151,6 +152,7 @@ pub fn run(mode: Mode, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Optio
         icons: Icons::new(""),
         look,
         cfg,
+        qr_stdout,
         snap: None,
         tx,
         t0: Instant::now(),
@@ -177,7 +179,7 @@ pub fn run(mode: Mode, delay: u32, look: Look, cfg: crate::cfg::Cfg, lock: Optio
     }
     let names = app.output_names();
     let imgs: HashMap<String, Img> = names.iter().filter_map(|o| aspire_px::gfx::grab_output(o).map(|i| (o.clone(), i))).collect();
-    app.on_snap_ready(imgs, snap::wm_windows(), mode, focused_output);
+    app.on_snap_ready(imgs, snap::wm_windows(), mode, direct_mode, focused_output);
     loop {
         if ev.dispatch(Some(Duration::from_secs(1)), &mut app).is_err() {
             break;

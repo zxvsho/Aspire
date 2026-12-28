@@ -75,14 +75,11 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
     Ok(v)
 }
 
-/// подкаталоги для диалога «переместить в…», по имени
-pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = match std::fs::read_dir(dir) {
-        Ok(rd) => rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect(),
-        Err(_) => Vec::new(),
-    };
-    v.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default());
-    v
+/// contents of a destination folder in the MoveTo dialog: folders first, then files
+pub fn move_contents(dir: &Path) -> Vec<PathBuf> {
+    let mut entries = list(dir).unwrap_or_default();
+    entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural(&a.name, &b.name)));
+    entries.into_iter().map(|entry| entry.path).collect()
 }
 
 pub fn err_text(e: &std::io::Error) -> String {

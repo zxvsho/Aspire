@@ -1,7 +1,6 @@
 use crate::catalog::{self, Catalog};
 use crate::thumbnail;
 use crate::MainWindow;
-use loom_core::apply;
 use loom_core::color::{contrast_ratio, Rgb};
 use loom_core::extract::{
     self, adjust_scheme, AdjustOptions, Algorithm, ExtractOptions, Mode, Practical,
@@ -23,7 +22,14 @@ const DEBOUNCE: Duration = Duration::from_millis(100);
 const NEUTRAL: [i32; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100];
 const THEME_PAGE_SIZE: usize = 12;
 const IMAGE_PAGE_SIZE: usize = 28;
-const WALL_THUMB_WORKERS: usize = 3;
+
+fn worker_counts(cores: usize) -> (usize, usize, usize) {
+    match cores {
+        0..=2 => (1, 1, 1),
+        3..=5 => (1, 1, 2),
+        _ => (1, 1, 4),
+    }
+}
 
 type PreviewPixels = SharedPixelBuffer<Rgba8Pixel>;
 type ImagePreview = (PathBuf, PreviewPixels, String);
@@ -37,9 +43,6 @@ pub(crate) enum Action {
     SelectLocal(usize),
     SelectTheme(usize),
     Favorite(bool, usize, bool),
-    TemplateOverride(String, usize, bool),
-    DesktopColor(usize, String, bool),
-    CustomTarget(String, bool),
     ThemeChanged(crate::theme::Chrome),
     WorkerDone(u64, WorkerEvent),
     FrameConsumed,
@@ -59,25 +62,12 @@ enum Work {
     Adjust(Scheme, AdjustOptions),
     Extract(PathBuf, ExtractOptions, Option<Arc<PreparedExtraction>>),
     Output(Scheme, AdjustOptions, BTreeMap<String, Rgb>, Output),
-    LoadTheme { id: String, own: bool, preset: bool },
+    LoadTheme { id: String, path: Option<PathBuf>, own: bool, preset: bool },
     ToggleFavorite(Favorite),
     Wallpaper(PathBuf),
     Revert,
+    DeleteTheme(String),
     Import(PathBuf),
-    Settings(Option<SettingsEdit>),
-}
-
-enum SettingsEdit {
-    Template(String, usize, Option<Rgb>),
-    Role(&'static str, Option<Rgb>, Box<Scheme>),
-    CustomTarget(String, bool),
-    ImportTarget(PathBuf),
-}
-
-pub(crate) struct Settings {
-    templates: Vec<(String, [String; 16])>,
-    roles: Vec<String>,
-    custom_targets: Vec<(String, bool)>,
 }
 
 enum Favorite {
@@ -89,7 +79,6 @@ enum Output {
     Save(String),
     Export(PathBuf),
     Apply(Option<PathBuf>),
-    Borders,
     Live,
 }
 
@@ -99,7 +88,6 @@ pub(crate) enum DialogKind {
     Image,
     Import,
     Export,
-    ImportTarget,
 }
 
 pub(crate) enum WorkerEvent {
@@ -119,7 +107,7 @@ pub(crate) enum WorkerEvent {
     Applied(Result<String, String>),
     Theme(Result<Scheme, String>, bool),
     Favorites(Result<(Favorites, bool), String>),
-    Settings(Result<Settings, String>, Option<&'static str>),
+    DeletedTheme(String, Result<(), String>),
 }
 
 struct Job {
@@ -209,6 +197,7 @@ impl WorkerPool {
                 | Work::LoadTheme { .. }
                 | Work::WallSearch(..)
                 | Work::WallOpen(..)
+                | Work::DeleteTheme(..)
         ) {
             jobs.push_front(job);
         } else {
@@ -328,12 +317,6 @@ fn execute(work: Work, client: &Client) -> WorkerEvent {
                         .map(|_| path)
                         .map_err(|error| error.to_string()),
                 ),
-                Output::Borders => WorkerEvent::Applied(
-                    scheme
-                        .and_then(|scheme| loom_core::apply::apply_borders(&scheme, false))
-                        .map(|_| "Bordes de MangoWM aplicados".into())
-                        .map_err(|error| error.to_string()),
-                ),
                 Output::Apply(_) | Output::Live => WorkerEvent::Applied(
                     scheme
                         .and_then(|scheme| {
@@ -362,11 +345,17 @@ fn execute(work: Work, client: &Client) -> WorkerEvent {
                 ),
             }
         }
-        Work::LoadTheme { id, own, preset } => WorkerEvent::Theme(
-            if own {
+        Work::LoadTheme { id, path, own, preset } => WorkerEvent::Theme(
+            if let Some(path) = path {
+                std::fs::read_to_string(&path)
+                    .map_err(|error| loom_core::error::LoomError::io(&path, error))
+                    .and_then(|text| loom_core::scheme::Scheme::from_tinty_yaml(&text))
+            } else if own {
                 Store::new().and_then(|store| store.load_theme(&id))
             } else {
-                loom_core::tinty::Tinty::new().scheme(&id)
+                Err(loom_core::error::LoomError::NotFound(
+                    format!("el tema local `{id}` no está disponible")
+                ))
             }
             .and_then(|scheme| extract::into_base24(scheme, Practical::Faithful))
             .map_err(|error| error.to_string()),
@@ -375,6 +364,12 @@ fn execute(work: Work, client: &Client) -> WorkerEvent {
         Work::Import(path) => WorkerEvent::Imported(
             Store::new()
                 .and_then(|store| store.import_theme(&path))
+                .map_err(|error| error.to_string()),
+        ),
+        Work::DeleteTheme(slug) => WorkerEvent::DeletedTheme(
+            slug.clone(),
+            Store::new()
+                .and_then(|store| store.delete_theme(&slug))
                 .map_err(|error| error.to_string()),
         ),
         Work::ToggleFavorite(favorite) => WorkerEvent::Favorites(
@@ -399,42 +394,6 @@ fn execute(work: Work, client: &Client) -> WorkerEvent {
                 .map(|report| format!("Restaurado: {}", report.name))
                 .map_err(|error| error.to_string()),
         ),
-        Work::Settings(edit) => {
-            let message = match &edit {
-                Some(SettingsEdit::Role(..)) => Some("Color aplicado"),
-                Some(_) => Some("Preferencia guardada"),
-                None => None,
-            };
-            let result = (|| {
-                match edit {
-                    Some(SettingsEdit::Template(output, index, color)) => {
-                        apply::set_template_override(&output, index, color)?
-                    }
-                    Some(SettingsEdit::Role(role, color, fallback)) => {
-                        apply::publish_color_override(role, color, &fallback)?
-                    }
-                    Some(SettingsEdit::CustomTarget(name, enabled)) => {
-                        apply::set_custom_target(&name, enabled)?
-                    }
-                    Some(SettingsEdit::ImportTarget(path)) => apply::import_custom_target(&path)?,
-                    None => {}
-                }
-                let colors: BTreeMap<_, _> =
-                    apply::color_overrides()?.semantic.into_iter().collect();
-                Ok(Settings {
-                    templates: apply::template_overrides()?,
-                    roles: apply::DESKTOP_ROLES
-                        .iter()
-                        .map(|role| colors.get(*role).cloned().unwrap_or_default())
-                        .collect(),
-                    custom_targets: apply::custom_targets()?,
-                })
-            })();
-            WorkerEvent::Settings(
-                result.map_err(|error: loom_core::error::LoomError| error.to_string()),
-                message,
-            )
-        }
     }
 }
 
@@ -461,7 +420,6 @@ fn open_dialog(
         DialogKind::Image => args.extend(["--title=LOOM — Seleccionar imagen", "--file-filter=Imágenes | *.png *.jpg *.jpeg *.webp *.bmp *.gif *.PNG *.JPG *.JPEG *.WEBP *.BMP *.GIF"]),
         DialogKind::Import => args.extend(["--title=LOOM — Importar tema YAML", "--file-filter=Temas YAML | *.yaml *.yml"]),
         DialogKind::Export => args.extend(["--save", "--title=LOOM — Exportar paleta Base24", "--filename=paleta.yaml"]),
-        DialogKind::ImportTarget => args.extend(["--title=LOOM — Añadir destino desde una plantilla", "--file-filter=Plantillas de Aspire | *.tpl"]),
     }
     let output = loom_core::process::run_command("env", &args, Duration::from_secs(120))
         .map_err(|error| error.to_string())?;
@@ -494,7 +452,6 @@ struct AppState {
     selected_slot: usize,
     inspector_open: bool,
     live: bool,
-    targets_visible: bool,
     loading: bool,
     dialog_open: bool,
     show_all_sliders: bool,
@@ -525,8 +482,6 @@ struct AppState {
     extract_again: bool,
     saving: bool,
     favorite_pending: bool,
-    settings: Option<Settings>,
-    settings_pending: bool,
     channel_space: usize,
     recent: Vec<Rgb>,
     undo: Vec<Edit>,
@@ -551,6 +506,8 @@ impl AppState {
         Self {
             wall_filters: wallhaven::Search {
                 categories: 7,
+                // Por defecto se muestra el toplist de Wallhaven (índice 2 de la lista de orden).
+                sorting: 2,
                 ..Default::default()
             },
             wall_applied: Default::default(),
@@ -567,7 +524,6 @@ impl AppState {
             selected_slot: 0,
             inspector_open: false,
             live: false,
-            targets_visible: true,
             loading: true,
             dialog_open: false,
             show_all_sliders: false,
@@ -602,8 +558,6 @@ impl AppState {
             extract_again: false,
             saving: false,
             favorite_pending: false,
-            settings: None,
-            settings_pending: true,
             channel_space: 0,
             recent: Vec::new(),
             undo: Vec::new(),
@@ -637,7 +591,9 @@ impl AppState {
         };
         let query = self.query.to_ascii_lowercase();
         for (index, theme) in catalog.themes.iter().enumerate() {
-            if (self.theme_source == 1 && theme.source != "tinty")
+            if (self.theme_source == 1
+                && theme.source != "Loom"
+                && theme.source != "Aspire")
                 || (self.theme_source == 2 && theme.source != "Loom")
             {
                 continue;
@@ -872,6 +828,7 @@ impl AppState {
                     ),
                     colors: theme.colors.clone(),
                     favorite: self.catalog.as_ref()?.favorites.schemes.contains(&theme.id),
+                    deletable: theme.source == "Loom",
                 })
             })
             .collect::<Vec<_>>();
@@ -886,6 +843,7 @@ impl AppState {
                 title: "Paleta de LOOM".into(),
                 subtitle: String::new(),
                 favorite: false,
+                deletable: false,
             });
             let catalog = self.catalog.iter().flat_map(|catalog| {
                 catalog.presets.iter().map(|index| {
@@ -895,6 +853,7 @@ impl AppState {
                         subtitle: String::new(),
                         colors: theme.colors.clone(),
                         favorite: false,
+                        deletable: false,
                     }
                 })
             });
@@ -987,7 +946,6 @@ impl AppState {
             selected_slot: self.selected_slot as i32,
             inspector_open: self.inspector_open,
             live: self.live,
-            targets_visible: self.targets_visible,
             loading: self.loading,
             show_all_sliders: self.show_all_sliders,
             status: self.status.clone(),
@@ -1013,39 +971,6 @@ impl AppState {
             favorite_themes,
             favorite_wallpapers,
             favorite_pending: self.favorite_pending,
-            settings_ready: self.settings.is_some() && !self.settings_pending,
-            desktop_roles: self
-                .settings
-                .as_ref()
-                .map(|settings| settings.roles.clone())
-                .unwrap_or_default(),
-            custom_targets: self
-                .settings
-                .as_ref()
-                .map(|settings| settings.custom_targets.clone())
-                .unwrap_or_default(),
-            templates: self
-                .settings
-                .as_ref()
-                .map(|settings| {
-                    settings
-                        .templates
-                        .iter()
-                        .map(|(name, _)| name.clone())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            template_colors: self
-                .settings
-                .as_ref()
-                .map(|settings| {
-                    settings
-                        .templates
-                        .iter()
-                        .flat_map(|(_, colors)| colors.iter().cloned())
-                        .collect()
-                })
-                .unwrap_or_default(),
             image_favorite: self
                 .selected_image
                 .as_ref()
@@ -1158,7 +1083,6 @@ struct Snapshot {
     selected_slot: i32,
     inspector_open: bool,
     live: bool,
-    targets_visible: bool,
     loading: bool,
     show_all_sliders: bool,
     status: String,
@@ -1176,11 +1100,6 @@ struct Snapshot {
     favorite_themes: Vec<String>,
     favorite_wallpapers: Vec<String>,
     favorite_pending: bool,
-    settings_ready: bool,
-    desktop_roles: Vec<String>,
-    custom_targets: Vec<(String, bool)>,
-    templates: Vec<String>,
-    template_colors: Vec<String>,
     image_favorite: bool,
     wallhaven_items: Vec<String>,
     wall_images: Vec<Option<PreviewPixels>>,
@@ -1215,6 +1134,7 @@ struct ThemeCardSnapshot {
     subtitle: String,
     colors: Vec<Rgb>,
     favorite: bool,
+    deletable: bool,
 }
 
 pub fn spawn_coordinator(
@@ -1225,13 +1145,14 @@ pub fn spawn_coordinator(
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut state = AppState::new();
-        let mut pool = WorkerPool::new(action_tx.clone(), 2, Client::default());
-        let mut local_preview = WorkerPool::new(action_tx.clone(), 2, Client::default());
-        let mut wall_thumbnails = WorkerPool::new(
-            action_tx.clone(),
-            WALL_THUMB_WORKERS,
-            Client::with_timeout(5),
-        );
+        let cores = thread::available_parallelism().map_or(2, |n| n.get());
+        let (pool_workers, preview_workers, wall_workers) = worker_counts(cores);
+        let mut pool = WorkerPool::new(action_tx.clone(), pool_workers, Client::default());
+        let mut local_preview =
+            WorkerPool::new(action_tx.clone(), preview_workers, Client::default());
+        let mut wall_search = WorkerPool::new(action_tx.clone(), 1, Client::with_timeout(12));
+        let mut wall_thumbnails =
+            WorkerPool::new(action_tx.clone(), wall_workers, Client::with_timeout(5));
         let mut wall_download = WorkerPool::new(action_tx.clone(), 1, Client::with_timeout(25));
         let frame_pending = std::cell::Cell::new(false);
         let latest = std::cell::RefCell::new(None);
@@ -1243,7 +1164,6 @@ pub fn spawn_coordinator(
             }
         };
         let mut catalog_pending = pool.submit(state.task(Work::LoadCatalog));
-        pool.submit(state.task(Work::Settings(None)));
         publish(&ui, state.snapshot());
         let mut debounce_deadline: Option<Instant> = None;
         let mut live_deadline: Option<Instant> = None;
@@ -1252,7 +1172,7 @@ pub fn spawn_coordinator(
             let wait = debounce_deadline
                 .into_iter()
                 .chain(live_deadline.filter(|_| {
-                    !state.saving && !state.settings_pending && state.extract_task.is_none()
+                    !state.saving && state.extract_task.is_none()
                 }))
                 .min()
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()))
@@ -1347,6 +1267,7 @@ pub fn spawn_coordinator(
                     {
                         let job = state.task(Work::LoadTheme {
                             id: theme.id.clone(),
+                            path: theme.path.clone(),
                             own: theme.source == "Loom",
                             preset: false,
                         });
@@ -1392,14 +1313,13 @@ pub fn spawn_coordinator(
                         } else if !toggle && !state.loading {
                             let work = match favorite {
                                 Favorite::Theme(id) => {
-                                    let own = state.catalog.as_ref().is_some_and(|catalog| {
-                                        catalog
-                                            .themes
-                                            .iter()
-                                            .any(|t| t.id == id && t.source == "Loom")
+                                    let theme = state.catalog.as_ref().and_then(|catalog| {
+                                        catalog.themes.iter().find(|t| t.id == id)
                                     });
+                                    let own = theme.is_some_and(|t| t.source == "Loom");
                                     Work::LoadTheme {
                                         id,
+                                        path: theme.and_then(|t| t.path.clone()),
                                         own,
                                         preset: false,
                                     }
@@ -1418,48 +1338,11 @@ pub fn spawn_coordinator(
                         publish(&ui, state.snapshot());
                     }
                 }
-                Ok(Action::TemplateOverride(template, index, reset)) => {
-                    if !state.settings_pending && !state.saving {
-                        let color = if reset { None } else { state.selected_color() };
-                        let job = state.task(Work::Settings(Some(SettingsEdit::Template(
-                            template, index, color,
-                        ))));
-                        state.settings_pending = pool.submit(job);
-                        publish(&ui, state.snapshot());
-                    }
-                }
-                Ok(Action::DesktopColor(index, text, reset)) => {
-                    if !state.settings_pending && !state.saving {
-                        if let Some(&role) = apply::DESKTOP_ROLES.get(index) {
-                            let color = Rgb::from_hex(&text);
-                            if !reset && color.is_none() {
-                                state.status = "Escribe un color #RRGGBB válido".into();
-                            } else {
-                                let job = state.task(Work::Settings(Some(SettingsEdit::Role(
-                                    role,
-                                    if reset { None } else { color },
-                                    Box::new(state.palette.clone()),
-                                ))));
-                                state.settings_pending = pool.submit(job);
-                            }
-                        }
-                        publish(&ui, state.snapshot());
-                    }
-                }
-                Ok(Action::CustomTarget(name, enabled)) => {
-                    if !state.settings_pending && !state.saving {
-                        let job = state.task(Work::Settings(Some(SettingsEdit::CustomTarget(
-                            name, enabled,
-                        ))));
-                        state.settings_pending = pool.submit(job);
-                        publish(&ui, state.snapshot());
-                    }
-                }
                 Ok(Action::Ui(code)) => {
                     state.action_count = state.action_count.saturating_add(1);
                     last_action.store(code, Ordering::Release);
                     match code {
-                        10..=16 => {
+                        10..=15 => {
                             if code != 10 && state.wall_open.take().is_some() {
                                 wall_download.clear_pending();
                                 state.image_task = 0;
@@ -1474,19 +1357,15 @@ pub fn spawn_coordinator(
                             state.page = 0;
                             state.thumbnails_loaded = false;
                             state.view = code - 10;
-                            if state.view == 6 && !state.settings_pending && !state.saving {
-                                let job = state.task(Work::Settings(None));
-                                state.settings_pending = pool.submit(job);
-                            }
                             state.status.clear();
                             state.refresh_lists();
                             if state.view == 1
                                 && state.wall_page.is_none()
                                 && state.wall_error.is_empty()
                             {
-                                start_wall_search(&mut state, &mut pool, 1, true);
+                                start_wall_search(&mut state, &mut wall_search, 1, true);
                             } else if state.view == 1 {
-                                start_wall_thumbs(&mut state, &mut wall_thumbnails);
+                                start_wall_thumbs(&mut state, &mut wall_thumbnails, wall_workers);
                             }
                             if state.view == 3 && state.catalog.is_none() && !catalog_pending {
                                 state.loading = true;
@@ -1500,7 +1379,6 @@ pub fn spawn_coordinator(
                             }
                         }
                         1 => state.inspector_open = !state.inspector_open,
-                        700 => state.targets_visible = !state.targets_visible,
                         403 => {
                             if let Some((key, image)) = state.local_preview.take() {
                                 state.open_image(image, key);
@@ -1514,9 +1392,8 @@ pub fn spawn_coordinator(
                                 state.status.clear();
                             }
                         }
-                        701 | 704 | 707
+                        701 | 704
                             if !state.saving
-                                && !state.settings_pending
                                 && (code != 704 || !state.loading)
                                 && state.extract_task.is_none() =>
                         {
@@ -1529,11 +1406,7 @@ pub fn spawn_coordinator(
                                 state.base_palette.clone(),
                                 state.adjust_options(),
                                 state.overrides.clone(),
-                                if code == 707 {
-                                    Output::Borders
-                                } else {
-                                    Output::Apply(wallpaper)
-                                },
+                                Output::Apply(wallpaper),
                             ));
                             state.saving = pool.submit(job);
                             state.status = "Aplicando paleta con Aspire…".into();
@@ -1587,7 +1460,7 @@ pub fn spawn_coordinator(
                             state.inspector_open = true;
                         }
                         320 => state.view = 0,
-                        300 => start_wall_search(&mut state, &mut pool, 1, true),
+                        300 => start_wall_search(&mut state, &mut wall_search, 1, true),
                         301 | 302 => {
                             if let Some(page) = &state.wall_page {
                                 let current = page.meta.current_page;
@@ -1597,7 +1470,7 @@ pub fn spawn_coordinator(
                                     current + 1
                                 };
                                 if next > 0 && next <= page.meta.last_page {
-                                    start_wall_search(&mut state, &mut pool, next, false);
+                                    start_wall_search(&mut state, &mut wall_search, next, false);
                                 }
                             }
                         }
@@ -1653,7 +1526,7 @@ pub fn spawn_coordinator(
                             }
                             state.refresh_lists();
                         }
-                        400 | 401 | 505 | 807 | 827
+                        400 | 401 | 505 | 807
                             if !state.dialog_open && !state.loading && !state.saving =>
                         {
                             state.loading = true;
@@ -1662,7 +1535,6 @@ pub fn spawn_coordinator(
                                 400 => DialogKind::Folder,
                                 401 => DialogKind::Image,
                                 505 => DialogKind::Import,
-                                827 => DialogKind::ImportTarget,
                                 _ => DialogKind::Export,
                             };
                             let folder =
@@ -1677,6 +1549,24 @@ pub fn spawn_coordinator(
                         506..=508 => {
                             state.theme_source = (code - 506) as u8;
                             state.refresh_lists();
+                        }
+                        510..=521 if state.view == 3 && !state.loading && !state.saving => {
+                            let index = state.page * THEME_PAGE_SIZE + (code - 510) as usize;
+                            let slug = state
+                                .filtered_themes
+                                .get(index)
+                                .and_then(|i| state.catalog.as_ref()?.themes.get(*i))
+                                .filter(|theme| theme.source == "Loom")
+                                .map(|theme| theme.id.clone());
+                            if let Some(slug) = slug {
+                                let job = state.task(Work::DeleteTheme(slug.clone()));
+                                state.saving = pool.submit(job);
+                                state.status = if state.saving {
+                                    format!("Eliminando tema {slug}…")
+                                } else {
+                                    String::from("No se pudo iniciar la eliminación del tema")
+                                };
+                            }
                         }
                         503 | 504 if state.view == 2 || state.view == 3 => {
                             let total = if state.view == 2 {
@@ -1739,6 +1629,7 @@ pub fn spawn_coordinator(
                             }) {
                                 let job = state.task(Work::LoadTheme {
                                     id: theme.id.clone(),
+                                    path: theme.path.clone(),
                                     own: theme.source == "Loom",
                                     preset: true,
                                 });
@@ -1779,7 +1670,7 @@ pub fn spawn_coordinator(
                         }
                         800 if !catalog_pending => {
                             state.loading = true;
-                            state.status = String::from("Volviendo a consultar tinty…");
+                            state.status = String::from("Actualizando temas locales…");
                             let job = state.task(Work::LoadCatalog);
                             catalog_pending = pool.submit(job);
                         }
@@ -1805,18 +1696,6 @@ pub fn spawn_coordinator(
                         state.dialog_open = false;
                     }
                     match event {
-                        WorkerEvent::Settings(result, message) => {
-                            state.settings_pending = false;
-                            match result {
-                                Ok(settings) => {
-                                    state.settings = Some(settings);
-                                    if let Some(message) = message {
-                                        state.status = message.into();
-                                    }
-                                }
-                                Err(error) => state.status = error,
-                            }
-                        }
                         WorkerEvent::WallSearch(filters, result)
                             if state.wall_search == Some(task_id) =>
                         {
@@ -1836,7 +1715,7 @@ pub fn spawn_coordinator(
                                 }
                                 Err(error) => state.wall_error = error,
                             }
-                            start_wall_thumbs(&mut state, &mut wall_thumbnails);
+                            start_wall_thumbs(&mut state, &mut wall_thumbnails, wall_workers);
                         }
                         WorkerEvent::WallThumb(index, image)
                             if state.wall_thumbs.contains(&task_id) =>
@@ -1845,7 +1724,7 @@ pub fn spawn_coordinator(
                             if let Some(slot) = state.wall_images.get_mut(index) {
                                 *slot = image;
                             }
-                            start_wall_thumbs(&mut state, &mut wall_thumbnails);
+                            start_wall_thumbs(&mut state, &mut wall_thumbnails, wall_workers);
                         }
                         WorkerEvent::Catalog(Ok(catalog)) => {
                             state.thumbnail_task = 0;
@@ -1940,7 +1819,7 @@ pub fn spawn_coordinator(
                                 state.image_key = 0;
                                 state.view = 1;
                                 state.wall_error = error.clone();
-                                start_wall_thumbs(&mut state, &mut wall_thumbnails);
+                                start_wall_thumbs(&mut state, &mut wall_thumbnails, wall_workers);
                             }
                             state.loading = false;
                             state.status = format!("No se pudo abrir la imagen: {error}");
@@ -1969,12 +1848,6 @@ pub fn spawn_coordinator(
                             let job = state.task(Work::Import(path));
                             state.saving = pool.submit(job);
                             state.loading = false;
-                        }
-                        WorkerEvent::Dialog(DialogKind::ImportTarget, Ok(Some(path))) => {
-                            state.loading = false;
-                            let job =
-                                state.task(Work::Settings(Some(SettingsEdit::ImportTarget(path))));
-                            state.settings_pending = pool.submit(job);
                         }
                         WorkerEvent::Dialog(DialogKind::Export, Ok(Some(mut path))) => {
                             if path.extension().is_none() {
@@ -2078,6 +1951,26 @@ pub fn spawn_coordinator(
                                 Err(error) => error,
                             };
                         }
+                        WorkerEvent::DeletedTheme(slug, result) => {
+                            state.saving = false;
+                            match result {
+                                Ok(()) => {
+                                    let job = state.task(Work::LoadCatalog);
+                                    catalog_pending = pool.submit(job);
+                                    state.loading = catalog_pending;
+                                    state.status = if catalog_pending {
+                                        format!("Tema eliminado: {slug}")
+                                    } else {
+                                        String::from(
+                                            "Tema eliminado, pero no se pudo actualizar la lista",
+                                        )
+                                    };
+                                }
+                                Err(error) => {
+                                    state.status = format!("No se pudo eliminar tema: {error}");
+                                }
+                            }
+                        }
                         WorkerEvent::Exported(result) => {
                             state.saving = false;
                             state.status = match result {
@@ -2134,7 +2027,6 @@ pub fn spawn_coordinator(
                 }
             }
             if !state.saving
-                && !state.settings_pending
                 && state.extract_task.is_none()
                 && live_deadline.is_some_and(|d| Instant::now() >= d)
             {
@@ -2150,6 +2042,7 @@ pub fn spawn_coordinator(
         }
         wall_thumbnails.shutdown();
         wall_download.shutdown();
+        wall_search.shutdown();
         local_preview.shutdown();
         pool.shutdown();
     })
@@ -2175,7 +2068,6 @@ fn render_snapshot(ui: &slint::Weak<MainWindow>, snapshot: Snapshot, action_tx: 
                 ui.set_slider_value(snapshot.sliders.first().copied().unwrap_or_default());
                 ui.set_inspector_open(snapshot.inspector_open);
                 ui.set_live_enabled(snapshot.live);
-                ui.set_targets_visible(snapshot.targets_visible);
                 ui.set_loading(snapshot.loading);
                 ui.set_page(snapshot.page);
                 ui.set_pages(snapshot.pages);
@@ -2187,27 +2079,6 @@ fn render_snapshot(ui: &slint::Weak<MainWindow>, snapshot: Snapshot, action_tx: 
                 ui.set_saving(snapshot.saving);
                 ui.set_favorite_pending(snapshot.favorite_pending);
                 ui.set_image_favorite(snapshot.image_favorite);
-                ui.set_settings_ready(snapshot.settings_ready);
-                update_strings(ui.get_desktop_roles(), snapshot.desktop_roles, |m| {
-                    ui.set_desktop_roles(m)
-                });
-                let targets = snapshot
-                    .custom_targets
-                    .into_iter()
-                    .map(|(name, enabled)| crate::CustomTargetData {
-                        name: name.into(),
-                        enabled,
-                    })
-                    .collect();
-                update_model(ui.get_custom_targets(), targets, |m| {
-                    ui.set_custom_targets(m)
-                });
-                update_strings(ui.get_templates(), snapshot.templates, |m| {
-                    ui.set_templates(m)
-                });
-                update_strings(ui.get_template_colors(), snapshot.template_colors, |m| {
-                    ui.set_template_colors(m)
-                });
                 update_strings(ui.get_slot_names(), snapshot.slot_names, |m| {
                     ui.set_slot_names(m)
                 });
@@ -2382,6 +2253,7 @@ fn update_cards(
                 subtitle: card.subtitle.into(),
                 colors,
                 favorite: card.favorite,
+                deletable: card.deletable,
             }
         })
         .collect();
@@ -2579,11 +2451,11 @@ fn start_wall_search(state: &mut AppState, pool: &mut WorkerPool, page: u32, new
     let _ = pool.submit(job);
 }
 
-fn start_wall_thumbs(state: &mut AppState, pool: &mut WorkerPool) {
+fn start_wall_thumbs(state: &mut AppState, pool: &mut WorkerPool, workers: usize) {
     if state.wall_search.is_some() || state.view != 1 {
         return;
     }
-    while state.wall_thumbs.len() < WALL_THUMB_WORKERS
+    while state.wall_thumbs.len() < workers
         && state.wall_next_thumb < state.wall_images.len()
     {
         let index = state.wall_next_thumb;
@@ -2609,12 +2481,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn image_worker_pools_scale_down_for_low_core_counts() {
+        assert_eq!(worker_counts(1), (1, 1, 1));
+        assert_eq!(worker_counts(2), (1, 1, 1));
+        assert_eq!(worker_counts(4), (1, 1, 2));
+        assert_eq!(worker_counts(8), (1, 1, 4));
+    }
+
+    #[test]
     fn local_pages_have_28_images_and_themes_keep_a_separate_source_filter() {
         let mut state = AppState::new();
         let own = catalog::from_scheme(seed_palette(), "Loom");
-        let tinty = catalog::from_scheme(seed_palette(), "tinty");
+        let local = catalog::from_scheme(seed_palette(), "Aspire");
         state.catalog = Some(Catalog {
-            themes: vec![own, tinty],
+            themes: vec![own, local],
             presets: vec![],
             local_paths: (0..30)
                 .map(|n| PathBuf::from(format!("{n:02}.png")))
@@ -2631,10 +2511,16 @@ mod tests {
         state.page = 1;
         assert_eq!(state.snapshot().local_items, ["28.png", "29.png"]);
         state.view = 3;
+        state.theme_source = 0;
+        state.refresh_lists();
+        let cards = state.snapshot().theme_cards;
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards.iter().filter(|card| card.deletable).count(), 1);
         state.theme_source = 2;
         state.refresh_lists();
         assert_eq!(state.snapshot().theme_cards.len(), 1);
         assert!(state.snapshot().theme_cards[0].subtitle.ends_with("Loom"));
+        assert!(state.snapshot().theme_cards[0].deletable);
     }
 
     #[test]

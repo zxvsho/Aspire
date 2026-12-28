@@ -70,9 +70,8 @@ pub enum SKind {
     EditBar,
     /// Cuadrícula bajo los widgets mientras se colocan (widgets.rs).
     EditGrid,
-    /// Cortina para compartir pantalla e indicador de contenido oculto (curtain.rs).
-    Curtain,
-    CurtainBadge,
+    /// Fotograma anterior mientras la nueva paleta se propaga (theme_wave.rs).
+    ThemeWave,
     Dock,
     DockEdge,
 }
@@ -137,6 +136,8 @@ pub enum Msg {
     Wm(serde_json::Value),
     /// logind indica que el sistema va a suspenderse (sleep.rs).
     PrepareSleep,
+    /// logind confirmó el estado del inhibidor de inactividad.
+    Caffeine(bool),
     Ipc(String),
     Audio(audio::AudioState),
     Viz(Vec<f32>),
@@ -148,6 +149,8 @@ pub enum Msg {
     Tray(dbus::TrayEv),
     TrayMenu(String, Vec<menu::MItem>),
     Net(net::NetState),
+    /// QR temporal con el acceso a la red activa; el passphrase no se conserva como texto.
+    WifiQr(Result<crate::gfx::Img, String>),
     Bt(net::BtState),
     /// Indicadores de privacidad: procesos que usan el micrófono o la cámara, o reciben la pantalla compartida.
     Mic(Vec<String>),
@@ -175,6 +178,8 @@ pub enum Msg {
     Art(String, Option<crate::gfx::Img>),
     /// Texto de la canción encontrado (o no) para la pista Lyrics.key.
     Lyrics(crate::lyrics::Lyrics),
+    /// Color elegido por dropper.rs (None indica cancelación).
+    Picked(Result<Option<[u8; 3]>, String>),
     /// Respuesta de Open-Meteo (weather.rs).
     Weather(crate::weather::Weather),
     /// Copias de seguridad: lista y resultado de la última operación.
@@ -192,10 +197,12 @@ pub enum Msg {
     Sets(Box<crate::iconsets::Sets>),
     /// Resultado de instalar un conjunto propio (nombres); None significa que se canceló la selección.
     SetAdded(Option<Result<Vec<String>, String>>),
-    /// Fotogramas de la cortina listos: número de activación e imágenes por monitor.
-    Curtain(u64, HashMap<String, crate::gfx::Img>),
-    /// Fondo preparado (wall.rs): número de tarea y primer fotograma/acento.
-    Wall(u64, Result<crate::wall::Prepared, String>),
+    /// Instalación de fuentes propias seleccionadas en Ajustes → Fuentes.
+    FontFiles(Result<String, String>),
+    /// Fondo global y overrides preparados por salida (wall.rs).
+    Wall(u64, Result<crate::wall::Prepared, String>, Vec<(String, Result<crate::wall::Prepared, String>)>),
+    /// Fotogramas capturados antes de una recoloración para `themeWave`.
+    ThemeWave(u64, HashMap<String, crate::gfx::Img>),
     /// Fotograma siguiente de un fondo animado propio (número de generación, imagen).
     WallFrame(u64, crate::gfx::Img),
     /// Carpeta del selector de fondos leída (walls.rs): número de apertura, carpeta, imágenes y cantidad por encima de MAX.
@@ -218,9 +225,11 @@ pub enum Msg {
 
 pub struct Res {
     pub fonts: Fonts,
+    pub lock_fonts: Fonts,
     pub icons: Icons,
     /// Familia usada para crear fonts (fontShell).
     pub font: String,
+    pub lock_font: String,
     /// Tema usado para crear icons (iconTheme; «auto» ya se resolvió al tema del sistema).
     pub iset: String,
 }
@@ -245,10 +254,12 @@ pub struct State {
     pub bar_hidden: bool,
     pub launcher: launcher::LState,
     pub power_cur: usize,
+    pub caffeine: bool,
     pub app_icon_id: String,
     pub app_icon_field: Field,
     pub app_icon_note: String,
     pub stab: &'static str,
+    pub settings_query: Field,
     /// Desplazamiento del contenido de Ajustes: cantidad y pestaña correspondiente.
     pub sscroll: (i32, &'static str),
     /// Altura del contenido de la pestaña abierta y de la lista de pestañas desde el fotograma anterior.
@@ -259,6 +270,12 @@ pub struct State {
     pub yaml_field: Field,
     pub yaml_name_field: Field,
     pub field_focus: Option<&'static str>,
+    /// Familia de fuente que se está buscando desde Ajustes → Fuentes o Terminal.
+    pub font_target: Option<&'static str>,
+    pub font_query: Field,
+    /// Fuentes de muestra visibles, en caché para que repintar no vuelva a consultar Fontconfig.
+    pub font_previews: std::cell::RefCell<HashMap<String, crate::font::Fonts>>,
+    pub font_files_note: String,
     pub prof: crate::profile::Prof,
     pub disp: crate::displays::Disp,
     /// Pestaña «Compositor» (mangotab.rs): diseños leídos de tag.toml y borrador de regla.
@@ -272,8 +289,6 @@ pub struct State {
     /// Vista de ejemplo en la pestaña Animaciones: grupo y hora de inicio (animtab.rs).
     pub anim_demo: Option<(u8, std::time::Instant)>,
     pub osd: Option<(&'static str, Instant)>,
-    /// La cortina de pantalla compartida está desplegada.
-    pub curtain: Option<crate::curtain::Curtain>,
     /// Indicadores de privacidad (privacy.rs): procesos que usan el micrófono o la cámara y flujos de PipeWire consultados
     /// para saber quién recibe la pantalla compartida.
     pub mic: Vec<String>,
@@ -290,7 +305,7 @@ pub struct State {
     pub media: media::MediaState,
     pub players: Vec<media::MediaState>,
     pub media_pick: String,
-    pub art: HashMap<String, Option<std::rc::Rc<crate::gfx::Img>>>,
+    pub art: HashMap<String, Option<std::rc::Rc<aspire_px::photo::Photo>>>,
     /// Letra de la pista actual (#13); solo se busca cuando el popup la muestra.
     pub lyrics: crate::lyrics::Lyrics,
     /// Clima (weather.rs): última respuesta, estado y hora de la consulta y campo de ciudad.
@@ -314,12 +329,18 @@ pub struct State {
     pub theme_note: String,
     pub yaml_theme_note: String,
     pub viz: Vec<f32>,
+    pub viz_peaks: Vec<f32>,
+    pub viz_bass: f32,
+    pub viz_beat: f32,
     /// Posición a la que se arrastra la barra de progreso (fracción de la pista); busca al soltarla.
     pub seek: Option<f32>,
     pub net: net::NetState,
     pub bt: net::BtState,
     pub wifi_pass: Field,
     pub wifi_target: String,
+    pub wifi_qr: Option<std::rc::Rc<crate::gfx::Img>>,
+    pub wifi_qr_note: String,
+    pub wifi_qr_busy: bool,
     /// Avisos de batería baja ya enviados: 1 al 10 %, 2 al 5 %; se reinicia al cargar.
     pub bat_warn: u8,
     pub tray: Vec<dbus::TrayItem>,
@@ -331,10 +352,17 @@ pub struct State {
     pub cal_month: i32,
     pub blink: bool,
     pub wall: Option<std::rc::Rc<crate::gfx::Img>>,
-    /// fondo animado propio (GIF/vídeo): el hilo de animación manda fotogramas por WallFrame
-    pub wall_anim: bool,
+    /// Imágenes con override por salida; si falta una, se dibuja `wall` como fondo compartido.
+    pub wall_by_output: HashMap<String, std::rc::Rc<crate::gfx::Img>>,
+    /// Sujetos transparentes opcionales para dibujarlos sobre el reloj de bloqueo.
+    pub wall_subject: Option<std::rc::Rc<crate::gfx::Img>>,
+    pub wall_subject_by_output: HashMap<String, std::rc::Rc<crate::gfx::Img>>,
     /// copia a resolución de preview (wall_ready): la copia aparcada de 128 px se ve borrosa al ampliarla
     pub wall_pv: Option<std::rc::Rc<crate::gfx::Img>>,
+    /// copias de preview por monitor: `wall_by_output` se reduce al aparcar el fondo.
+    pub wall_pv_by_output: HashMap<String, std::rc::Rc<crate::gfx::Img>>,
+    /// fondo animado propio (GIF/vídeo): el hilo de animación manda fotogramas por WallFrame
+    pub wall_anim: bool,
     /// Error de la última decodificación; conserva el fondo anterior en pantalla.
     pub wall_error: Option<String>,
     /// wall contiene una copia reducida (wall_park); el compositor ya tiene la imagen completa.
@@ -343,6 +371,9 @@ pub struct State {
     pub started: Instant,
     pub rss: f32,
     pub wall_field: Field,
+    /// Monitor elegido en Ajustes → Fondos y destino de la próxima selección del selector.
+    pub wall_output: String,
+    pub wall_pick_output: Option<String>,
     pub keys: crate::keys::KeysUi,
     pub game: crate::games::GameMode,
     /// Funciones disponibles para juegos (se comprueban al abrir la pestaña «Juegos»).
@@ -426,6 +457,7 @@ pub struct App {
     pub(crate) shed_at: Option<Instant>,
     /// El hilo de suspensión espera aquí la señal de «bloqueado» para permitir suspender el sistema (sleep.rs).
     pub(crate) sleep_ack: Option<std::sync::mpsc::Sender<()>>,
+    pub(crate) caffeine_tx: std::sync::mpsc::Sender<bool>,
     pub(crate) lock_state: SessionLockState,
     pub lock: Option<SessionLock>,
     pub lock_surfs: Vec<LockSurf>,
@@ -462,12 +494,15 @@ pub struct App {
     pub wall_key: String,
     pub wall_job: u64,
     /// Generación de animación viva: el hilo de streaming sale cuando no coincide.
-    pub wall_anim: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) wall_anim: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Hora de llegada de la última imagen; se usa para programar una actualización pendiente (wall_need).
     pub wall_at: Instant,
     pub wall_reload: bool,
-    /// Número de la última activación de la cortina; descarta fotogramas tardíos de una activación anterior.
-    pub curtain_wanted: u64,
+    /// Fotogramas anteriores retenidos durante la transición de tema.
+    pub(crate) theme_wave: Option<crate::theme_wave::Wave>,
+    pub(crate) theme_wave_seq: u64,
+    /// Imágenes y mapa de bordes retenidos durante la transición del fondo.
+    pub(crate) wall_outline: Option<crate::wall_outline::Transition>,
     pub quit: bool,
     /// Salir y reiniciarse desde la misma ruta; después de una actualización se ejecutará el binario nuevo.
     pub restart: bool,
@@ -506,18 +541,24 @@ impl State {
             bar_hidden: false,
             launcher: launcher::LState::default(),
             power_cur: crate::power::DEFAULT_SELECTION,
+            caffeine: false,
             app_icon_id,
             app_icon_field,
             app_icon_note: String::new(),
             stab: last_settings_tab,
-            sscroll: (0, ""),
+            settings_query: Field::default(),
+            sscroll: (set.last_settings_scroll, last_settings_tab),
             sscroll_h: Default::default(),
-            stab_scroll: 0,
+            stab_scroll: set.last_settings_scroll,
             stab_h: Default::default(),
             hex: Field::default(),
             yaml_field: Field::default(),
             yaml_name_field: Field::default(),
             field_focus: None,
+            font_target: None,
+            font_query: Field::default(),
+            font_previews: std::cell::RefCell::new(HashMap::new()),
+            font_files_note: String::new(),
             prof: Default::default(),
             disp: Default::default(),
             comp: Default::default(),
@@ -528,7 +569,6 @@ impl State {
             notifs: notif::Notifs::default(),
             anim_demo: None,
             osd: None,
-            curtain: None,
             mic: vec![],
             bright: None,
             ddc: Default::default(),
@@ -557,11 +597,17 @@ impl State {
             theme_note: String::new(),
             yaml_theme_note: String::new(),
             viz: vec![],
+            viz_peaks: vec![],
+            viz_bass: 0.0,
+            viz_beat: 0.0,
             seek: None,
             net: net::NetState::default(),
             bt: net::BtState::default(),
             wifi_pass: Field::default(),
             wifi_target: String::new(),
+            wifi_qr: None,
+            wifi_qr_note: String::new(),
+            wifi_qr_busy: false,
             bat_warn: 0,
             tray: vec![],
             locked: false,
@@ -572,14 +618,20 @@ impl State {
             cal_month: 0,
             blink: true,
             wall: None,
-            wall_anim: false,
+            wall_by_output: HashMap::new(),
+            wall_subject: None,
+            wall_subject_by_output: HashMap::new(),
             wall_pv: None,
+            wall_pv_by_output: HashMap::new(),
+            wall_anim: false,
             wall_error: None,
             wall_parked: false,
             wall_stamp: 0,
             started: Instant::now(),
             rss: 0.0,
             wall_field: Field::default(),
+            wall_output: String::new(),
+            wall_pick_output: None,
             keys: Default::default(),
             game: Default::default(),
             game_probe: Default::default(),
@@ -663,14 +715,17 @@ pub fn run() {
     let frac_mgr: Option<frac_mgr::WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
 
     let set = Settings::load();
+    crate::audio::viz_options(set.media_viz_sensitivity, set.media_viz_smooth);
     crate::i18n::set(&set.lang);
     crate::proc::set_defaults(&set.default_terminal, &set.default_files);
     crate::proc::set_default_editor(&set.default_editor);
     let iset = icon_set(&set.icon_theme);
     let mut icons = Icons::new(&iset);
-    icons.set_style(Theme::new(set.accent_rgb(), set.tint, set.glass, set.lift, set.inner, set.light).icon_ramp(), set.icon_pixel, set.icon_tint);
+    let look = aspire_px::look::Look::from_json(&set.style_value(), Some(set.light));
+    icons.set_style(look.icon_style, set.icon_pixel);
     let set_saved = set.to_json();
     let set_font = set.font_family();
+    let lock_font = set.lock_font_family();
 
     let wm = Wm::new();
 
@@ -697,6 +752,7 @@ pub fn run() {
         scratch: vec![],
         shed_at: Some(Instant::now() + Duration::from_secs(30)),
         sleep_ack: None,
+        caffeine_tx: crate::caffeine::spawn(tx.clone()),
         lock_state: SessionLockState::new(&globals, &qh),
         lock: None,
         lock_surfs: vec![],
@@ -713,7 +769,7 @@ pub fn run() {
         last_click: None,
         kb_surf: None,
         mods: Modifiers::default(),
-        res: Res { fonts: Fonts::with(&set_font), icons, font: set_font, iset },
+        res: Res { fonts: Fonts::with(&set_font), lock_fonts: Fonts::with(&lock_font), icons, font: set_font, lock_font, iset },
         st,
         set_saved,
         set_seen: Settings::default(),
@@ -731,7 +787,9 @@ pub fn run() {
         wall_anim: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         wall_at: Instant::now(),
         wall_reload: false,
-        curtain_wanted: 0,
+        theme_wave: None,
+        theme_wave_seq: 0,
+        wall_outline: None,
         quit: false,
         restart: false,
         tray_anchor: None,
@@ -873,8 +931,6 @@ impl App {
 
     #[allow(clippy::too_many_arguments)]
     pub fn mk(&mut self, kind: SKind, output: &str, layer: Layer, ns: &str, anchor: Anchor, size: (i32, i32), margin: (i32, i32, i32, i32), excl: i32, kb: KeyboardInteractivity) -> u32 {
-        // Si la cortina está desplegada, coloca la nueva superficie encima; véase curtain_raise.
-        let over_curtain = layer == Layer::Overlay && !matches!(kind, SKind::Curtain | SKind::CurtainBadge) && self.st.curtain.is_some();
         let surface = self.compositor.create_surface(&self.qh);
         let out = self.output_obj(output);
         // Si se solicitó una pantalla concreta que ya no existe, no pases None: el compositor podría colocar la superficie
@@ -926,9 +982,6 @@ impl App {
                 wl_out: out,
             },
         );
-        if over_curtain {
-            self.curtain_raise();
-        }
         id
     }
 
@@ -1087,8 +1140,6 @@ impl App {
                 if let Some(s) = self.surfs.get_mut(&id) {
                     s.input = Some(vec![]);
                 }
-                // Coloca también la cortina sobre el fondo, si está desplegada.
-                self.curtain_show();
             }
         }
         self.sync_bar_outputs();

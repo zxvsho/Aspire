@@ -76,6 +76,9 @@ fn expand_user(cx: &Cx, s: &str) -> PathBuf {
     if s == "~" {
         return cx.home.clone();
     }
+    if let Some(r) = s.strip_prefix("~/.config/") {
+        return cx.cfg.join(r);
+    }
     if let Some(r) = s.strip_prefix("~/") {
         return cx.home.join(r);
     }
@@ -216,7 +219,9 @@ fn one(cx: &Cx, f: &Path, name: &str, cols: &HashMap<String, String>, sums: &mut
     };
     row.insert("output".into(), cx.tilde(&out).into());
     // выключен в настройках → цвет → программы: не пишется, файл на месте
-    if cx.st.get("templatesOff").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(name))) {
+    if cx.st.get("templatesOff").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(name)))
+        && !(name == "zed" && cx.on("zed"))
+    {
         mark(&mut row, "off");
         return row;
     }

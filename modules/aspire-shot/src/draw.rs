@@ -286,6 +286,10 @@ pub(crate) fn loupe(ui: &mut Ui, img: &Img, px: i32, py: i32, w: i32, h: i32) {
 
 pub(crate) fn top_bar(ui: &mut Ui, sn: &Snap, w: i32) {
     let t = ui.t;
+    // lanzado por atajo directo: sin botones de modo, van directo al área/ventana/pantalla
+    if sn.direct_mode {
+        return;
+    }
     let modes = [(Mode::Area, "область", "crop_", "m:area"), (Mode::Window, "окно", "window", "m:window"), (Mode::Screen, "экран", "screen", "m:screen")];
     let bw = 112;
     let tw = bw * 3 + 8 * 2 + 16 + 44;

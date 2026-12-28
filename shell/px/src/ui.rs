@@ -84,18 +84,28 @@ impl Field {
         true
     }
     fn byte(&self, ci: usize) -> usize {
-        self.text.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(self.text.len())
+        self.text
+            .char_indices()
+            .nth(ci)
+            .map(|(b, _)| b)
+            .unwrap_or(self.text.len())
     }
     pub fn insert(&mut self, s: &str) {
         self.take_sel();
         let b = self.byte(self.cur);
-        let add_bytes: usize = s.chars().filter(|c| !c.is_control()).map(char::len_utf8).sum();
+        let add_bytes: usize = s
+            .chars()
+            .filter(|c| !c.is_control())
+            .map(char::len_utf8)
+            .sum();
         if add_bytes == 0 {
             return;
         }
         // Al ampliar el búfer, borra la asignación anterior para que no queden prefijos de contraseña en el heap.
         if self.text.len() + add_bytes > self.text.capacity() {
-            let new_cap = (self.text.len() + add_bytes).max(self.text.capacity().saturating_mul(2)).max(64);
+            let new_cap = (self.text.len() + add_bytes)
+                .max(self.text.capacity().saturating_mul(2))
+                .max(64);
             let mut next = String::with_capacity(new_cap);
             next.push_str(&self.text[..b]);
             for c in s.chars().filter(|c| !c.is_control()) {
@@ -267,7 +277,11 @@ impl Field {
 }
 
 fn shown_field_text(f: &Field, masked: bool) -> String {
-    if masked { "•".repeat(f.text.chars().count()) } else { f.text.clone() }
+    if masked {
+        "•".repeat(f.text.chars().count())
+    } else {
+        f.text.clone()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -277,6 +291,7 @@ struct FieldOptions {
     blink: bool,
     caret: bool,
     caret_width: i32,
+    bordered: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -357,7 +372,16 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
     /// Botón biselado (Button de px.rs): borde claro arriba a la izquierda, oscuro abajo a la derecha y sombra sólida;
     /// al pulsarlo, se desplaza un píxel hacia dentro.
     #[allow(clippy::too_many_arguments)]
-    pub fn button(&mut self, r: R, text: &str, icon: &str, tone: Tone, selected: bool, enabled: bool, act: A) -> bool {
+    pub fn button(
+        &mut self,
+        r: R,
+        text: &str,
+        icon: &str,
+        tone: Tone,
+        selected: bool,
+        enabled: bool,
+        act: A,
+    ) -> bool {
         let t = self.t;
         let hov = enabled && self.hover(r);
         let down = hov && self.down;
@@ -369,7 +393,7 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
             Tone::Plain => t.surface,
         };
         if selected {
-            base = t.blood;
+            base = t.selected_fill_on(t.surface);
         }
         if !enabled {
             base = base.lerp(t.surface, 0.7);
@@ -382,9 +406,15 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
             base.lerp(t.surface_hi, h)
         };
         // Usa texto claro sobre un acento oscuro (opciones seleccionadas o peligrosas) en ambos temas.
-        let on_deep = if crate::theme::lightness(fill) > 0.6 { crate::gfx::C::hex(0x0b0909) } else { crate::theme::WHITE };
+        let on_deep = if crate::theme::lightness(fill) > 0.6 {
+            crate::gfx::C::hex(0x0b0909)
+        } else {
+            crate::theme::WHITE
+        };
         let fg = if !enabled {
             t.text_faint
+        } else if selected {
+            t.selected_foreground(fill)
         } else if tone == Tone::Ghost && !selected {
             t.text_dim.lerp(t.text_hi, h)
         } else if tone == Tone::Plain && !selected {
@@ -397,15 +427,30 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         let d = if down { 1 } else { 0 };
         if tone != Tone::Ghost || selected || hov {
             let solid = tone != Tone::Ghost || selected;
-            let outline = if tone == Tone::Plain && !selected { t.border.lerp(t.red, h) } else { CLEAR };
-            let st = BoxStyle::new(fill, outline).shadow(if solid { 2 } else { 0 }).bevel(solid).pressed(down);
+            let outline = if tone == Tone::Plain && !selected {
+                t.border.lerp(t.red, h)
+            } else {
+                CLEAR
+            };
+            let st = BoxStyle::new(fill, outline)
+                .shadow(if solid { 2 } else { 0 })
+                .bevel(solid)
+                .pressed(down);
             self.cv.pxbox(R::new(r.x + d, r.y + d, r.w, r.h), &st);
         }
         // Centra el contenido.
         let face = font::PX;
-        let tw = if text.is_empty() { 0 } else { self.w(face, text) };
+        let tw = if text.is_empty() {
+            0
+        } else {
+            self.w(face, text)
+        };
         // Un texto largo (por ejemplo, en otro idioma) tiene prioridad sobre el icono y puede ocupar su espacio.
-        let iw = if icon.is_empty() || (tw > 0 && tw + 21 + 8 > r.w) { 0 } else { 14 };
+        let iw = if icon.is_empty() || (tw > 0 && tw + 21 + 8 > r.w) {
+            0
+        } else {
+            14
+        };
         let gap = if tw > 0 && iw > 0 { 7 } else { 0 };
         let total = tw + iw + gap;
         let mut x = (r.x + (r.w - total) / 2).max(r.x + 4) + d;
@@ -433,13 +478,27 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         let t = self.t;
         let hov = self.hover(r);
         let b = R::new(r.x, r.y + 4, 16, 16);
-        self.cv.pxbox(b, &BoxStyle::new(t.code_bg, if hov { t.red } else { t.border }));
+        self.cv.pxbox(
+            b,
+            &BoxStyle::new(t.code_bg, if hov { t.red } else { t.border }),
+        );
         if on {
-            self.cv.fill(R::new(b.x + 4, b.y + 4, 8, 8), t.active_indicator());
+            self.cv
+                .fill(R::new(b.x + 4, b.y + 4, 8, 8), t.active_indicator());
         }
-        self.text_in(font::PX, R::new(r.x + 26, r.y + 2, r.w - 26, 20), text, if hov { t.text_hi } else { t.text });
+        self.text_in(
+            font::PX,
+            R::new(r.x + 26, r.y + 2, r.w - 26, 20),
+            text,
+            if hov { t.text_hi } else { t.text },
+        );
         if !hint.is_empty() {
-            self.text_in(font::PX, R::new(r.x + 26, r.y + 22, r.w - 26, 16), hint, t.text_faint);
+            self.text_in(
+                font::PX,
+                R::new(r.x + 26, r.y + 22, r.w - 26, 16),
+                hint,
+                t.text_faint,
+            );
         }
         self.zone(r, act, Cur::Pointer);
     }
@@ -452,29 +511,164 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         self.text_right(font::PX, R::new(r.x, r.y, r.w, 20), vtext, t.red);
         let g = R::new(r.x, r.y + 24, r.w, 12);
         let hov = self.hover(R::new(r.x, r.y + 18, r.w, 22));
-        self.cv.gauge(g, segments, v, if hov { t.ember } else { t.red }, if hov { t.surface_hi } else { t.surface.lerp(t.border, 0.3) }, 2);
+        self.cv.gauge(
+            g,
+            segments,
+            v,
+            if hov { t.ember } else { t.red },
+            if hov {
+                t.surface_hi
+            } else {
+                t.surface.lerp(t.border, 0.3)
+            },
+            2,
+        );
         self.zone(R::new(r.x, r.y + 18, r.w, 22), act, Cur::Pointer);
     }
 
-    /// Campo de entrada oscuro con borde; al enfocarlo, usa el acento y un cursor en forma de bloque.
-    pub fn field(&mut self, r: R, f: &Field, placeholder: &str, focused: bool, masked: bool, act: A) {
-        self.field_inner(r, f, placeholder, act, FieldOptions { focused, masked, blink: true, caret: true, caret_width: 8 });
+    /// Campo de entrada oscuro con borde; al enfocarlo, usa el acento y un cursor vertical fino.
+    pub fn field(
+        &mut self,
+        r: R,
+        f: &Field,
+        placeholder: &str,
+        focused: bool,
+        masked: bool,
+        act: A,
+    ) {
+        let bg = self.t.code_bg;
+        self.field_inner(
+            r,
+            f,
+            placeholder,
+            act,
+            bg,
+            FieldOptions {
+                focused,
+                masked,
+                blink: true,
+                caret: true,
+                caret_width: 2,
+                bordered: true,
+            },
+        );
     }
 
     /// Campo para la pantalla de bloqueo: conserva el parpadeo con un cursor vertical fino.
-    pub fn field_thin_caret(&mut self, r: R, f: &Field, placeholder: &str, focused: bool, masked: bool, act: A) {
-        self.field_inner(r, f, placeholder, act, FieldOptions { focused, masked, blink: true, caret: true, caret_width: 2 });
+    pub fn field_thin_caret(
+        &mut self,
+        r: R,
+        f: &Field,
+        placeholder: &str,
+        focused: bool,
+        masked: bool,
+        act: A,
+    ) {
+        let bg = self.t.code_bg;
+        self.field_inner(
+            r,
+            f,
+            placeholder,
+            act,
+            bg,
+            FieldOptions {
+                focused,
+                masked,
+                blink: true,
+                caret: true,
+                caret_width: 2,
+                bordered: true,
+            },
+        );
     }
 
     /// Campo sin cursor, ni parpadeante ni fijo (búsqueda del lanzador y del portapapeles).
-    pub fn field_plain(&mut self, r: R, f: &Field, placeholder: &str, focused: bool, masked: bool, act: A) {
-        self.field_inner(r, f, placeholder, act, FieldOptions { focused, masked, blink: false, caret: false, caret_width: 0 });
+    pub fn field_plain(
+        &mut self,
+        r: R,
+        f: &Field,
+        placeholder: &str,
+        focused: bool,
+        masked: bool,
+        act: A,
+    ) {
+        let bg = self.t.code_bg;
+        self.field_inner(
+            r,
+            f,
+            placeholder,
+            act,
+            bg,
+            FieldOptions {
+                focused,
+                masked,
+                blink: false,
+                caret: false,
+                caret_width: 0,
+                bordered: true,
+            },
+        );
     }
 
-    fn field_inner(&mut self, r: R, f: &Field, placeholder: &str, act: A, options: FieldOptions) {
-        let FieldOptions { focused, masked, blink, caret, caret_width } = options;
+    /// Campo de búsqueda sin cursor, con una superficie más suave que el fondo de código.
+    pub fn field_plain_surface(
+        &mut self,
+        r: R,
+        f: &Field,
+        placeholder: &str,
+        focused: bool,
+        masked: bool,
+        act: A,
+    ) {
+        let bg = self.t.surface;
         let t = self.t;
-        self.cv.pxbox(r, &BoxStyle::new(t.code_bg, if focused { t.red } else { t.border }));
+        self.cv.pxbox(
+            R::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2),
+            &BoxStyle::new(bg, if focused { t.red } else { t.border }),
+        );
+        self.field_inner(
+            r,
+            f,
+            placeholder,
+            act,
+            bg,
+            FieldOptions {
+                focused,
+                masked,
+                blink: false,
+                caret: false,
+                caret_width: 0,
+                bordered: false,
+            },
+        );
+    }
+
+    fn field_inner(
+        &mut self,
+        r: R,
+        f: &Field,
+        placeholder: &str,
+        act: A,
+        bg: C,
+        options: FieldOptions,
+    ) {
+        let FieldOptions {
+            focused,
+            masked,
+            blink,
+            caret,
+            caret_width,
+            bordered,
+        } = options;
+        let t = self.t;
+        if bordered {
+            self.cv.pxbox(
+                r,
+                &BoxStyle::new(bg, if focused { t.red } else { t.border }),
+            );
+        } else {
+            self.cv.fill(r, bg);
+        }
         let inner = R::new(r.x + 10, r.y, r.w - 20, r.h);
         let face = font::PX;
         let shown = shown_field_text(f, masked);
@@ -487,22 +681,42 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
         if shown.is_empty() {
             // Si el campo está enfocado, desplaza la sugerencia para que el cursor no cubra su primera letra.
             let off = if focused && caret { 12 } else { 0 };
-            self.text_in(face, R::new(inner.x + off, inner.y, inner.w - off, inner.h), placeholder, t.text_faint);
+            self.text_in(
+                face,
+                R::new(inner.x + off, inner.y, inner.w - off, inner.h),
+                placeholder,
+                t.text_faint,
+            );
         } else {
             let y = inner.y + (inner.h - self.f.line(face)) / 2;
-            self.cv.text(self.f, face, inner.x - shift, y, &shown, t.text);
+            self.cv
+                .text(self.f, face, inner.x - shift, y, &shown, t.text);
             if let Some((a, b)) = f.sel() {
                 // Dibuja el fondo de selección y texto claro solo en la parte seleccionada.
-                let xa = self.f.width(face, &shown.chars().take(a).collect::<String>());
+                let xa = self
+                    .f
+                    .width(face, &shown.chars().take(a).collect::<String>());
                 let mid: String = shown.chars().skip(a).take(b - a).collect();
                 let xb = xa + self.f.width(face, &mid);
-                self.cv.fill(R::new(inner.x - shift + xa - 1, y - 1, xb - xa + 2, self.f.line(face) + 2), t.selection);
-                self.cv.text(self.f, face, inner.x - shift + xa, y, &mid, t.text_hi);
+                self.cv.fill(
+                    R::new(
+                        inner.x - shift + xa - 1,
+                        y - 1,
+                        xb - xa + 2,
+                        self.f.line(face) + 2,
+                    ),
+                    t.selection,
+                );
+                self.cv
+                    .text(self.f, face, inner.x - shift + xa, y, &mid, t.text_hi);
             }
         }
         if focused && caret && (!blink || self.blink) {
             let lh = self.f.line(face);
-            self.cv.fill(R::new(inner.x - shift + bw, r.y + (r.h - lh) / 2, caret_width, lh), t.ember);
+            self.cv.fill(
+                R::new(inner.x - shift + bw, r.y + (r.h - lh) / 2, caret_width, lh),
+                t.ember,
+            );
         }
         self.cv.pop_clip();
         self.zone(r, act, Cur::Text);
@@ -520,16 +734,27 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
             self.cv.icon(icon, x, r.cy() - 7, 2, t.red);
             x += 22;
         }
-        let w = self.text_in(font::PX, R::new(x, r.y, r.w - x - 40, r.h - 1), title, t.text);
+        let w = self.text_in(
+            font::PX,
+            R::new(x, r.y, r.w - x - 40, r.h - 1),
+            title,
+            t.text,
+        );
         if !sub.is_empty() {
-            self.text_in(font::PX, R::new(x + w + 8, r.y, r.w / 2, r.h - 1), sub, t.text_faint);
+            self.text_in(
+                font::PX,
+                R::new(x + w + 8, r.y, r.w / 2, r.h - 1),
+                sub,
+                t.text_faint,
+            );
         }
     }
 
     /// Marco de una ventana de la shell: vidrio, contorno y sombra.
     pub fn frame(&mut self, r: R, _accent: bool) {
         let t = self.t;
-        self.cv.pxbox(r, &BoxStyle::new(t.glass_bg(), t.red).shadow(6));
+        self.cv
+            .pxbox(r, &BoxStyle::new(t.glass_bg(), t.red).shadow(6));
         self.zone(r, A::block(), Cur::Default);
     }
 }
@@ -560,7 +785,13 @@ pub fn wipe(s: &mut String) {
 /// una aplicación propietaria bloqueada del portapapeles no congele la ventana.
 pub fn paste() -> Option<String> {
     use std::io::Read;
-    let mut ch = std::process::Command::new("wl-paste").args(["-n", "-t", "text"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut ch = std::process::Command::new("wl-paste")
+        .args(["-n", "-t", "text"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
     let mut out = ch.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -606,7 +837,9 @@ mod tests {
     fn round_dot_mask_has_pixels_in_the_bundled_font() {
         let fonts_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
         let mut fonts = crate::font::Fonts::bundled(&fonts_dir);
-        let glyph = fonts.glyph(crate::font::PX, '•').expect("Tiny5 must have the mask glyph");
+        let glyph = fonts
+            .glyph(crate::font::PX, '•')
+            .expect("Tiny5 must have the mask glyph");
         assert!(glyph.w > 0 && glyph.h > 0 && glyph.cov.iter().any(|&coverage| coverage > 0));
     }
 
@@ -657,6 +890,9 @@ mod tests {
         // SAFETY: comprueba mediante Vec::spare_capacity_mut, con provenance válido para el rango 0..cap.
         let v = unsafe { s.as_mut_vec() };
         assert_eq!(v.spare_capacity_mut().len(), cap);
-        assert!(v.spare_capacity_mut().iter().all(|b| unsafe { b.assume_init() } == 0));
+        assert!(v
+            .spare_capacity_mut()
+            .iter()
+            .all(|b| unsafe { b.assume_init() } == 0));
     }
 }

@@ -102,6 +102,26 @@ fn slots(st: &State, n: usize) -> i32 {
     n as i32 + st.set.dock_launcher as i32 + st.set.dock_trash as i32
 }
 
+fn reorder_pins(pins: &mut Vec<String>, dragged: &str, target: &str, target_pinned: bool) -> bool {
+    let Some(from) = pins.iter().position(|pin| pin == dragged) else {
+        if !target_pinned || pins.iter().any(|pin| pin == dragged) {
+            return false;
+        }
+        let Some(target_index) = pins.iter().position(|pin| pin == target) else { return false };
+        pins.insert(target_index + 1, dragged.to_string());
+        return true;
+    };
+    if !target_pinned || dragged == target {
+        return false;
+    }
+    let Some(target_index) = pins.iter().position(|pin| pin == target) else { return false };
+    let item = pins.remove(from);
+    let adjusted_target = target_index - if from < target_index { 1 } else { 0 };
+    let insert_at = if from < target_index { adjusted_target + 1 } else { adjusted_target };
+    pins.insert(insert_at, item);
+    true
+}
+
 /// Tamaño de la superficie (longitud a lo largo del borde y grosor perpendicular a él).
 pub fn size(st: &State) -> (i32, i32) {
     let n = items(st).len();
@@ -140,6 +160,8 @@ fn bounce(st: &State, id: &str) -> i32 {
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;
+    let old_style = ui.cv.style;
+    ui.cv.style = if st.set.dock_style == "floating" { aspire_px::style::Style::PLAIN } else { aspire_px::style::Style::PIXEL };
     let p = panel(st, w, h);
     let vert = vertical(st);
     ui.cv.pxbox(p.inset(0), &BoxStyle::new(t.glass_bg(), t.red).shadow(4));
@@ -203,13 +225,14 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         ui.anim = true;
     }
     let ease = 1.0 - (1.0 - k) * (1.0 - k);
-    let wave = st.set.dock_anim == "wave";
+    let wave = st.set.dock_wave && st.set.dock_anim != "none";
+    let w_int = st.set.dock_wave_intensity;
     let weight = |h: Option<usize>, i: usize| -> f32 {
         let Some(h) = h else { return 0.0 };
         match (h as i32 - i as i32).unsigned_abs() {
             0 => 1.0,
-            1 if wave => 0.5,
-            2 if wave => 0.2,
+            1 if wave => 0.5 * w_int,
+            2 if wave => 0.2 * w_int,
             _ => 0.0,
         }
     };
@@ -236,6 +259,50 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         let ic = lift(R::new(r.x + (r.w - isz) / 2, r.y + (r.h - isz) / 2 - if vert { 0 } else { 2 }, isz, isz), up);
         let dim = !it.wins.is_empty() && it.wins.iter().all(|w| st.wm.is_min(w));
         ui.app_icon(&it.icon, ic.x, ic.y, isz, if dim { 0.5 } else { 1.0 });
+        // Onda bajo el puntero: los iconos vecinos crecen según intensidad (ya aplicado en `weight`).
+        // Badge de cuentas no leídas: punto rojo en esquina superior derecha del slot.
+        if st.set.dock_badge && it.wins.iter().any(|w| w.urgent) {
+            let bk = (sz / 7).max(3);
+            ui.cv.fill(R::new(r.right() - bk - 2, r.y + 2, bk, bk), t.ember);
+        }
+        // Barra de progreso bajo el icono (descargas, copias…).
+        if st.set.dock_progress {
+            let pk = (sz / 10).max(2);
+            let filled = if st.dock_bounce.iter().any(|b| b.0 == it.id) {
+                ((st.started.elapsed().as_millis() % 600) as f32 / 600.0).clamp(0.0, 1.0)
+            } else if it.wins.iter().any(|w| w.urgent) {
+                1.0
+            } else {
+                0.0
+            };
+            let (px_, py) = match st.set.dock_side.as_str() {
+                "top" => (r.x, r.y + 3),
+                "left" => (r.x + 3, r.y),
+                "right" => (r.right() - 3 - pk, r.y),
+                _ => (r.x, r.bottom() - pk - 2),
+            };
+            let pr = if vert {
+                R::new(px_, py, pk, (c as f32 * filled).max(2.0) as i32)
+            } else {
+                R::new(px_, py, (c as f32 * filled).max(2.0) as i32, pk)
+            };
+            ui.cv.fill(pr, t.red);
+        }
+        // Acciones secundarias: tres puntos en esquina inferior derecha del slot.
+        if st.set.dock_actions {
+            let ak = (sz / 12).max(2);
+            let (ax, ay) = match st.set.dock_side.as_str() {
+                "top" => (r.x + (r.w - 3 * ak - 4) / 2, r.bottom() - ak - 3),
+                "left" => (r.right() - ak - 3, r.y + (r.h - 3 * ak - 4) / 2),
+                "right" => (r.x + 3, r.y + (r.h - 3 * ak - 4) / 2),
+                _ => (r.x + (r.w - 3 * ak - 4) / 2, r.y + 3),
+            };
+            for k in 0..3 {
+                let o = k * (ak + 2);
+                let dr = if vert { R::new(ax, ay + o, ak, ak) } else { R::new(ax + o, ay, ak, ak) };
+                ui.cv.fill(dr, t.text_faint);
+            }
+        }
         // Indicadores de ventanas: hasta tres cuadrados; la ventana enfocada se representa con una barra ancha.
         let n = it.wins.len().min(3) as i32;
         if n > 0 {
@@ -264,7 +331,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         if it.wins.iter().any(|w| w.urgent) && (st.started.elapsed().as_millis() / 400).is_multiple_of(2) {
             ui.cv.outline(r.inset(2), t.ember, 2);
         }
-        ui.zone(r, Act::DockItem(i), Cur::Pointer);
+        ui.zone(r, Act::DockDrag(i), Cur::Pointer);
         if hov && st.set.dock_labels {
             let label = if it.wins.len() == 1 && !it.wins[0].title.is_empty() { it.wins[0].title.clone() } else { it.name.clone() };
             tip = Some((r, label));
@@ -303,6 +370,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     if st.dock_bounce.iter().any(|b| b.1.elapsed().as_millis() < 600) {
         ui.anim = true;
     }
+    ui.cv.style = old_style;
 }
 
 impl App {
@@ -510,6 +578,21 @@ impl App {
         self.st.wm.focus_window(next);
     }
 
+    pub(crate) fn dock_reorder_drop(&mut self, from: usize, sid: u32, x: f64, y: f64) {
+        let list = items(&self.st);
+        let Some(dragged) = list.get(from) else { return };
+        let Some(zone) = self.zone_at(sid, x, y) else { return };
+        let target_index = match zone.act {
+            Act::DockDrag(index) => index,
+            _ => return,
+        };
+        let Some(target) = list.get(target_index) else { return };
+        if reorder_pins(&mut self.st.set.dock_pins, &dragged.id, &target.id, target.pinned) {
+            self.settings_changed();
+            self.sync_dock();
+        }
+    }
+
     /// Devuelve la posición de la superficie del dock: centrada en el borde del monitor, no en una esquina.
     fn dock_origin(&self, sid: u32) -> (String, i32, i32, R) {
         let Some(s) = self.surfs.get(&sid) else { return (self.focus_out(), 0, 0, R::default()) };
@@ -600,5 +683,20 @@ impl App {
         }
         self.settings_changed();
         self.sync_dock();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reorder_pins;
+
+    #[test]
+    fn dock_drag_reorders_pins_and_pins_running_apps_next_to_target() {
+        let mut pins = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        assert!(reorder_pins(&mut pins, "a", "c", true));
+        assert_eq!(pins, ["b", "c", "a"]);
+        assert!(reorder_pins(&mut pins, "app", "b", true));
+        assert_eq!(pins, ["b", "app", "c", "a"]);
+        assert!(!reorder_pins(&mut pins, "app", "a", false));
     }
 }

@@ -107,7 +107,7 @@ pub fn spawn(tx: Sender<Msg>) {
     std::thread::Builder::new()
         .name("media".into())
         .spawn(move || loop {
-            let fmt = "{{playerInstance}}\x1f{{playerName}}\x1f{{status}}\x1f{{artist}}\x1f{{title}}\x1f{{mpris:artUrl}}\x1f{{mpris:length}}\x1f{{position}}";
+            let fmt = "{{playerInstance}}\x1f{{playerName}}\x1f{{status}}\x1f{{artist}}\x1f{{title}}\x1f{{mpris:artUrl}}\x1f{{mpris:length}}\x1f{{position}}\x1f{{xesam:url}}";
             // -a: строки всех плееров, не только «главного» по мнению playerctl; пустая — плееров не осталось
             let Ok(mut c) = crate::proc::owned(Command::new("playerctl").args(["-a", "-F", "metadata", "--format", fmt]).stdout(Stdio::piped()).stderr(Stdio::null())).spawn() else {
                 std::thread::sleep(std::time::Duration::from_secs(30));
@@ -126,17 +126,18 @@ pub fn spawn(tx: Sender<Msg>) {
                 }
                 let f: Vec<&str> = l.split('\x1f').collect();
                 // обломки многострочного заголовка трека не должны инъектить фантомный плеер
-                if f.len() < 8 {
+                if f.len() < 9 {
                     continue;
                 }
                 let g = |i: usize| f.get(i).copied().unwrap_or("").to_string();
+                let url = g(8);
                 let m = MediaState {
                     inst: g(0),
                     player: g(1),
                     status: g(2),
                     artist: g(3),
                     title: g(4),
-                    art: g(5),
+                    art: art_of(&g(5), &url),
                     length: g(6).parse::<f64>().unwrap_or(0.0) / 1e6,
                     pos: g(7).parse::<f64>().unwrap_or(0.0) / 1e6,
                     at: Instant::now(),
@@ -248,7 +249,127 @@ fn cover_thumbnail(src: &image::RgbaImage) -> image::RgbaImage {
     // Vista sobre la imagen, sin copiar el cuadrado completo (una portada de 3000² son ~36 MiB).
     use image::GenericImageView as _;
     let square = src.view(x, y, side, side);
-    image::imageops::resize(&*square, 96, 96, image::imageops::FilterType::Lanczos3)
+    image::imageops::resize(&*square, 512, 512, image::imageops::FilterType::Lanczos3)
+}
+
+fn youtube_video_id(url: &str) -> Option<&str> {
+    let rest = url.trim().strip_prefix("https://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..end].trim_end_matches('.');
+    let youtube = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]
+        .iter()
+        .any(|known| host.eq_ignore_ascii_case(known));
+    let short = ["youtu.be", "www.youtu.be"].iter().any(|known| host.eq_ignore_ascii_case(known));
+    if !youtube && !short {
+        return None;
+    }
+    let tail = &rest[end..];
+    let (path, query) = tail.split_once('?').unwrap_or((tail, ""));
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let id = if short {
+        *parts.first()?
+    } else if parts.first() == Some(&"watch") {
+        query.split('&').find_map(|part| part.strip_prefix("v="))?
+    } else if matches!(parts.first(), Some(&"shorts" | &"embed" | &"live")) {
+        *parts.get(1)?
+    } else {
+        return None;
+    };
+    let id = id.split(['&', '#']).next()?;
+    (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))).then_some(id)
+}
+
+fn youtube_cover_url(url: &str) -> Option<String> {
+    Some(format!("https://img.youtube.com/vi/{}/hqdefault.jpg", youtube_video_id(url)?))
+}
+
+fn local_cover(dir: &std::path::Path, track_stem: Option<&str>) -> Option<std::path::PathBuf> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).ok()?.take(4096).filter_map(Result::ok) {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.file_type().is_file() || meta.len() > crate::icons::MAX_FILE {
+            continue;
+        }
+        let ext = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext_rank = match ext.as_str() {
+            "jpg" => 0,
+            "jpeg" => 1,
+            "png" => 2,
+            "webp" => 3,
+            "avif" => 4,
+            "gif" => 5,
+            "bmp" => 6,
+            "tif" | "tiff" => 7,
+            _ => continue,
+        };
+        let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else { continue };
+        if stem.starts_with('.') {
+            continue;
+        }
+        let rank = if track_stem.is_some_and(|track| stem.eq_ignore_ascii_case(track)) {
+            0
+        } else {
+            match stem.to_ascii_lowercase().as_str() {
+                "cover" => 1,
+                "folder" => 2,
+                "front" => 3,
+                "album" => 4,
+                "artwork" => 5,
+                _ => continue,
+            }
+        };
+        found.push((rank, ext_rank, path));
+    }
+    found.sort_by(|a, b| (a.0, a.1, a.2.file_name()).cmp(&(b.0, b.1, b.2.file_name())));
+    found.into_iter().next().map(|(_, _, path)| path)
+}
+
+fn file_url(path: &std::path::Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut url = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+            url.push(byte as char);
+        } else {
+            url.push('%');
+            url.push(HEX[(byte >> 4) as usize] as char);
+            url.push(HEX[(byte & 15) as usize] as char);
+        }
+    }
+    url
+}
+
+fn local_cover_url(track_url: &str) -> Option<String> {
+    let path = aspire_px::icons::uri_path(track_url)?;
+    let (dir, stem) = if path.is_dir() {
+        (path.as_path(), None)
+    } else {
+        (path.parent()?, path.file_stem().and_then(|value| value.to_str()))
+    };
+    Some(file_url(&local_cover(dir, stem)?))
+}
+
+fn art_of(art: &str, track_url: &str) -> String {
+    let art = art.trim();
+    if art.starts_with("https://") {
+        return art.to_string();
+    }
+    if let Some(path) = aspire_px::icons::uri_path(art) {
+        if path.is_file() {
+            return art.to_string();
+        }
+        if path.is_dir() {
+            if let Some(cover) = local_cover_url(art) {
+                return cover;
+            }
+        }
+    }
+    local_cover_url(track_url).or_else(|| youtube_cover_url(track_url)).unwrap_or_default()
 }
 
 type ArtQueue = std::sync::Arc<(std::sync::Mutex<std::collections::VecDeque<(String, bool, Sender<Msg>)>>, std::sync::Condvar)>;
@@ -292,7 +413,7 @@ fn art_queue() -> &'static ArtQueue {
     })
 }
 
-/// обложка: файл или https-ссылка → квадратная миниатюра 96×96 с фильтром высокого качества
+/// обложка: файл или https-ссылка → квадратная копия 512×512 с фильтром высокого качества
 /// (через одну рабочую нить)
 /// net: обложки по сети разрешены (агенты → «обложки из сети»)
 pub fn fetch_art(url: String, net: bool, tx: Sender<Msg>) {
@@ -453,9 +574,36 @@ mod tests {
             }
         }
         let thumb = cover_thumbnail(&src);
-        assert_eq!(thumb.dimensions(), (96, 96));
-        assert!(thumb.get_pixel(0, 48)[1] > thumb.get_pixel(0, 48)[0]);
-        assert!(thumb.get_pixel(95, 48)[2] > thumb.get_pixel(95, 48)[0]);
+        assert_eq!(thumb.dimensions(), (512, 512));
+        assert!(thumb.get_pixel(0, 256)[1] > thumb.get_pixel(0, 256)[0]);
+        assert!(thumb.get_pixel(511, 256)[2] > thumb.get_pixel(511, 256)[0]);
+    }
+
+    #[test]
+    fn youtube_cover_fallback_accepts_supported_video_urls_only() {
+        let expected = "https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
+        assert_eq!(youtube_cover_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=playlist"), Some(expected.into()));
+        assert_eq!(youtube_cover_url("https://youtu.be/dQw4w9WgXcQ?t=12"), Some(expected.into()));
+        assert_eq!(youtube_cover_url("https://music.youtube.com/shorts/dQw4w9WgXcQ"), Some(expected.into()));
+        assert_eq!(youtube_cover_url("https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(youtube_cover_url("https://youtube.com/watch?v=short"), None);
+    }
+
+    #[test]
+    fn local_cover_fallback_prefers_track_sidecars_and_encodes_file_uris() {
+        let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("aspire-media-art-{}-{suffix}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let track = dir.join("Track Name.flac");
+        let sidecar = dir.join("Track Name.png");
+        std::fs::write(&track, []).unwrap();
+        std::fs::write(dir.join("cover.jpg"), []).unwrap();
+        std::fs::write(&sidecar, []).unwrap();
+        let art = art_of("", &file_url(&track));
+        assert_eq!(aspire_px::icons::uri_path(&art).as_deref(), Some(sidecar.as_path()));
+        assert!(art.as_bytes().contains(&b'%'));
+        assert!(!art.as_bytes().contains(&b' '));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn pl(inst: &str, status: &str) -> MediaState {

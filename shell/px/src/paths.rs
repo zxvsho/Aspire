@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 /// Variable XDG: un valor vacío o relativo se trata como no definido, según la especificación.
 fn xdg(var: &str) -> Option<PathBuf> {
-    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
 }
 
 /// Lee de forma segura entre hilos la entrada passwd de un UID (getpwuid_r): (nombre, directorio personal).
@@ -14,7 +16,9 @@ fn passwd_entry(uid: u32) -> Option<(String, PathBuf)> {
     let mut buf = vec![0u8; 4096];
     loop {
         // SAFETY: pwd, buf y res son válidos y pertenecen a este hilo.
-        let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut res) };
+        let rc = unsafe {
+            libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut res)
+        };
         if rc == libc::ERANGE && buf.len() < 65536 {
             buf.resize(buf.len() * 2, 0);
             continue;
@@ -25,13 +29,17 @@ fn passwd_entry(uid: u32) -> Option<(String, PathBuf)> {
         let name = if pwd.pw_name.is_null() {
             String::new()
         } else {
-            unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) }.to_string_lossy().into_owned()
+            unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) }
+                .to_string_lossy()
+                .into_owned()
         };
         let dir = if pwd.pw_dir.is_null() {
             PathBuf::new()
         } else {
             use std::os::unix::ffi::OsStrExt;
-            PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }.to_bytes()))
+            PathBuf::from(std::ffi::OsStr::from_bytes(
+                unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }.to_bytes(),
+            ))
         };
         return Some((name, dir));
     }
@@ -63,7 +71,9 @@ pub fn config_dir() -> PathBuf {
     xdg("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"))
 }
 pub fn state_dir() -> PathBuf {
-    let d = xdg("XDG_STATE_HOME").unwrap_or_else(|| home().join(".local/state")).join("aspire-shell");
+    let d = xdg("XDG_STATE_HOME")
+        .unwrap_or_else(|| home().join(".local/state"))
+        .join("aspire-shell");
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -73,15 +83,26 @@ pub fn data_dir() -> PathBuf {
 /// Directorios de datos del sistema: XDG_DATA_DIRS (en NixOS incluye /run/current-system/sw/share y los directorios share
 /// de cada paquete); si no está definida, usa /usr/local/share y /usr/share.
 pub fn data_dirs() -> Vec<PathBuf> {
-    let v = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    std::env::split_paths(&v).filter(|p| p.is_absolute()).collect()
+    let v = std::env::var("XDG_DATA_DIRS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    std::env::split_paths(&v)
+        .filter(|p| p.is_absolute())
+        .collect()
 }
 
 /// Busca un ejecutable en PATH.
 pub fn find_exe(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false))
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| {
+            std::fs::metadata(p)
+                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+        })
 }
 
 pub fn cache_dir() -> PathBuf {
@@ -93,7 +114,10 @@ pub fn xdg_dir(key: &str) -> Option<PathBuf> {
     let home = home();
     for l in t.lines() {
         if let Some(v) = l.strip_prefix(&format!("XDG_{key}_DIR=")) {
-            let v = v.trim().trim_matches('"').replace("$HOME", &home.to_string_lossy());
+            let v = v
+                .trim()
+                .trim_matches('"')
+                .replace("$HOME", &home.to_string_lossy());
             let p = PathBuf::from(&v);
             if !v.is_empty() && p.is_absolute() && p != home {
                 return Some(p);
@@ -114,7 +138,9 @@ pub fn expand(p: &str) -> PathBuf {
     if p == "~" {
         return home();
     }
-    p.strip_prefix("~/").map(|r| home().join(r)).unwrap_or_else(|| PathBuf::from(p))
+    p.strip_prefix("~/")
+        .map(|r| home().join(r))
+        .unwrap_or_else(|| PathBuf::from(p))
 }
 
 /// Formatea una ruta para mostrarla; representa el directorio personal como «~».
@@ -141,7 +167,10 @@ pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
             (_, None) => return std::cmp::Ordering::Greater,
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
                 let (ei, ej) = (i + digits(&a[i..]), j + digits(&b[j..]));
-                let (ta, tb) = (a[i..ei].trim_start_matches('0'), b[j..ej].trim_start_matches('0'));
+                let (ta, tb) = (
+                    a[i..ei].trim_start_matches('0'),
+                    b[j..ej].trim_start_matches('0'),
+                );
                 let o = ta.len().cmp(&tb.len()).then(ta.cmp(tb));
                 if o != std::cmp::Ordering::Equal {
                     return o;
@@ -149,7 +178,10 @@ pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
                 (i, j) = (ei, ej);
             }
             (Some(x), Some(y)) => {
-                let (lx, ly) = (x.to_lowercase().next().unwrap_or(x), y.to_lowercase().next().unwrap_or(y));
+                let (lx, ly) = (
+                    x.to_lowercase().next().unwrap_or(x),
+                    y.to_lowercase().next().unwrap_or(y),
+                );
                 if lx != ly {
                     return lx.cmp(&ly);
                 }
@@ -166,10 +198,15 @@ pub fn private_tmp(name: &str) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let base = xdg("XDG_RUNTIME_DIR").filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
+    let base = xdg("XDG_RUNTIME_DIR")
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
     let pid = std::process::id();
     for _ in 0..32 {
-        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        let n = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
         let s = SEQ.fetch_add(1, Ordering::Relaxed);
         let d = base.join(format!("{name}-{pid}-{n:08x}-{s}"));
         match std::fs::DirBuilder::new().mode(0o700).create(&d) {
@@ -212,7 +249,9 @@ pub fn module_settings(name: &str) -> PathBuf {
 }
 
 fn style_path(override_path: Option<PathBuf>) -> PathBuf {
-    override_path.filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| aspire_dir().join("style.json"))
+    override_path
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| aspire_dir().join("style.json"))
 }
 
 /// Shared Aspire style; ASPIRE_STYLE is an optional override for checks and one-shot runs.
@@ -227,7 +266,12 @@ pub fn style_app_file(app: &str) -> PathBuf {
 
 /// Obtiene el binario propio; después de una actualización, si el archivo antiguo fue eliminado («… (deleted)»), usa la nueva ruta.
 pub fn self_exe() -> PathBuf {
-    let Some(p) = std::fs::read_link("/proc/self/exe").ok().or_else(|| std::env::current_exe().ok()) else { return PathBuf::from("aspire-shell") };
+    let Some(p) = std::fs::read_link("/proc/self/exe")
+        .ok()
+        .or_else(|| std::env::current_exe().ok())
+    else {
+        return PathBuf::from("aspire-shell");
+    };
     let s = p.to_string_lossy();
     PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s))
 }
@@ -236,7 +280,9 @@ pub fn self_exe() -> PathBuf {
 /// Excluye procesos de otros usuarios y procesos zombi (cmdline vacío).
 pub fn pids(exe: &str, arg: &str) -> Vec<u32> {
     use std::os::unix::fs::MetadataExt;
-    let Ok(rd) = std::fs::read_dir("/proc") else { return vec![] };
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return vec![];
+    };
     let me = unsafe { libc::getuid() };
     rd.flatten()
         .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
@@ -246,7 +292,8 @@ pub fn pids(exe: &str, arg: &str) -> Vec<u32> {
             let c = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
             let mut parts = c.split(|b| *b == 0);
             let first = parts.next().unwrap_or_default();
-            first.rsplit(|b| *b == b'/').next() == Some(exe.as_bytes()) && (arg.is_empty() || parts.any(|p| p == arg.as_bytes()))
+            first.rsplit(|b| *b == b'/').next() == Some(exe.as_bytes())
+                && (arg.is_empty() || parts.any(|p| p == arg.as_bytes()))
         })
         .collect()
 }
@@ -254,7 +301,11 @@ pub fn pids(exe: &str, arg: &str) -> Vec<u32> {
 /// Abre un archivo normal sin bloquearse con FIFO o dispositivos y verifica sus metadatos mediante fstat.
 pub fn open_regular(p: &Path, max: u64) -> Option<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p).ok()?;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(p)
+        .ok()?;
     let m = f.metadata().ok()?;
     if !m.is_file() || m.len() > max {
         return None;
@@ -278,7 +329,11 @@ fn read_capped_with(p: &Path, max: u64, flags: i32) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     // O_NONBLOCK evita bloquear el hilo con FIFO o dispositivos; comprueba el tipo y el tamaño con fstat sobre el descriptor abierto.
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | flags).open(p).ok()?;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | flags)
+        .open(p)
+        .ok()?;
     let m = f.metadata().ok()?;
     if !m.is_file() || m.len() > max {
         return None;
@@ -295,17 +350,29 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
     use std::time::{Duration, SystemTime};
     let now = SystemTime::now();
     let stamp = dir.join(".tidy");
-    let fresh = std::fs::symlink_metadata(&stamp).and_then(|m| m.modified()).map(|t| now.duration_since(t).unwrap_or_default() < Duration::from_secs(86_400)).unwrap_or(false);
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let fresh = std::fs::symlink_metadata(&stamp)
+        .and_then(|m| m.modified())
+        .map(|t| now.duration_since(t).unwrap_or_default() < Duration::from_secs(86_400))
+        .unwrap_or(false);
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     if fresh {
         return;
     }
     // O_NOFOLLOW impide que la marca .tidy siga un enlace simbólico malicioso.
     {
         use std::os::unix::fs::OpenOptionsExt;
-        let _ = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&stamp);
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&stamp);
     }
-    let old = now.checked_sub(Duration::from_secs(days.saturating_mul(86_400))).unwrap_or(SystemTime::UNIX_EPOCH);
+    let old = now
+        .checked_sub(Duration::from_secs(days.saturating_mul(86_400)))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
     let mut kept: Vec<(SystemTime, u64, PathBuf)> = vec![];
     for e in rd.flatten() {
         let Ok(m) = e.metadata() else { continue };
@@ -315,7 +382,9 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
         let t = m.modified().unwrap_or(now);
         // Un archivo parcial (escritura interrumpida; véase icons::thumb_tmp) no se completará después de un día.
         let part = e.file_name().to_str().is_some_and(|n| n.ends_with(".part"));
-        if t < old || (part && now.duration_since(t).unwrap_or_default() > Duration::from_secs(86_400)) {
+        if t < old
+            || (part && now.duration_since(t).unwrap_or_default() > Duration::from_secs(86_400))
+        {
             let _ = std::fs::remove_file(e.path());
         } else {
             kept.push((t, m.len(), e.path()));
@@ -346,7 +415,9 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     // La ruta rápida solo aplica a archivos normales; FIFO y dispositivos no bloquean la escritura.
     let existing_meta = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file());
     if let Some(ref m) = existing_meta {
-        if m.len() == text.len() as u64 && read_capped_nofollow(path, m.len()).is_some_and(|b| b == text.as_bytes()) {
+        if m.len() == text.len() as u64
+            && read_capped_nofollow(path, m.len()).is_some_and(|b| b == text.as_bytes())
+        {
             return Ok(());
         }
     }
@@ -355,14 +426,23 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(p)?;
     }
     let existing_perm = existing_meta.map(|m| m.permissions());
-    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
     let pid = std::process::id();
     let (tmp, mut f) = {
         let mut opened = None;
         for _ in 0..32 {
             let seq = SEQ.fetch_add(1, Ordering::Relaxed);
             let cand = path.with_file_name(format!(".{name}.tmp~{pid}-{seq}"));
-            match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&cand) {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&cand)
+            {
                 Ok(f) => {
                     opened = Some((cand, f));
                     break;
@@ -401,7 +481,12 @@ pub fn lenient_json<T: serde::de::DeserializeOwned + serde::Serialize + Default>
     if let Ok(v) = serde_json::from_str::<T>(text) {
         return v;
     }
-    let Some(user) = serde_json::from_str::<serde_json::Value>(text).ok().and_then(|v| v.as_object().cloned()) else { return T::default() };
+    let Some(user) = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+    else {
+        return T::default();
+    };
     let mut base = serde_json::to_value(T::default()).unwrap_or_default();
     for (k, x) in user {
         let mut one = base.clone();
@@ -422,20 +507,54 @@ mod tests {
 
     #[test]
     fn natural_order() {
-        let mut v = ["ep10.mkv", "Ep2.mkv", "ep1.mkv", "ep02b.mkv", "ёж 3", "ёж 20", "a"];
+        let mut v = [
+            "ep10.mkv",
+            "Ep2.mkv",
+            "ep1.mkv",
+            "ep02b.mkv",
+            "ёж 3",
+            "ёж 20",
+            "a",
+        ];
         v.sort_by(|a, b| natural(a, b));
-        assert_eq!(v, ["a", "ep1.mkv", "Ep2.mkv", "ep02b.mkv", "ep10.mkv", "ёж 3", "ёж 20"]);
+        assert_eq!(
+            v,
+            [
+                "a",
+                "ep1.mkv",
+                "Ep2.mkv",
+                "ep02b.mkv",
+                "ep10.mkv",
+                "ёж 3",
+                "ёж 20"
+            ]
+        );
         assert_eq!(natural("file007", "file7"), "file007".cmp("file7"));
-        assert_eq!(natural("x99999999999999999999999", "x100000000000000000000000"), Less);
+        assert_eq!(
+            natural("x99999999999999999999999", "x100000000000000000000000"),
+            Less
+        );
         assert_eq!(natural("A", "a"), Less);
     }
 
     #[test]
     fn shared_style_defaults_to_aspire_and_allows_aspire_override() {
         let default = style_path(None);
-        assert_eq!(default.file_name().and_then(|n| n.to_str()), Some("style.json"));
-        assert_eq!(default.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()), Some("aspire-shell"));
-        assert_eq!(style_path(Some("/tmp/custom-style.json".into())).to_string_lossy(), "/tmp/custom-style.json");
+        assert_eq!(
+            default.file_name().and_then(|n| n.to_str()),
+            Some("style.json")
+        );
+        assert_eq!(
+            default
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
+            Some("aspire-shell")
+        );
+        assert_eq!(
+            style_path(Some("/tmp/custom-style.json".into())).to_string_lossy(),
+            "/tmp/custom-style.json"
+        );
     }
 
     #[test]
@@ -446,7 +565,8 @@ mod tests {
             let p = d.join(name);
             std::fs::write(&p, vec![0u8; len]).unwrap();
             let f = std::fs::File::options().write(true).open(&p).unwrap();
-            f.set_modified(SystemTime::now() - Duration::from_secs(age_days * 86_400)).unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(age_days * 86_400))
+                .unwrap();
         };
         put("old", 10, 200);
         put("mid", 100, 50);
@@ -473,11 +593,17 @@ mod tests {
         let d = private_tmp("atomic-test").unwrap();
         let p = d.join("secret.json");
         super::write_atomic(&p, "{}\n").unwrap();
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         // Conserva los permisos existentes.
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
         super::write_atomic(&p, "{\"a\":1}\n").unwrap();
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
         // Una ruta relativa sin directorio padre no debe fallar al llamar a create_dir_all("").
         let prev = std::env::current_dir().unwrap();
         std::env::set_current_dir(&d).unwrap();

@@ -202,6 +202,27 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         ui.ghost(R::new(r.right() - 28, by + 3, 24, 22), "trash", Act::BakDelete(p));
         y += 50;
     }
+    y += 6;
+    let outside_title = crate::tf!("Aspire в чужих конфигах", "Aspire in external configs", "Aspire em configurações externas");
+    y = title(ui, b.x, y, b.w, &outside_title);
+    if st.bak.outside.is_empty() {
+        ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("Aspire не управляет внешними настройками", "no managed outside changes", "nenhuma alteração externa gerenciada"), t.text_faint);
+        y += 28;
+    } else {
+        for (what, path, how) in &st.bak.outside {
+            ui.text_in(PX, R::new(b.x, y, 108, 20), what, t.text_hi);
+            ui.text_in(PX, R::new(b.x + 116, y, b.w - 116, 20), path, t.text_dim);
+            ui.text_in(PX, R::new(b.x + 116, y + 18, b.w - 116, 18), how, t.text_faint);
+            y += 38;
+        }
+        y += 4;
+        let sure = st.bak.sure.as_deref() == Some("outside");
+        let label = if sure { crate::tf!("точно освободить?", "sure: release external config", "confirma liberar a configuração externa?") } else { crate::tf!("отпустить внешние настройки", "let go of their configs", "liberar configurações externas") };
+        ui.button(R::new(b.x, y, 260, 28), &label, if sure { "check" } else { "rotl" }, if sure { Tone::Danger } else { Tone::Plain }, false, !st.bak.busy, Act::BakOutside);
+        ui.wrap(PX, R::new(b.x + 274, y - 5, b.w - 274, 40), &crate::tf!("сначала сохраняется копия; настройки MangoWM остаются", "a backup is made first; MangoWM is not changed", "uma cópia é salva antes; MangoWM não é alterado"), t.text_faint, 2);
+        y += 44;
+    }
+    ui.wrap(PX, R::new(b.x, y, b.w, 60), &crate::tf!("отключаются темы приложений, возвращается системный курсор; файл порталов удаляется, только если его не меняли", "release disables app theming, returns to the system cursor and removes the portal file only if unchanged", "a liberação desativa os temas de apps, volta ao cursor do sistema e remove o arquivo de portais só se não foi alterado"), t.text_faint, 3);
 }
 
 /// Estado de la pestaña.
@@ -214,6 +235,8 @@ pub struct Bak {
     pub err: bool,
     /// Se pulsó «Restaurar» una vez; ruta que espera confirmación.
     pub sure: Option<String>,
+    /// archivos externos administrados (outside.rs): nombre, ruta y tipo de cambio.
+    pub outside: Vec<(String, String, String)>,
 }
 
 /// Datos de ejemplo para `shot settings:backups`.
@@ -222,10 +245,12 @@ pub fn mock(st: &mut State) {
     let e = |at: i64, kind: &'static str, label: &str, size: u64| Entry { path: PathBuf::from(format!("/tmp/{at}-{kind}.json")), kind, label: label.into(), at, size, aspire: "3.1.0".into() };
     st.bak.list = vec![e(now, "manual", "before the new bar", 1_840_000), e(now - 3600 * 5, "monthly", "", 1_830_000), e(now - 86_400 * 2, "import", "", 24_000), e(now - 86_400 * 3, "daily", "", 1_790_000)];
     st.bak.sure = Some(format!("/tmp/{}-monthly.json", now - 3600 * 5));
+    st.bak.outside = vec![("kitty".into(), "~/.config/kitty".into(), "include Aspire".into())];
 }
 
 impl App {
     pub fn bak_open(&mut self) {
+        self.st.bak.outside = crate::outside::traces(&self.st.set).into_iter().map(|trace| (trace.what, trace.path, trace.how)).collect();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Backups(list(), Ok(String::new())));
@@ -233,6 +258,7 @@ impl App {
     }
 
     pub fn bak_got(&mut self, l: Vec<Entry>, r: Result<String, String>) {
+        self.st.bak.outside = crate::outside::traces(&crate::config::Settings::load()).into_iter().map(|trace| (trace.what, trace.path, trace.how)).collect();
         let b = &mut self.st.bak;
         b.list = l;
         b.busy = false;
@@ -273,6 +299,11 @@ impl App {
                 let keep = self.st.set.backup_keep as usize;
                 self.bak_job(move || make("manual", &label, keep).map(|_| crate::tf!("копия сохранена", "backup saved", "cópia salva")));
             }
+            Act::BakOutside if self.st.bak.sure.as_deref() != Some("outside") => {
+                self.st.bak.sure = Some("outside".into());
+                self.dirty(&SKind::Modal);
+            }
+            Act::BakOutside => self.bak_job(crate::outside::off),
             Act::BakSchedule => {
                 self.st.set.backup_schedule = if self.st.set.backup_schedule == "monthly" { "manual" } else { "monthly" }.into();
                 self.settings_changed();

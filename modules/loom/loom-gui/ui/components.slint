@@ -13,7 +13,6 @@ export global LoomTokens {
     in property <length> border-width: 1px;
     in property <length> pad: 12px;
     in property <length> gap: 8px;
-    // Inter para la interfaz; JetBrains Mono para valores técnicos.
     in property <string> font-family: "Inter";
     in property <string> mono-family: "JetBrains Mono";
 }
@@ -23,6 +22,7 @@ export struct SchemeCardData {
     subtitle: string,
     colors: [color],
     favorite: bool,
+    deletable: bool,
 }
 
 export component FlatButton inherits Rectangle {

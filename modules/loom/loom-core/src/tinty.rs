@@ -105,7 +105,7 @@ impl Tinty {
     /// Todos los esquemas: repositorio + personalizados.
     ///
     /// Los personalizados se identifican por el nombre del archivo (lo que
-    /// `tinty list --custom-schemes` muestra y lo que `aspire-core` resuelve),
+    /// `tinty list --custom-schemes` muestra y Tinty carga directamente),
     /// no por el slug interno del YAML: tinty puede repetir un slug del
     /// repositorio y entonces el id del JSON apuntaría al esquema equivocado.
     pub fn list_all(&self) -> Result<Vec<SchemeSummary>> {
@@ -179,7 +179,7 @@ impl Tinty {
         Ok(previews.into_values().collect())
     }
 
-    /// Ids de esquemas personalizados tal y como los lista `tinty apply`
+    /// Ids de esquemas personalizados tal y como los lista Tinty
     /// (`tinty list --custom-schemes`), basados en el nombre del archivo.
     pub fn list_custom_names(&self) -> Result<Vec<String>> {
         let output = self.run(&["list", "--custom-schemes"])?;
@@ -279,37 +279,6 @@ impl Tinty {
         } else {
             Some(name.to_string())
         })
-    }
-
-    /// Genera un esquema desde una imagen sin guardarlo en tinty.
-    pub fn generate(&self, image: &Path, system: System, variant: Variant) -> Result<Scheme> {
-        if !image.is_file() {
-            return Err(LoomError::NotFound(format!(
-                "la imagen no existe: {}",
-                image.display()
-            )));
-        }
-        let image = image.to_string_lossy();
-        let output = self.run(&[
-            "generate-scheme",
-            image.as_ref(),
-            "--system",
-            system.as_str(),
-            "--variant",
-            variant.as_str(),
-        ])?;
-        Scheme::from_tinty_yaml(&output.stdout)
-    }
-
-    /// Aplica un esquema por nombre (`tinty apply <esquema>`).
-    pub fn apply(&self, scheme: &str) -> Result<()> {
-        if !valid_scheme_name(scheme) {
-            return Err(LoomError::InvalidScheme(format!(
-                "nombre de esquema no válido: {scheme}"
-            )));
-        }
-        self.run(&["apply", scheme])?;
-        Ok(())
     }
 
     /// Detalle de un esquema (`tinty info <esquema>`).
@@ -455,7 +424,7 @@ palette:
 
     fn success_script() -> String {
         format!(
-            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'tinty 9.9.9' ;;\n  list) printf '[{{\"id\":\"base16-x\",\"name\":\"X\",\"author\":\"A\",\"system\":\"base16\",\"variant\":\"dark\",\"slug\":\"x\"}}]' ;;\n  current) echo 'base16-x' ;;\n  apply) echo \"aplicado $2\" ;;\n  info) echo 'detalle' ;;\n  generate-scheme) cat <<'YAML'\n{GENERATED}\nYAML\n  ;;\nesac\n"
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'tinty 9.9.9' ;;\n  list) printf '[{{\"id\":\"base16-x\",\"name\":\"X\",\"author\":\"A\",\"system\":\"base16\",\"variant\":\"dark\",\"slug\":\"x\"}}]' ;;\n  current) echo 'base16-x' ;;\n  info) echo 'detalle' ;;\nesac\n"
         )
     }
 
@@ -503,27 +472,6 @@ palette:
         assert_eq!(previews[0].0.id, "base16-test");
         assert_eq!(previews[0].1.len(), 16);
         assert_eq!(previews[0].1[15], Rgb::new(0, 0, 15));
-    }
-
-    #[test]
-    fn generates_and_applies_a_scheme() {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let program = fake_tinty(directory.path(), &success_script());
-        let tinty = Tinty::with_program(&program);
-        let image = directory.path().join("fondo.png");
-        std::fs::write(&image, b"no importa").expect("imagen de prueba");
-
-        let scheme = tinty
-            .generate(&image, System::Base16, Variant::Dark)
-            .expect("esquema generado");
-        assert_eq!(scheme.name, "Generado");
-        assert_eq!(scheme.colors.len(), 16);
-
-        tinty.apply("base16-x").expect("aplicar");
-        assert!(matches!(
-            tinty.apply("nombre con espacios"),
-            Err(LoomError::InvalidScheme(_))
-        ));
     }
 
     #[test]

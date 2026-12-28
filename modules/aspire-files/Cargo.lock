@@ -38,7 +38,7 @@ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
 name = "aspire-files"
-version = "1.2.0"
+version = "4.0.0"
 dependencies = [
  "aspire-px",
  "blocking",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "aspire-px"
-version = "1.0.0"
+version = "3.0.2"
 dependencies = [
  "ab_glyph",
  "flate2",

@@ -1,4 +1,4 @@
-// Сеть и bluetooth для всплывашек: Wi-Fi через iwd по системной шине, bluetooth через BlueZ.
+// Network and Bluetooth for popups: Wi-Fi through iwd or NetworkManager, Bluetooth through BlueZ.
 
 use crate::app::Msg;
 use calloop::channel::Sender;
@@ -19,6 +19,68 @@ pub struct WifiNet {
     /// объект Network и Station de iwd
     pub path: String,
     pub device: String,
+    pub backend: String,
+}
+
+fn parse_wifi_qr(text: &str) -> Option<(String, Option<String>)> {
+    let body = text.strip_prefix("WIFI:")?;
+    let mut fields = HashMap::new();
+    let (mut key, mut value, mut after_colon, mut escaped) = (String::new(), String::new(), false, false);
+    let mut entries = Vec::new();
+    for ch in body.chars() {
+        if escaped {
+            if ch.is_control() {
+                return None;
+            }
+            if after_colon { value.push(ch) } else { key.push(ch) }
+            escaped = false;
+        } else {
+            match ch {
+                '\\' => escaped = true,
+                ';' => {
+                    if after_colon && !key.is_empty() {
+                        entries.push((std::mem::take(&mut key), std::mem::take(&mut value)));
+                    }
+                    after_colon = false;
+                }
+                ':' if !after_colon => after_colon = true,
+                _ if after_colon => value.push(ch),
+                _ => key.push(ch),
+            }
+        }
+    }
+    if escaped {
+        return None;
+    }
+    if after_colon && !key.is_empty() {
+        entries.push((key, value));
+    }
+    fields.extend(entries);
+    let ssid = fields.get("S")?.clone();
+    if ssid.is_empty() || ssid.len() > 32 || ssid.chars().any(char::is_control) {
+        return None;
+    }
+    let kind = fields.get("T")?.to_ascii_lowercase();
+    let pass = fields.get("P").cloned().filter(|pass| !pass.is_empty());
+    if pass.as_ref().is_some_and(|pass| pass.chars().any(char::is_control)) {
+        return None;
+    }
+    match kind.as_str() {
+        "nopass" if pass.is_none() => Some((ssid, None)),
+        "wpa" | "wpa2" | "wpa3" | "sae" => {
+            let pass = pass?;
+            if !valid_wpa_passphrase(&pass) {
+                return None;
+            }
+            Some((ssid, Some(pass)))
+        }
+        _ => None,
+    }
+}
+
+fn valid_wpa_passphrase(pass: &str) -> bool {
+    (pass.is_ascii() && (8..=63).contains(&pass.len()))
+        || (pass.len() == 64 && pass.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[derive(Clone, Default, Debug)]
@@ -26,6 +88,7 @@ pub struct NetState {
     pub loaded: bool,
     pub wifi_present: bool,
     pub wifi_on: bool,
+    pub backend: String,
     pub nets: Vec<WifiNet>,
     pub active: Vec<(String, String, String)>,
     pub busy: bool,
@@ -81,17 +144,48 @@ fn security_label(kind: &str) -> String {
 }
 
 pub fn query_wifi(rescan: bool) -> NetState {
+    let preference = crate::config::Settings::load().network_backend;
+    let objects = iwd_objects();
+    let (iwd_device, iwd_station) = objects.as_ref().map_or((false, false), |(_, objects)| {
+        (
+            objects.values().any(|interfaces| interfaces.contains_key(IWD_DEVICE)),
+            objects.values().any(|interfaces| interfaces.contains_key(IWD_STATION)),
+        )
+    });
+    let nm = nm_available();
+    let backend = select_wifi_backend(&preference, iwd_device, iwd_station, nm);
+    match backend {
+        "iwd" => query_iwd(rescan),
+        "networkmanager" => query_nm(rescan),
+        _ => NetState { loaded: true, msg: crate::tf!("не найден iwd или NetworkManager", "neither iwd nor NetworkManager is available", "iwd nem NetworkManager estão disponíveis"), ..Default::default() },
+    }
+}
+
+fn select_wifi_backend(preference: &str, iwd_device: bool, iwd_station: bool, nm: bool) -> &'static str {
+    let iwd = iwd_device || iwd_station;
+    match preference {
+        "iwd" if iwd => "iwd",
+        "networkmanager" if nm => "networkmanager",
+        "auto" if iwd => "iwd",
+        _ if nm => "networkmanager",
+        _ if iwd => "iwd",
+        _ => "none",
+    }
+}
+
+fn query_iwd(rescan: bool) -> NetState {
     let mut s = NetState { loaded: true, ..Default::default() };
     let Some((c, mut objects)) = iwd_objects() else {
         s.msg = crate::tf!("iwd не доступен через D-Bus", "iwd is not available on D-Bus", "iwd não está disponível no D-Bus");
         return s;
     };
+    s.backend = "iwd".into();
+    s.wifi_present = true;
     let mut stations = Vec::new();
     for (path, interfaces) in &objects {
         let Some(device) = interfaces.get(IWD_DEVICE) else { continue };
         if !interfaces.contains_key(IWD_STATION) { continue }
         let powered = prop_bool(device, "Powered");
-        s.wifi_present = true;
         s.wifi_on |= powered;
         let name = prop_string(device, "Name");
         stations.push((path.to_string(), if name.is_empty() { path.to_string() } else { name }, powered));
@@ -130,6 +224,7 @@ pub fn query_wifi(rescan: bool) -> NetState {
                     sec: security_label(&kind),
                     path: network_path.to_string(),
                     device: station_path.clone(),
+                    backend: "iwd".into(),
                 };
                 if active {
                     s.active.push((ssid.clone(), "wi-fi".into(), device_name.clone()));
@@ -151,6 +246,199 @@ pub fn query_wifi(rescan: bool) -> NetState {
     s
 }
 
+fn nm_available() -> bool {
+    std::process::Command::new("nmcli").args(["-t", "-f", "WIFI", "general"]).output().is_ok_and(|out| out.status.success())
+}
+
+fn nm_output(args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("nmcli").args(args).output().map_err(|e| e.to_string())?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if error.is_empty() { format!("nmcli exited with {}", output.status) } else { error })
+    }
+}
+
+fn nm_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next().unwrap_or('\\') {
+                ':' => field.push(':'),
+                '\\' => field.push('\\'),
+                'n' => field.push('\n'),
+                'r' => field.push('\r'),
+                't' => field.push('\t'),
+                other => { field.push('\\'); field.push(other); }
+            },
+            ':' => fields.push(std::mem::take(&mut field)),
+            _ => field.push(c),
+        }
+    }
+    fields.push(field);
+    fields
+}
+
+fn wifi_escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | ';' | ',' | ':' | '"') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+fn wifi_qr_payload(ssid: &str, key_mgmt: &str, password: Option<&str>) -> Result<String, String> {
+    if ssid.is_empty() || ssid.len() > 32 || ssid.chars().any(char::is_control) {
+        return Err(crate::tf!("имя сети нельзя поместить в QR", "SSID cannot be encoded in a Wi-Fi QR", "el nombre de la red no se puede codificar en el QR").to_string());
+    }
+    let kind = key_mgmt.to_ascii_lowercase();
+    let ssid = wifi_escape(ssid);
+    match (kind.as_str(), password.filter(|password| !password.is_empty())) {
+        ("" | "none", None) => Ok(format!("WIFI:T:nopass;S:{ssid};;")),
+        ("wpa-psk" | "sae" | "wpa-psk-sae", Some(password)) if valid_wpa_passphrase(password) && !password.chars().any(char::is_control) => {
+            Ok(format!("WIFI:T:WPA;S:{ssid};P:{};;", wifi_escape(password)))
+        }
+        ("wpa-psk" | "sae" | "wpa-psk-sae", _) => Err(crate::tf!("no se pudo leer una contraseña WPA compatible", "could not read a supported WPA passphrase", "não foi possível ler uma senha WPA compatível").to_string()),
+        _ => Err(crate::tf!("tipo de seguridad no compatible para compartir", "this Wi-Fi security type cannot be shared as a QR", "este tipo de segurança Wi-Fi não pode ser compartilhado por QR").to_string()),
+    }
+}
+
+fn nm_wifi_credentials() -> Result<(String, String, WifiSecret), String> {
+    let active = nm_output(&["-t", "--escape", "yes", "-f", "NAME,TYPE", "connection", "show", "--active"])?;
+    let profile = active.lines().map(nm_fields).find_map(|row| {
+        (row.len() >= 2 && row[1] == "802-11-wireless").then(|| row[0].clone())
+    }).ok_or_else(|| crate::tf!("no hay una red Wi-Fi conectada", "no active Wi-Fi connection", "nenhuma rede Wi-Fi conectada").to_string())?;
+    let output = std::process::Command::new("nmcli")
+        .args(["--show-secrets", "-t", "--escape", "yes", "-g", "802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk", "connection", "show", &profile])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(crate::tf!("NetworkManager no devolvió los datos de acceso", "NetworkManager did not return the Wi-Fi credentials", "NetworkManager não retornou as credenciais Wi-Fi").to_string());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let values: Vec<String> = text.split_terminator('\n').map(|line| nm_fields(line).into_iter().next().unwrap_or_default()).collect();
+    if values.len() < 3 || values[0].is_empty() {
+        return Err(crate::tf!("NetworkManager no devolvió los datos de acceso", "NetworkManager did not return the Wi-Fi credentials", "NetworkManager não retornou as credenciais Wi-Fi").to_string());
+    }
+    let password = values[2].clone();
+    Ok((values[0].clone(), values[1].clone(), WifiSecret((!password.is_empty()).then_some(password))))
+}
+
+fn render_wifi_qr(payload: &str) -> Result<crate::gfx::Img, String> {
+    let code = qrcode::QrCode::new(payload.as_bytes())
+        .map_err(|_| crate::tf!("el QR supera el tamaño admitido", "Wi-Fi QR data is too large", "os dados do QR Wi-Fi são muito grandes").to_string())?;
+    let modules = code.width();
+    const SCALE: usize = 5;
+    const MARGIN: usize = 4;
+    let side = ((modules + MARGIN * 2) * SCALE) as i32;
+    let mut px = vec![0xffff_ffff; (side as usize) * (side as usize)];
+    for y in 0..modules {
+        for x in 0..modules {
+            if code[(x, y)] == qrcode::Color::Dark {
+                for dy in 0..SCALE {
+                    for dx in 0..SCALE {
+                        let px_x = (x + MARGIN) * SCALE + dx;
+                        let px_y = (y + MARGIN) * SCALE + dy;
+                        px[px_y * side as usize + px_x] = 0xff00_0000;
+                    }
+                }
+            }
+        }
+    }
+    Ok(crate::gfx::Img { w: side, h: side, px })
+}
+
+fn wifi_qr_image(backend: &str) -> Result<crate::gfx::Img, String> {
+    if backend != "networkmanager" {
+        return Err(crate::tf!("iwd no permite leer de forma segura la contraseña guardada", "iwd does not expose the saved passphrase safely", "iwd não expõe a senha salva com segurança").to_string());
+    }
+    let (ssid, key_mgmt, password) = nm_wifi_credentials()?;
+    let payload = WifiSecret(Some(wifi_qr_payload(&ssid, &key_mgmt, password.0.as_deref())?));
+    let result = render_wifi_qr(payload.0.as_deref().unwrap_or_default());
+    drop(payload);
+    result
+}
+
+pub fn wifi_share(tx: Sender<Msg>, backend: String) {
+    std::thread::spawn(move || {
+        let _ = tx.send(Msg::WifiQr(wifi_qr_image(&backend)));
+    });
+}
+
+fn query_nm(rescan: bool) -> NetState {
+    let mut state = NetState { loaded: true, backend: "networkmanager".into(), ..Default::default() };
+    match nm_output(&["-t", "-f", "WIFI", "general"]) {
+        Ok(value) => state.wifi_on = value.eq_ignore_ascii_case("enabled"),
+        Err(error) => state.msg = error.chars().take(80).collect(),
+    }
+    // Keep the switch visible whenever NetworkManager is reachable, including while its radio is off.
+    state.wifi_present = true;
+    if !state.wifi_on {
+        return state;
+    }
+    if rescan {
+        if let Err(error) = nm_output(&["device", "wifi", "rescan"]) {
+            state.msg = error.chars().take(80).collect();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let known: std::collections::HashSet<String> = nm_output(&["-t", "--escape", "yes", "-g", "802-11-wireless.ssid", "connection", "show"])
+        .unwrap_or_default()
+        .lines()
+        .filter(|ssid| !ssid.is_empty())
+        .map(str::to_string)
+        .collect();
+    let devices = nm_output(&["-t", "--escape", "yes", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"]).unwrap_or_default();
+    let mut active_device = String::new();
+    for row in devices.lines().map(nm_fields) {
+        if row.get(1).is_some_and(|kind| kind == "wifi") && row.get(2).is_some_and(|status| status == "connected") {
+            let name = row.get(3).cloned().unwrap_or_default();
+            let device = row.first().cloned().unwrap_or_default();
+            active_device = device.clone();
+            state.active.push((name, "wi-fi".into(), device));
+        }
+    }
+    let mut args = vec!["-t", "--escape", "yes", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"];
+    if rescan {
+        args.extend(["--rescan", "no"]);
+    }
+    let list = match nm_output(&args) {
+        Ok(list) => list,
+        Err(error) => {
+            state.msg = error.chars().take(80).collect();
+            return state;
+        }
+    };
+    let mut seen = std::collections::HashSet::new();
+    for row in list.lines().map(nm_fields) {
+        if row.len() < 4 || row[1].is_empty() || !seen.insert(row[1].clone()) {
+            continue;
+        }
+        let active = row[0] == "*";
+        let secure = !row[3].is_empty();
+        state.nets.push(WifiNet {
+            ssid: row[1].clone(),
+            signal: row[2].parse::<u8>().unwrap_or(0).min(100),
+            secure,
+            active,
+            known: known.contains(&row[1]),
+            sec: row[3].clone(),
+            path: String::new(),
+            device: active_device.clone(),
+            backend: "networkmanager".into(),
+        });
+    }
+    state.nets.sort_by(|a, b| b.active.cmp(&a.active).then(b.known.cmp(&a.known)).then(b.signal.cmp(&a.signal)));
+    state.nets.truncate(16);
+    state
+}
+
 pub fn refresh_wifi(tx: Sender<Msg>) {
     std::thread::spawn(move || {
         let _ = tx.send(Msg::Net(query_wifi(false)));
@@ -159,11 +447,22 @@ pub fn refresh_wifi(tx: Sender<Msg>) {
 
 /// radio Wi-Fi en iwd
 pub fn wifi_cmd(on: bool, tx: Sender<Msg>, mut cur: NetState) {
+    let backend = cur.backend.clone();
     cur.busy = true;
     cur.msg = String::new();
     cur.ask.clear();
     let _ = tx.send(Msg::Net(cur));
     std::thread::spawn(move || {
+        if backend == "networkmanager" {
+            let error = nm_output(&["radio", "wifi", if on { "on" } else { "off" }]).err();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let mut state = query_wifi(false);
+            if let Some(error) = error {
+                state.msg = error.chars().take(80).collect();
+            }
+            let _ = tx.send(Msg::Net(state));
+            return;
+        }
         let mut error = None;
         let Some((c, objects)) = iwd_objects() else {
             let _ = tx.send(Msg::Net(NetState { loaded: true, msg: crate::tf!("iwd не доступен через D-Bus", "iwd is not available on D-Bus", "iwd não está disponível no D-Bus"), ..Default::default() }));
@@ -171,7 +470,7 @@ pub fn wifi_cmd(on: bool, tx: Sender<Msg>, mut cur: NetState) {
         };
         let mut changed = false;
         for (path, interfaces) in &objects {
-            if !interfaces.contains_key(IWD_STATION) || !interfaces.contains_key(IWD_DEVICE) { continue }
+            if !interfaces.contains_key(IWD_DEVICE) { continue }
             let Ok(properties) = Proxy::new(&c, IWD, path.as_str(), "org.freedesktop.DBus.Properties") else { continue };
             match properties.call_method("Set", &(IWD_DEVICE, "Powered", Value::from(on))) {
                 Ok(_) => changed = true,
@@ -310,6 +609,39 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
     cur.ask.clear();
     let _ = tx.send(Msg::Net(cur));
     std::thread::spawn(move || {
+        if n.backend == "networkmanager" {
+            let pass = WifiSecret(pass);
+            let result = if n.active {
+                if n.device.is_empty() { Err("NetworkManager did not report the active Wi-Fi device".to_string()) }
+                else { nm_output(&["device", "disconnect", &n.device]).map(|_| ()) }
+            } else {
+                let mut cmd = std::process::Command::new("nmcli");
+                cmd.args(["--wait", "15", "device", "wifi", "connect", &n.ssid]);
+                if let Some(secret) = pass.0.as_deref().filter(|secret| !secret.is_empty()) {
+                    cmd.args(["password", secret]);
+                }
+                if !n.device.is_empty() {
+                    cmd.args(["ifname", &n.device]);
+                }
+                cmd.output().map_err(|error| error.to_string()).and_then(|output| {
+                    if output.status.success() { Ok(()) }
+                    else {
+                        let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                        Err(if error.is_empty() { format!("nmcli exited with {}", output.status) } else { error })
+                    }
+                })
+            };
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let mut state = query_wifi(false);
+            if let Err(error) = result {
+                state.msg = error.chars().take(80).collect();
+                if n.secure && !n.known && pass.0.is_none() {
+                    state.ask = n.ssid.clone();
+                }
+            }
+            let _ = tx.send(Msg::Net(state));
+            return;
+        }
         let _guard = IWD_AUTH_LOCK.lock().ok();
         let pass = WifiSecret(pass);
         let done = |msg: String, ask: bool| {
@@ -321,7 +653,7 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
             let _ = tx.send(Msg::Net(s));
         };
         if let Some(p) = pass.0.as_ref().filter(|p| !p.is_empty()) {
-            if n.secure && (!p.is_ascii() || !(8..=63).contains(&p.len())) {
+            if n.secure && !valid_wpa_passphrase(p) {
                 return done(crate::tf!("пароль — 8–63 ASCII-символа", "password must be 8–63 ASCII characters", "a senha precisa ter de 8 a 63 caracteres ASCII"), true);
             }
         }
@@ -332,6 +664,79 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
                 done(e.chars().take(60).collect(), ask)
             }
         }
+    });
+}
+
+fn scan_wifi_qr() -> Option<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let mut child = std::process::Command::new("aspire-shot")
+        .args(["area", "--qr-stdout"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut output = Vec::new();
+    let mut stdout = child.stdout.take()?;
+    if (&mut stdout).take(4097).read_to_end(&mut output).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    drop(stdout);
+    if output.len() > 4096 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    let success = child.wait().ok()?.success();
+    success.then(|| String::from_utf8(output).ok()).flatten().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
+}
+
+/// Inicia aspire-shot para leer un QR de Wi-Fi y conecta sin exponer la contraseña en el aviso.
+pub fn wifi_qr(tx: Sender<Msg>, mut cur: NetState) {
+    if cur.busy {
+        return;
+    }
+    cur.busy = true;
+    cur.ask.clear();
+    cur.msg = crate::tf!("выбери QR Wi-Fi на снимке", "select a Wi-Fi QR in the screenshot", "selecione um QR de Wi-Fi na captura").into();
+    let _ = tx.send(Msg::Net(cur.clone()));
+    std::thread::spawn(move || {
+        let mut state = cur;
+        let Some(text) = scan_wifi_qr() else {
+            state.busy = false;
+            state.msg = crate::tf!("QR Wi-Fi не распознан", "no Wi-Fi QR was detected", "nenhum QR de Wi-Fi foi detectado").into();
+            let _ = tx.send(Msg::Net(state));
+            return;
+        };
+        let Some((ssid, password)) = parse_wifi_qr(&text) else {
+            state.busy = false;
+            state.msg = crate::tf!("неподдерживаемая сеть в QR", "unsupported Wi-Fi QR", "rede Wi-Fi não compatível no QR").into();
+            let _ = tx.send(Msg::Net(state));
+            return;
+        };
+        state = query_wifi(true);
+        let network = state.nets.iter().find(|network| network.ssid == ssid).cloned().or_else(|| {
+            (state.backend == "networkmanager").then(|| WifiNet {
+                ssid: ssid.clone(),
+                secure: password.is_some(),
+                sec: if password.is_some() { "psk" } else { "open" }.into(),
+                backend: state.backend.clone(),
+                ..Default::default()
+            })
+        });
+        let Some(network) = network else {
+            state.msg = crate::tf!("сеть из QR не видна через iwd", "the QR network is not visible to iwd", "a rede do QR não está visível no iwd").into();
+            let _ = tx.send(Msg::Net(state));
+            return;
+        };
+        if network.active {
+            state.msg = crate::tf!("сеть уже подключена", "already connected to this network", "esta rede já está conectada").into();
+            let _ = tx.send(Msg::Net(state));
+            return;
+        }
+        wifi_connect(network, password, tx, state);
     });
 }
 
@@ -517,6 +922,7 @@ pub fn bt_toggle_dev(d: BtDev, tx: Sender<Msg>, mut cur: BtState) {
         let mut s = query_bt();
         s.msg = msg;
         s.op = true;
+        s.busy = String::new();
         let _ = tx.send(Msg::Bt(s));
     });
 }
@@ -556,6 +962,7 @@ pub fn bt_forget(adapter: &str, path: &str, tx: Sender<Msg>, mut cur: BtState) {
         let mut s = query_bt();
         s.msg = msg;
         s.op = true;
+        s.busy = String::new();
         let _ = tx.send(Msg::Bt(s));
     });
 }
@@ -585,6 +992,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wifi_qr_decodes_escaped_ssids_and_passwords() {
+        assert_eq!(
+            parse_wifi_qr(r"WIFI:T:WPA;S:Cafe\:Guest;P:p\;assword;;"),
+            Some(("Cafe:Guest".into(), Some("p;assword".into())))
+        );
+        assert_eq!(parse_wifi_qr("WIFI:T:nopass;S:Guest;;"), Some(("Guest".into(), None)));
+    }
+
+    #[test]
+    fn wifi_qr_rejects_invalid_passwords_unsupported_security_and_controls() {
+        assert!(parse_wifi_qr("WIFI:T:WPA;S:Home;P:short;;").is_none());
+        assert!(parse_wifi_qr("WIFI:T:WPA2-EAP;S:Office;P:longpassword;;").is_none());
+        assert!(parse_wifi_qr("WIFI:T:WPA;S:Home;P:password\n123;;").is_none());
+        assert!(parse_wifi_qr("WIFI:T:WPA;S:Home;P:password\\").is_none());
+        assert!(parse_wifi_qr("WIFI:T:nopass;S:Guest;P:secret;;").is_none());
+    }
+
+    #[test]
+    fn generated_wifi_qr_includes_password_and_escapes_delimiters() {
+        let payload = wifi_qr_payload("Cafe;Guest", "wpa-psk", Some("p;assword:42")).unwrap();
+        assert_eq!(payload, r"WIFI:T:WPA;S:Cafe\;Guest;P:p\;assword\:42;;");
+        assert_eq!(parse_wifi_qr(&payload), Some(("Cafe;Guest".into(), Some("p;assword:42".into()))));
+
+        let open = wifi_qr_payload("Guest", "", None).unwrap();
+        assert_eq!(open, "WIFI:T:nopass;S:Guest;;");
+        assert_eq!(parse_wifi_qr(&open), Some(("Guest".into(), None)));
+        assert!(wifi_qr_payload("Office", "wpa-eap", Some("password" )).is_err());
+    }
+
+    #[test]
+    fn generated_wifi_qr_bitmap_has_a_quiet_zone_and_dark_modules() {
+        let image = render_wifi_qr("WIFI:T:nopass;S:Guest;;").unwrap();
+        assert!(image.w >= 100);
+        assert_eq!(image.w, image.h);
+        assert_eq!(image.px[0], 0xffff_ffff);
+        assert!(image.px.iter().any(|pixel| *pixel == 0xff00_0000));
+    }
+
+    #[test]
     fn iwd_signal_strength_is_mapped_to_bar_percentage() {
         assert_eq!(signal_percent(0), 100);
         assert_eq!(signal_percent(-4_000), 60);
@@ -599,5 +1045,17 @@ mod tests {
         assert_eq!(security_label("psk"), "WPA");
         assert_eq!(security_label("8021x"), "802.1X");
         assert!(needs_passphrase("net.connman.iwd.NotConfigured"));
+    }
+
+    #[test]
+    fn nmcli_fields_keep_escaped_delimiters_and_control_characters() {
+        assert_eq!(nm_fields(r"*:Cafe\:Home:81:WPA2\\WPA3"), vec!["*", "Cafe:Home", "81", r"WPA2\WPA3"].into_iter().map(str::to_string).collect::<Vec<_>>());
+        assert_eq!(nm_fields(r"*:line\nbreak:20:"), vec!["*", "line\nbreak", "20", ""].into_iter().map(str::to_string).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn iwd_device_keeps_power_control_available_without_station_interface() {
+        assert_eq!(select_wifi_backend("iwd", true, false, false), "iwd");
+        assert_eq!(select_wifi_backend("auto", true, false, true), "iwd");
     }
 }

@@ -19,14 +19,26 @@ pub struct Face {
     pub px: u16,
 }
 
-pub const PX: Face = Face { kind: Kind::Px, px: 16 };
-pub const PX24: Face = Face { kind: Kind::Px, px: 24 };
+pub const PX: Face = Face {
+    kind: Kind::Px,
+    px: 16,
+};
+pub const PX24: Face = Face {
+    kind: Kind::Px,
+    px: 24,
+};
 
 pub fn px(size: u16) -> Face {
-    Face { kind: Kind::Px, px: size }
+    Face {
+        kind: Kind::Px,
+        px: size,
+    }
 }
 pub fn jp(size: u16) -> Face {
-    Face { kind: Kind::Jp, px: size }
+    Face {
+        kind: Kind::Jp,
+        px: size,
+    }
 }
 
 pub struct Glyph {
@@ -64,7 +76,21 @@ impl Src {
 /// Comprueba por el nombre si la fuente es pixelada; esas fuentes se dibujan sin suavizado ni ajuste de tamaño.
 pub fn is_pixel_family(f: &str) -> bool {
     let f = f.to_lowercase();
-    ["pixel", "tiny5", "monocraft", "terminess", "dotgothic", "silkscreen", "press start", "unifont", "bitmap", "tamzen", "cozette"].iter().any(|p| f.contains(p))
+    [
+        "pixel",
+        "tiny5",
+        "monocraft",
+        "terminess",
+        "dotgothic",
+        "silkscreen",
+        "press start",
+        "unifont",
+        "bitmap",
+        "tamzen",
+        "cozette",
+    ]
+    .iter()
+    .any(|p| f.contains(p))
 }
 
 /// Devuelve la altura de la mayúscula H como fracción del tamaño de la fuente.
@@ -78,7 +104,13 @@ fn cap(font: &FontRef<'static>) -> Option<f32> {
 fn embedded(srcs: &mut Vec<Src>) -> Option<usize> {
     static TINY5: &[u8] = include_bytes!("../fonts/Tiny5.ttf");
     let font = FontRef::try_from_slice(TINY5).ok()?;
-    srcs.push(Src { font: Some(font), lazy: None, ft: None, pixel: true, k: 1.0 });
+    srcs.push(Src {
+        font: Some(font),
+        lazy: None,
+        ft: None,
+        pixel: true,
+        k: 1.0,
+    });
     Some(srcs.len() - 1)
 }
 #[cfg(not(feature = "tiny5"))]
@@ -107,8 +139,14 @@ type FoundEntry = (String, Option<String>, (String, u32));
 /// en el siguiente intento.
 static FOUND: std::sync::Mutex<Vec<FoundEntry>> = std::sync::Mutex::new(Vec::new());
 
-fn fc_find(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
-    if let Some(hit) = FOUND.lock().ok()?.iter().find(|(p, w, _)| (p.as_str(), w.as_deref()) == (pattern, want)).map(|x| x.2.clone()) {
+pub(crate) fn fc_find(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
+    if let Some(hit) = FOUND
+        .lock()
+        .ok()?
+        .iter()
+        .find(|(p, w, _)| (p.as_str(), w.as_deref()) == (pattern, want))
+        .map(|x| x.2.clone())
+    {
         return Some(hit);
     }
     let r = fc_match(pattern, want)?;
@@ -119,7 +157,10 @@ fn fc_find(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
 }
 
 fn fc_match(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
-    let out = Command::new("fc-match").args(["-f", "%{family}\x1f%{file}\x1f%{index}", "--", pattern]).output().ok()?;
+    let out = Command::new("fc-match")
+        .args(["-f", "%{family}\x1f%{file}\x1f%{index}", "--", pattern])
+        .output()
+        .ok()?;
     let s = String::from_utf8_lossy(&out.stdout).to_string();
     let mut it = s.split('\x1f');
     let fam = it.next()?.to_lowercase();
@@ -149,7 +190,7 @@ fn load(file: &str, idx: u32) -> Option<FontRef<'static>> {
 /// de verdad al rasterizar glifos, y el kernel las recupera bajo presión. Si el archivo se
 /// trunca en disco el acceso puede fallar (SIGBUS); las fuentes instaladas no cambian en
 /// caliente. Si mmap falla, se lee como antes.
-fn font_bytes(file: &str) -> Option<&'static [u8]> {
+pub(crate) fn font_bytes(file: &str) -> Option<&'static [u8]> {
     const MAX_FONT: u64 = 128 << 20;
     let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, data)) = loaded.iter().find(|(f, _)| f == file) {
@@ -201,23 +242,43 @@ impl Fonts {
     pub fn with(family: &str) -> Fonts {
         let family = family.trim();
         let mut srcs: Vec<Src> = vec![];
-        let add = |pat: &str, want: Option<&str>, pixel: bool, srcs: &mut Vec<Src>| -> Option<usize> {
-            let (f, i) = fc_find(pat, want)?;
-            let font = load(&f, i)?;
-            srcs.push(Src { font: Some(font), lazy: None, ft: None, pixel, k: 1.0 });
-            Some(srcs.len() - 1)
-        };
-        let add_lazy = |pat: &str, want: Option<&str>, pixel: bool, srcs: &mut Vec<Src>| -> Option<usize> {
-            let (f, i) = fc_find(pat, want)?;
-            srcs.push(Src { font: None, lazy: Some((f, i)), ft: None, pixel, k: 1.0 });
-            Some(srcs.len() - 1)
-        };
+        let add =
+            |pat: &str, want: Option<&str>, pixel: bool, srcs: &mut Vec<Src>| -> Option<usize> {
+                let (f, i) = fc_find(pat, want)?;
+                let font = load(&f, i)?;
+                srcs.push(Src {
+                    font: Some(font),
+                    lazy: None,
+                    ft: None,
+                    pixel,
+                    k: 1.0,
+                });
+                Some(srcs.len() - 1)
+            };
+        let add_lazy =
+            |pat: &str, want: Option<&str>, pixel: bool, srcs: &mut Vec<Src>| -> Option<usize> {
+                let (f, i) = fc_find(pat, want)?;
+                srcs.push(Src {
+                    font: None,
+                    lazy: Some((f, i)),
+                    ft: None,
+                    pixel,
+                    k: 1.0,
+                });
+                Some(srcs.len() - 1)
+            };
         // Para una familia genérica (sans, serif), acepta el resultado de fontconfig aunque el nombre concreto sea distinto.
-        let generic = matches!(family.to_lowercase().as_str(), "sans" | "sans-serif" | "serif" | "monospace");
+        let generic = matches!(
+            family.to_lowercase().as_str(),
+            "sans" | "sans-serif" | "serif" | "monospace"
+        );
         let custom = if family.is_empty() || family.eq_ignore_ascii_case("tiny5") {
             None
         } else {
-            let (want, pixel) = ((!generic).then_some(family), !generic && is_pixel_family(family));
+            let (want, pixel) = (
+                (!generic).then_some(family),
+                !generic && is_pixel_family(family),
+            );
             let c = add(family, want, pixel, &mut srcs);
             // Dibuja la fuente normal elegida por el usuario con hinting de FreeType; sin él, el texto se ve borroso a 13–14 px.
             if let (Some(c), false, Some((f, i))) = (c, pixel, fc_find(family, want)) {
@@ -228,15 +289,23 @@ impl Fonts {
         let tiny = add("Tiny5", Some("tiny5"), true, &mut srcs).or_else(|| embedded(&mut srcs));
         if let Some(c) = custom {
             if !srcs[c].pixel {
-                let a = tiny.and_then(|t| srcs[t].font.as_ref().and_then(cap)).unwrap_or(TINY_CAP);
+                let a = tiny
+                    .and_then(|t| srcs[t].font.as_ref().and_then(cap))
+                    .unwrap_or(TINY_CAP);
                 if let Some(b) = srcs[c].font.as_ref().and_then(cap) {
                     srcs[c].k = (a / b).clamp(0.5, 1.5);
                 }
             }
         }
         let dot = add("DotGothic16", Some("dotgothic"), true, &mut srcs);
-        let mono = add("Monocraft", Some("monocraft"), true, &mut srcs)
-            .or_else(|| add("Terminess Nerd Font Mono", Some("terminess"), true, &mut srcs));
+        let mono = add("Monocraft", Some("monocraft"), true, &mut srcs).or_else(|| {
+            add(
+                "Terminess Nerd Font Mono",
+                Some("terminess"),
+                true,
+                &mut srcs,
+            )
+        });
         let sans = add("sans-serif:lang=ru", None, false, &mut srcs);
         // Carga de forma diferida las grandes colecciones CJK/emoji del sistema (decenas de MB) cuando falte un glifo.
         let cjk = add_lazy("sans-serif:lang=ja", None, false, &mut srcs);
@@ -254,14 +323,21 @@ impl Fonts {
         // se obtienen de una fuente normal del sistema con el mismo tamaño y hinting, no de Tiny5 pixelada en mitad de una palabra.
         let smooth = custom.filter(|&c| !srcs[c].pixel);
         if let (Some(c), Some(s)) = (smooth, sans) {
-            if let (Some(a), Some(b)) = (srcs[c].font.as_ref().and_then(cap).map(|x| x * srcs[c].k), srcs[s].font.as_ref().and_then(cap)) {
+            if let (Some(a), Some(b)) = (
+                srcs[c].font.as_ref().and_then(cap).map(|x| x * srcs[c].k),
+                srcs[s].font.as_ref().and_then(cap),
+            ) {
                 srcs[s].k = (a / b).clamp(0.5, 1.5);
             }
             if let Some((f, i)) = fc_find("sans-serif:lang=ru", None) {
                 srcs[s].ft = font_bytes(&f).and_then(|d| crate::ft::face(&f, d, i));
             }
         }
-        let chain_px = if smooth.is_some() { chain(&[custom, sans, tiny, mono, dot, cjk, emoji]) } else { chain(&[custom, tiny, mono, dot, sans, cjk, emoji]) };
+        let chain_px = if smooth.is_some() {
+            chain(&[custom, sans, tiny, mono, dot, cjk, emoji])
+        } else {
+            chain(&[custom, tiny, mono, dot, sans, cjk, emoji])
+        };
         let chain_jp = chain(&[dot, tiny, cjk, sans]);
         let mut f = Fonts {
             srcs,
@@ -272,7 +348,10 @@ impl Fonts {
             ellipsis: "…",
         };
         if let Some(&first) = f.chain_px.first() {
-            if f.srcs[first].ensure().is_some_and(|font| font.glyph_id('…').0 == 0) {
+            if f.srcs[first]
+                .ensure()
+                .is_some_and(|font| font.glyph_id('…').0 == 0)
+            {
                 f.ellipsis = "..";
             }
         }
@@ -284,15 +363,40 @@ impl Fonts {
     /// Si falta Tiny5, usa el mismo comportamiento que Fonts::new().
     pub fn bundled(dir: &std::path::Path) -> Fonts {
         let file = |n: &str| load(&dir.join(n).to_string_lossy(), 0);
-        let Some(tiny) = file("Tiny5.ttf") else { return Fonts::new() };
-        let ellipsis = if tiny.glyph_id('…').0 == 0 { ".." } else { "…" };
-        let mut srcs = vec![Src { font: Some(tiny), lazy: None, ft: None, pixel: true, k: 1.0 }];
+        let Some(tiny) = file("Tiny5.ttf") else {
+            return Fonts::new();
+        };
+        let ellipsis = if tiny.glyph_id('…').0 == 0 {
+            ".."
+        } else {
+            "…"
+        };
+        let mut srcs = vec![Src {
+            font: Some(tiny),
+            lazy: None,
+            ft: None,
+            pixel: true,
+            k: 1.0,
+        }];
         if let Some(d) = file("DotGothic16-Regular.ttf") {
-            srcs.push(Src { font: Some(d), lazy: None, ft: None, pixel: true, k: 1.0 });
+            srcs.push(Src {
+                font: Some(d),
+                lazy: None,
+                ft: None,
+                pixel: true,
+                k: 1.0,
+            });
         }
         let chain_px: Vec<usize> = (0..srcs.len()).collect();
         let chain_jp: Vec<usize> = chain_px.iter().rev().copied().collect();
-        Fonts { srcs, chain_px, chain_jp, cache: HashMap::new(), adv_cache: HashMap::new(), ellipsis }
+        Fonts {
+            srcs,
+            chain_px,
+            chain_jp,
+            cache: HashMap::new(),
+            adv_cache: HashMap::new(),
+            ellipsis,
+        }
     }
 
     fn chain(&self, k: Kind) -> &[usize] {
@@ -318,14 +422,24 @@ impl Fonts {
 
     pub fn ascent(&self, face: Face) -> i32 {
         match self.primary(face) {
-            Some(src) if src.ft.is_some() => src.ft.and_then(|f| f.metrics(self.em(face) * src.k)).map_or(face.px as i32, |m| m.0),
-            Some(src) => src.font.as_ref().map_or(face.px as i32, |f| f.as_scaled(Self::scale(f, self.em(face) * src.k)).ascent().round() as i32),
+            Some(src) if src.ft.is_some() => src
+                .ft
+                .and_then(|f| f.metrics(self.em(face) * src.k))
+                .map_or(face.px as i32, |m| m.0),
+            Some(src) => src.font.as_ref().map_or(face.px as i32, |f| {
+                f.as_scaled(Self::scale(f, self.em(face) * src.k))
+                    .ascent()
+                    .round() as i32
+            }),
             None => face.px as i32,
         }
     }
     pub fn line(&self, face: Face) -> i32 {
         match self.primary(face) {
-            Some(src) if src.ft.is_some() => src.ft.and_then(|f| f.metrics(self.em(face) * src.k)).map_or(face.px as i32 + 4, |m| m.0 + m.1),
+            Some(src) if src.ft.is_some() => src
+                .ft
+                .and_then(|f| f.metrics(self.em(face) * src.k))
+                .map_or(face.px as i32 + 4, |m| m.0 + m.1),
             Some(src) => src.font.as_ref().map_or(face.px as i32 + 4, |f| {
                 let s = f.as_scaled(Self::scale(f, self.em(face) * src.k));
                 (s.ascent() - s.descent()).round() as i32
@@ -358,7 +472,9 @@ impl Fonts {
                 if let Some(a) = src.ft.and_then(|f| f.advance(self.em(face) * src.k, ch)) {
                     a
                 } else if let Some(f) = src.font.as_ref() {
-                    f.as_scaled(Self::scale(f, self.em(face) * src.k)).h_advance(g).round() as i32
+                    f.as_scaled(Self::scale(f, self.em(face) * src.k))
+                        .h_advance(g)
+                        .round() as i32
                 } else {
                     (face.px / 2) as i32
                 }
@@ -390,7 +506,14 @@ impl Fonts {
             Some(x) => x,
             None => {
                 // Si no existe en ninguna fuente, devuelve un glifo vacío del ancho correspondiente.
-                return Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] });
+                return Some(Glyph {
+                    w: 0,
+                    h: 0,
+                    left: 0,
+                    top: 0,
+                    adv,
+                    cov: vec![],
+                });
             }
         };
         let src = &self.srcs[i];
@@ -398,12 +521,26 @@ impl Fonts {
             return Some(Glyph { adv, ..g });
         }
         let Some(font) = src.font.as_ref() else {
-            return Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] });
+            return Some(Glyph {
+                w: 0,
+                h: 0,
+                left: 0,
+                top: 0,
+                adv,
+                cov: vec![],
+            });
         };
         let scale = Self::scale(font, self.em(face) * src.k);
         let glyph = gid.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
         let Some(og) = font.outline_glyph(glyph) else {
-            return Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] });
+            return Some(Glyph {
+                w: 0,
+                h: 0,
+                left: 0,
+                top: 0,
+                adv,
+                cov: vec![],
+            });
         };
         let b = og.px_bounds();
         let w = b.width().ceil().clamp(0.0, 4096.0) as i32;
@@ -413,21 +550,38 @@ impl Fonts {
         let pixel = src.pixel;
         let wu = w as usize;
         og.draw(|x, y, c| {
-            if let Some(idx) = (y as usize).checked_mul(wu).and_then(|r| r.checked_add(x as usize)) {
+            if let Some(idx) = (y as usize)
+                .checked_mul(wu)
+                .and_then(|r| r.checked_add(x as usize))
+            {
                 if idx < cov.len() {
                     cov[idx] = if pixel {
-                        if c >= 0.5 { 255 } else { 0 }
+                        if c >= 0.5 {
+                            255
+                        } else {
+                            0
+                        }
                     } else {
                         (c.clamp(0.0, 1.0) * 255.0) as u8
                     };
                 }
             }
         });
-        Some(Glyph { w, h, left: b.min.x.round() as i32, top: b.min.y.round() as i32, adv, cov })
+        Some(Glyph {
+            w,
+            h,
+            left: b.min.x.round() as i32,
+            top: b.min.y.round() as i32,
+            adv,
+            cov,
+        })
     }
 
     pub fn width(&mut self, face: Face, s: &str) -> i32 {
-        s.chars().filter(|c| *c != '\n').map(|c| self.advance(face, c)).sum()
+        s.chars()
+            .filter(|c| *c != '\n')
+            .map(|c| self.advance(face, c))
+            .sum()
     }
 
     /// Trunca la cadena a `max` píxeles y añade puntos suspensivos; si cabe, la devuelve intacta.

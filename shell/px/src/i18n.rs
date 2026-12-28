@@ -25,7 +25,13 @@ static LANGUAGE: AtomicU8 = AtomicU8::new(RU);
 
 /// Normaliza el idioma para Ajustes: código de LANGS (cualquier variante de «pt» se convierte en «pt-BR»); vacío significa idioma del sistema.
 pub fn normalize(tag: &str) -> &'static str {
-    let tag = tag.trim().split(['.', '@']).next().unwrap_or("").replace('_', "-").to_ascii_lowercase();
+    let tag = tag
+        .trim()
+        .split(['.', '@'])
+        .next()
+        .unwrap_or("")
+        .replace('_', "-")
+        .to_ascii_lowercase();
     match tag.split('-').next().unwrap_or("") {
         "pt" => "pt-BR",
         "" => "",
@@ -38,19 +44,32 @@ fn index(code: &str) -> Option<u8> {
 }
 
 fn resolve(explicit: &str, locales: &[&str]) -> u8 {
-    let source = if explicit.is_empty() { locales.iter().copied().find(|s| !s.is_empty()).unwrap_or("") } else { explicit };
+    let source = if explicit.is_empty() {
+        locales
+            .iter()
+            .copied()
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+    } else {
+        explicit
+    };
     index(normalize(source)).unwrap_or(EN)
 }
 
 pub fn set(lang: &str) {
-    let locales: Vec<String> = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().map(|k| std::env::var(k).unwrap_or_default()).collect();
+    let locales: Vec<String> = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .map(|k| std::env::var(k).unwrap_or_default())
+        .collect();
     let refs: Vec<&str> = locales.iter().map(String::as_str).collect();
     LANGUAGE.store(resolve(lang, &refs), Ordering::Relaxed);
 }
 
 /// Código del idioma actual («ru», «en», «pt-BR», «de»…).
 pub fn code() -> &'static str {
-    LANGS.get(LANGUAGE.load(Ordering::Relaxed) as usize).map_or("en", |l| l.0)
+    LANGS
+        .get(LANGUAGE.load(Ordering::Relaxed) as usize)
+        .map_or("en", |l| l.0)
 }
 
 /// Devuelve el nombre del idioma en ese idioma; una cadena vacía indica que no se encontró.
@@ -69,8 +88,34 @@ pub fn pt_br() -> bool {
 /// Devuelve la fecha larga en el idioma de la interfaz. El día de la semana y el mes ya están traducidos
 /// (el mes está en nominativo, como en la tabla); el orden, la preposición, el punto y el caso varían según el idioma.
 pub fn long_date(wday: &str, day: u32, mon: usize, mon_name: &str) -> String {
-    const UK: [&str; 12] = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"];
-    const PL: [&str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
+    const UK: [&str; 12] = [
+        "січня",
+        "лютого",
+        "березня",
+        "квітня",
+        "травня",
+        "червня",
+        "липня",
+        "серпня",
+        "вересня",
+        "жовтня",
+        "листопада",
+        "грудня",
+    ];
+    const PL: [&str; 12] = [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia",
+    ];
     let m = mon.min(11);
     match code() {
         "pt-BR" | "es" => format!("{wday}, {day} de {}", mon_name.to_lowercase()),
@@ -186,7 +231,14 @@ mod tests {
 
     #[test]
     fn locale_aliases_and_settings_values() {
-        for tag in ["pt-BR", "pt_BR", "pt_BR.UTF-8", "PT-br", "pt", "pt_PT.UTF-8"] {
+        for tag in [
+            "pt-BR",
+            "pt_BR",
+            "pt_BR.UTF-8",
+            "PT-br",
+            "pt",
+            "pt_PT.UTF-8",
+        ] {
             assert_eq!(normalize(tag), "pt-BR", "{tag}");
             assert_eq!(LANGS[resolve(tag, &["ru_RU.UTF-8"]) as usize].0, "pt-BR");
         }
@@ -225,11 +277,28 @@ mod tests {
 
     #[test]
     fn refill_moves_values_into_another_template() {
-        assert_eq!(refill("up {} d {} h", "up 3 d 4 h", "{} d {} h aktiv").as_deref(), Some("3 d 4 h aktiv"));
+        assert_eq!(
+            refill("up {} d {} h", "up 3 d 4 h", "{} d {} h aktiv").as_deref(),
+            Some("3 d 4 h aktiv")
+        );
         // Campos posicionales con especificador y campos con nombre; los repetidos se emparejan por orden.
-        assert_eq!(refill("{:.1} GB of {:.1} GB", "1.5 GB of 8.0 GB", "{:.1} Go sur {:.1} Go").as_deref(), Some("1.5 Go sur 8.0 Go"));
-        assert_eq!(refill("error: {e}", "error: no such file", "Fehler: {e}").as_deref(), Some("Fehler: no such file"));
-        assert_eq!(refill("{{x}} {} left", "{x} 5 left", "zostało {} {{x}}").as_deref(), Some("zostało 5 {x}"));
+        assert_eq!(
+            refill(
+                "{:.1} GB of {:.1} GB",
+                "1.5 GB of 8.0 GB",
+                "{:.1} Go sur {:.1} Go"
+            )
+            .as_deref(),
+            Some("1.5 Go sur 8.0 Go")
+        );
+        assert_eq!(
+            refill("error: {e}", "error: no such file", "Fehler: {e}").as_deref(),
+            Some("Fehler: no such file")
+        );
+        assert_eq!(
+            refill("{{x}} {} left", "{x} 5 left", "zostało {} {{x}}").as_deref(),
+            Some("zostało 5 {x}")
+        );
         // Casos que no coinciden con la plantilla o contienen dos campos consecutivos: no se pueden reemplazar.
         assert_eq!(refill("{} of {}", "5 from 6", "{} de {}"), None);
         assert_eq!(refill("{}{}", "56", "{}{}"), None);

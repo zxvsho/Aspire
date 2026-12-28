@@ -48,6 +48,27 @@ pub fn spawn(job: Job, send: impl Fn(Ev) + Send + 'static) {
     std::thread::spawn(move || run(job, &send));
 }
 
+pub fn extract_archive(src: &Path) -> Result<(), String> {
+    let dst = src.parent().unwrap_or_else(|| Path::new("."));
+    let errors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let result = errors.clone();
+    let send = move |event| match event {
+        Ev::Done { errors, .. } => *result.lock().unwrap() = errors,
+        Ev::Conflict { reply, .. } => { let _ = reply.send((Resolve::Skip, false)); }
+        Ev::Progress { .. } => {}
+    };
+    run(Job {
+        id: 0,
+        kind: Kind::Extract,
+        srcs: vec![src.to_path_buf()],
+        dst: dst.to_path_buf(),
+        name: String::new(),
+        stop: Arc::new(AtomicBool::new(false)),
+    }, &send);
+    let errors = errors.lock().unwrap();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
+
 struct Ctx<'a> {
     id: u32,
     send: &'a dyn Fn(Ev),
@@ -470,6 +491,25 @@ mod tests {
         assert!(!src.exists());
         assert_eq!(std::fs::read_to_string(merged.join("new")).unwrap(), "new contents");
         assert_eq!(std::fs::read_to_string(merged.join("existing")).unwrap(), "existing contents");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn extracts_archives_into_a_new_sibling_directory() {
+        if !std::process::Command::new("bsdtar").arg("--version").output().is_ok_and(|out| out.status.success()) {
+            return;
+        }
+        let dir = aspire_px::paths::private_tmp("ops-extract-test").expect("tmp");
+        let source = dir.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("payload.txt"), "archive contents").unwrap();
+        let archive = dir.join("bundle.tar");
+        let status = std::process::Command::new("bsdtar").args(["-cf"]).arg(&archive).arg("-C").arg(&source).args(["--", "payload.txt"]).status().unwrap();
+        assert!(status.success());
+
+        extract_archive(&archive).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dir.join("bundle/payload.txt")).unwrap(), "archive contents");
         let _ = std::fs::remove_dir_all(dir);
     }
 

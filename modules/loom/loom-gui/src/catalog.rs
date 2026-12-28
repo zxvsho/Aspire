@@ -1,6 +1,5 @@
 use loom_core::scheme::{Scheme, Variant};
 use loom_core::store::{Favorites, Store};
-use loom_core::tinty::{SchemeSummary, Tinty};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +11,7 @@ pub struct ThemeEntry {
     pub source: String,
     pub variant: Variant,
     pub colors: Vec<loom_core::color::Rgb>,
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -30,19 +30,40 @@ pub fn load() -> Result<Catalog, String> {
     let mut themes = Vec::new();
     let own = store.list_themes().map_err(|error| error.to_string())?;
     for scheme in own {
-        themes.push(from_scheme(scheme, "Loom"));
+        let mut entry = from_scheme(scheme.clone(), "Loom");
+        entry.path = store.theme_path(&scheme.slug).ok();
+        themes.push(entry);
     }
 
-    let tinty = Tinty::new();
-    let mut catalog_warning = String::new();
-    if tinty.is_available() {
-        match tinty.list_previews() {
-            Ok(summaries) => {
-                for (summary, colors) in summaries {
-                    themes.push(from_summary(summary, colors));
+    let catalog_warning = String::new();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(home) = home {
+        for directory in [
+            home.join(".local/share/aspire-shell/themes/base16"),
+            home.join(".local/share/loom/themes"),
+        ] {
+            if let Ok(entries) = fs::read_dir(directory) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.extension().is_some_and(|extension| {
+                        extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml")
+                    }) {
+                        continue;
+                    }
+                    let Ok(text) = fs::read_to_string(&path) else { continue };
+                    let Ok(mut scheme) = loom_core::scheme::Scheme::from_tinty_yaml(&text) else { continue };
+                    if scheme.system == loom_core::scheme::System::Base16 {
+                        if let Ok(base24) = loom_core::extract::into_base24(scheme.clone(), loom_core::extract::Practical::Faithful) {
+                            scheme = base24;
+                        }
+                    }
+                    let mut entry = from_scheme(scheme, "Aspire");
+                    entry.path = Some(path);
+                    if !themes.iter().any(|existing: &ThemeEntry| existing.id == entry.id) {
+                        themes.push(entry);
+                    }
                 }
             }
-            Err(error) => catalog_warning = format!("Catálogo de Tinty no disponible: {error}"),
         }
     }
     themes.sort_by(|left, right| {
@@ -65,52 +86,13 @@ pub fn load() -> Result<Catalog, String> {
 }
 
 fn preset_indices(themes: &[ThemeEntry]) -> Vec<usize> {
-    let mut presets: Vec<_> = themes
+    let presets: Vec<_> = themes
         .iter()
         .enumerate()
         .filter(|(_, theme)| theme.source == "Loom")
         .map(|(index, _)| index)
         .take(39)
         .collect();
-    for slug in [
-        "nord",
-        "dracula",
-        "tokyo-night-dark",
-        "catppuccin-mocha",
-        "gruvbox-dark",
-        "one-dark",
-        "monokai",
-        "palenight",
-        "rose-pine",
-        "everforest",
-        "osaka-jade",
-        "kanagawa",
-        "nightfox",
-        "ayu-mirage",
-        "oceanicnext",
-        "solarized-dark",
-        "gruvbox-material-dark-medium",
-        "material",
-        "onedark",
-        "horizon-dark",
-        "ayu-dark",
-        "tokyo-night-moon",
-        "catppuccin-latte",
-        "solarized-light",
-        "nord-light",
-    ] {
-        if presets.len() == 39 {
-            break;
-        }
-        if let Some(index) = ["base24-", "base16-"].into_iter().find_map(|prefix| {
-            let id = format!("{prefix}{slug}");
-            themes.iter().position(|theme| {
-                theme.source == "tinty" && theme.id == id && !theme.colors.is_empty()
-            })
-        }) {
-            presets.push(index);
-        }
-    }
     presets
 }
 
@@ -135,17 +117,7 @@ pub fn from_scheme(scheme: Scheme, source: &str) -> ThemeEntry {
         source: source.to_string(),
         variant: scheme.variant,
         colors,
-    }
-}
-
-fn from_summary(summary: SchemeSummary, colors: Vec<loom_core::color::Rgb>) -> ThemeEntry {
-    ThemeEntry {
-        id: summary.id,
-        name: summary.name,
-        system: summary.system.as_str().to_string(),
-        source: String::from("tinty"),
-        variant: summary.variant,
-        colors,
+        path: None,
     }
 }
 

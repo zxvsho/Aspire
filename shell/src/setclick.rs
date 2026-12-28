@@ -6,7 +6,7 @@ use crate::config::Widget;
 use crate::settings::cycle;
 use crate::theme::{parse_hex, PRESETS};
 use crate::ui::Act;
-use crate::widgets::{self, ANIMS, COLORS, SIZES, SOURCES, STYLES};
+use crate::widgets::{self, ANIMS, APPEARS, COLORS, SIZES, SOURCES, STYLES};
 use std::path::Path;
 
 impl App {
@@ -18,6 +18,18 @@ impl App {
         if matches!(a, Act::SCycle("theme_base16_pick")) {
             self.theme_base16_pick();
             return true;
+        }
+        if matches!(a, Act::SCycle("app_icon_pick")) {
+            self.app_icon_pick();
+            return true;
+        }
+        match a {
+            Act::FontPick(target) => {
+                self.font_target(target);
+                return true;
+            }
+            Act::FontSet(name) => return self.font_set(name),
+            _ => {}
         }
         let s = &mut self.st.set;
         match a {
@@ -40,6 +52,14 @@ impl App {
             Act::CustomDel(i) => self.custom_del(*i),
             Act::STab(id) => {
                 self.st.stab = id;
+                if s.last_settings_tab != *id {
+                    s.last_settings_tab = (*id).into();
+                    self.save_now();
+                }
+                if *id == "launcher" {
+                    self.st.launcher.style_pick = None;
+                    self.st.launcher.img_dir_field.set(&self.st.set.launcher_img_dir);
+                }
                 self.st.field_focus = None;
                 self.keys_capture(None);
                 self.tab_probe();
@@ -129,6 +149,7 @@ impl App {
                     "shot_save" => c.save = !c.save,
                     "shot_loupe" => c.loupe = !c.loupe,
                     "shot_notify" => c.notify = !c.notify,
+                    "shot_panels" => c.capture_panels = !c.capture_panels,
                     _ => {}
                 }
                 c.save();
@@ -137,7 +158,18 @@ impl App {
             Act::SBool(k) => {
                 match *k {
                     "animations" => s.animations = !s.animations,
-                    "lite" => s.lite = !s.lite,
+                    "lite" => {
+                        s.lite = !s.lite;
+                        if s.lite {
+                            self.st.dock_bounce.clear();
+                        }
+                        // redibujar todo para aplicar/quitar blur de inmediato y regenerar config de mango
+                        self.settings_changed();
+                        for surf in self.surfs.values_mut() {
+                            surf.dirty = true;
+                            surf.frame_pending = false;
+                        }
+                    }
                     "anim_close" => s.anim_close = !s.anim_close,
                     "scanlines" => s.scanlines = !s.scanlines,
                     "wall_engine" => s.wall_engine = !s.wall_engine,
@@ -145,6 +177,10 @@ impl App {
                     "osd_bright" => s.osd_bright = !s.osd_bright,
                     "icon_pixel" => s.icon_pixel = !s.icon_pixel,
                     "icon_tint" => s.icon_tint = !s.icon_tint,
+                    "icon_shade" => s.icon_shade = !s.icon_shade,
+                    "media_viz_peaks" => s.media_viz_peaks = !s.media_viz_peaks,
+                    "media_viz_reflect" => s.media_viz_reflect = !s.media_viz_reflect,
+                    "media_viz_sparks" => s.media_viz_sparks = !s.media_viz_sparks,
                     "theme_gtk4" => {
                         s.theme_gtk4 = !s.theme_gtk4;
                         self.theme_rerun();
@@ -166,6 +202,7 @@ impl App {
                     }
                     "bar_float" => s.bar_float = !s.bar_float,
                     "bar_border" => s.bar_border = !s.bar_border,
+                    "bar_pila" => s.bar_pila = !s.bar_pila,
                     "widget_contrast" => s.widget_contrast = !s.widget_contrast,
                     "blur_shell" => s.blur_shell = !s.blur_shell,
                     "blur_term" => s.blur_term = !s.blur_term,
@@ -187,6 +224,8 @@ impl App {
                     "dock_labels" => s.dock_labels = !s.dock_labels,
                     "dock_launcher" => s.dock_launcher = !s.dock_launcher,
                     "dock_trash" => s.dock_trash = !s.dock_trash,
+                    "theme_wave" => s.theme_wave = !s.theme_wave,
+                    "wall_outline" => s.wall_outline = !s.wall_outline,
                     "float_pip" => s.float_pip = !s.float_pip,
                     "game_fullscreen" => s.game_fullscreen = !s.game_fullscreen,
                     "game_vrr" => s.game_vrr = !s.game_vrr,
@@ -225,7 +264,16 @@ impl App {
                 if *k == "dnd" {
                     self.leave_yaml(false);
                 }
+                if *k == "theme_wave" && !self.st.set.theme_wave {
+                    self.theme_wave_end();
+                }
+                if *k == "wall_outline" && !self.st.set.wall_outline {
+                    self.wall_outline_end();
+                }
                 self.settings_changed();
+                if *k == "game_profile" {
+                    self.game_sync();
+                }
                 if *k == "wall_engine" {
                     self.ensure_output_surfaces();
                     // repintar ya: el indicador lleno se ve al momento, sin esperar al fondo
@@ -233,7 +281,7 @@ impl App {
                     return true;
                 }
                 // Actualizar la vista previa de los conjuntos con el nuevo estilo de iconos.
-                if matches!(*k, "icon_pixel" | "icon_tint") && self.st.sets.is_some() {
+                if matches!(*k, "icon_pixel" | "icon_tint" | "icon_shade") && self.st.sets.is_some() {
                     self.st.sets = None;
                     self.sets_load();
                 }
@@ -303,18 +351,52 @@ impl App {
                 }
                 "media_view" => self.media_view_next(),
                 "media_viz" => {
-                    let mut l = crate::widgets::STYLES.to_vec();
+                    let mut l = crate::widgets::VIZ_STYLES.to_vec();
                     l.push(("off", "выкл"));
                     s.media_viz = cycle(&l, &s.media_viz).into();
                     self.media_sync();
+                }
+                "media_viz_color" => {
+                    s.media_viz_color = cycle(crate::widgets::VIZ_COLORS, &s.media_viz_color).into();
+                    self.settings_changed();
+                }
+                "media_viz_cell" => {
+                    s.media_viz_cell = if s.media_viz_cell >= 4 { 1 } else { s.media_viz_cell + 1 };
+                    self.settings_changed();
+                }
+                "media_cover" => {
+                    s.media_cover = cycle(crate::widgets::MEDIA_COVERS, &s.media_cover).into();
+                    self.settings_changed();
                 }
                 "tray_mode" => {
                     s.tray_mode = if s.tray_mode == "arrow" { "icons" } else { "arrow" }.into();
                     self.settings_changed();
                 }
+                "network_backend" => {
+                    s.network_backend = cycle(&[("auto", ""), ("iwd", ""), ("networkmanager", "")], &s.network_backend).into();
+                    self.settings_changed();
+                }
+                "network_apply" => {
+                    let tx = self.tx.clone();
+                    crate::net::refresh_wifi(tx);
+                    self.settings_changed();
+                }
                 "menu_icon" => {
                     s.menu_icon = cycle(&[("dots", ""), ("distro", ""), ("aspire", "")], &s.menu_icon).into();
                     self.settings_changed();
+                }
+                "icon_tone" | "icon_edge" | "icon_cell" => {
+                    match *k {
+                        "icon_tone" => s.icon_tone = match s.icon_tone.as_str() { "" => "duo", "duo" => "mono", _ => "" }.into(),
+                        "icon_edge" => s.icon_edge = match s.icon_edge.as_str() { "soft" => "dark", "dark" => "none", _ => "soft" }.into(),
+                        "icon_cell" => s.icon_cell = match s.icon_cell { 0 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, _ => 0 },
+                        _ => {}
+                    }
+                    self.settings_changed();
+                    if self.st.sets.is_some() {
+                        self.st.sets = None;
+                        self.sets_load();
+                    }
                 }
                 // programas predeterminados: terminal y gestor de archivos de la shell, navegador del sistema
                 "default_terminal" => {
@@ -333,10 +415,19 @@ impl App {
                         self.settings_changed();
                     }
                 }
+                "default_editor" => {
+                    let ids: Vec<(String, String)> = self.st.apps.iter().filter(|app| app.mime.iter().any(|mime| mime == "text/plain" || mime == "text/markdown" || mime == "text/x-readme"))
+                        .map(|app| (app.id.clone(), app.name.clone())).collect();
+                    if !ids.is_empty() {
+                        let i = ids.iter().position(|(id, _)| *id == s.default_editor).map(|i| (i + 1) % ids.len()).unwrap_or(0);
+                        s.default_editor = ids[i].0.clone();
+                        crate::proc::set_default_editor(&s.default_editor);
+                        self.settings_changed();
+                    }
+                }
                 "default_files" => {
-                    s.default_files = cycle(&[("aspire-files", ""), ("favnyr", ""), ("system", "")], &s.default_files).into();
+                    s.default_files = cycle(&[("aspire-files", ""), ("system", "")], &s.default_files).into();
                     let id = match s.default_files.as_str() {
-                        "favnyr" => "favnyr.desktop",
                         "aspire-files" => "aspire-files.desktop",
                         _ => "",
                     };
@@ -353,12 +444,15 @@ impl App {
                 "color_page_pal" | "color_page_themes" | "color_page_apps" | "open_color_apps" => {
                     if *k == "open_color_apps" {
                         self.st.stab = "color";
+                        s.last_settings_tab = "color".into();
                     }
                     self.st.color_page = match *k {
                         "color_page_themes" => 1,
                         "color_page_apps" | "open_color_apps" => 2,
                         _ => 0,
                     };
+                    s.last_settings_color_page = self.st.color_page;
+                    self.save_now();
                     if self.st.color_page == 1 {
                         self.theme_do("list", 0);
                     }
@@ -367,13 +461,21 @@ impl App {
                     }
                     self.dirty(&SKind::Modal);
                 }
+                "theme_terminals" => {
+                    let on = !self.st.set.all_terminal_themes_enabled();
+                    for id in crate::config::THEME_TERMINALS {
+                        self.st.set.set_theme_app(id, on);
+                    }
+                    self.settings_changed();
+                    self.theme_rerun();
+                    return true;
+                }
                 "theme_rerun" => self.theme_rerun(),
                 "templates_open" => {
                     let d = crate::config::config_dir().join("aspire-shell/templates");
                     crate::prefs::templates_example(&d);
                     App::open_dir(d.display().to_string());
                 }
-                "theme_save" => self.theme_do("save", 0),
                 "theme_base16_import" => {
                     let path = self.st.yaml_field.text.trim().to_string();
                     if !path.is_empty() {
@@ -440,6 +542,36 @@ impl App {
                     s.bar_sep_color = cycle(&[("border", ""), ("accent", ""), ("dim", "")], &s.bar_sep_color).into();
                     self.settings_changed();
                 }
+                "launcher_style" => {
+                    let cur = self.st.launcher.style_pick.clone().unwrap_or_else(|| self.st.set.launcher_style.clone());
+                    self.st.launcher.style_pick = Some(cycle(crate::launcher::STYLES, &cur).to_string());
+                }
+                "lstyle_classic" => self.st.launcher.style_pick = Some("classic".into()),
+                "lstyle_card" => self.st.launcher.style_pick = Some("card".into()),
+                "lstyle_style5" => self.st.launcher.style_pick = Some("style5".into()),
+                "lstyle_power3" => self.st.launcher.style_pick = Some("power3".into()),
+                "lstyle_power5" => self.st.launcher.style_pick = Some("power5".into()),
+                "lstyle_bottom" => self.st.launcher.style_pick = Some("bottom".into()),
+                "launcher_style_apply" => {
+                    let pick = self.st.launcher.style_pick.take().unwrap_or_else(|| self.st.set.launcher_style.clone());
+                    self.st.set.launcher_style = pick;
+                    self.st.launcher.img_dir_field.set(&self.st.set.launcher_img_dir);
+                    self.settings_changed();
+                }
+                "launcher_img_save" => {
+                    s.launcher_img_dir = self.st.launcher.img_dir_field.text.trim().to_string();
+                    self.st.field_focus = None;
+                    self.settings_changed();
+                }
+                "launcher_img_pick" => self.launcher_img_dir_ask(),
+                "app_icon_next" => self.app_icon_next(),
+                "app_icon_apply" => self.app_icon_apply(),
+                "app_icon_reset" => self.app_icon_reset(),
+                "launcher_open" => {
+                    self.st.launcher.return_settings = true;
+                    self.st.launcher.preview_pending_style(&mut self.st.set);
+                    self.launcher_with("");
+                }
                 "reveal" => {
                     s.reveal = cycle(&[("dither", ""), ("scan", ""), ("noise", ""), ("wipe", ""), ("blocks", ""), ("fade", ""), ("none", "")], &s.reveal).into();
                     self.settings_changed();
@@ -452,8 +584,7 @@ impl App {
                     self.settings_changed();
                 }
                 "corners" => {
-                    s.corners = cycle(&[("", ""), ("notch", ""), ("round", ""), ("square", "")], &s.corners).into();
-                    // «Redondeadas» con radio 0 no redondearía nada: se usa el radio del estilo.
+                    s.corners = cycle(&[("round", ""), ("square", "")], &s.corners).into();
                     if s.corners == "round" && s.radius == 0 {
                         s.radius = -1;
                     }
@@ -467,7 +598,7 @@ impl App {
                     // Con esquinas redondeadas el radio 0 las haría cuadradas: se salta.
                     let round = match s.corners.as_str() {
                         "round" => true,
-                        "square" | "notch" => false,
+                        "square" => false,
                         _ => s.preset == "plain",
                     };
                     s.radius = match s.radius {
@@ -511,11 +642,8 @@ impl App {
                     self.leave_yaml(true);
                     self.settings_changed();
                 }
-                "kitty_own" | "kitty_palette" | "kitty_pixel" => {
+                "kitty_own" | "kitty_palette" => {
                     s.set_theme_app("kitty", *k != "kitty_own");
-                    if *k != "kitty_own" {
-                        s.kitty_pixel = *k == "kitty_pixel";
-                    }
                     self.settings_changed();
                     self.terminal_recolor("kitty");
                 }
@@ -526,12 +654,11 @@ impl App {
                 "wall_apply" => {
                     let p = self.st.wall_field.text.clone();
                     if !self.wall_dir_typed(&p) {
-                        self.set_wall(&p);
+                        let output = self.st.wall_output.clone();
+                        if output.is_empty() || !self.set_wall_for_output(&output, &p) {
+                            self.set_wall(&p);
+                        }
                     }
-                }
-                "curtain_style" => {
-                    s.curtain_style = crate::curtain::next_style(&s.curtain_style).into();
-                    self.settings_changed();
                 }
                 "shot_delay" => {
                     self.st.shot_cfg.fresh();
@@ -584,6 +711,10 @@ impl App {
                             self.destroy(id);
                         }
                     }
+                    self.settings_changed();
+                }
+                "dock_style" => {
+                    s.dock_style = if s.dock_style == "pixel" { "floating" } else { "pixel" }.into();
                     self.settings_changed();
                 }
                 "kb_apply" => {
@@ -714,6 +845,7 @@ impl App {
                         "anim" => cycle(ANIMS, &w.anim).to_string(),
                         "size" => cycle(SIZES, &w.size).to_string(),
                         "color" => cycle(COLORS, &w.color).to_string(),
+                        "appear" => cycle(APPEARS, &w.appear).to_string(),
                         _ => String::new(),
                     };
                     widgets::set_opt(w, key, &v);
@@ -771,11 +903,97 @@ impl App {
                     let p = self.st.set.wallpaper.clone();
                     self.st.wall_field.set(&p);
                 }
+                if *k == "launcher_img_dir" && self.st.launcher.img_dir_field.text.is_empty() {
+                    let p = self.st.set.launcher_img_dir.clone();
+                    self.st.launcher.img_dir_field.set(&p);
+                }
             }
             _ => return self.wall_click(a) || self.update_click(a),
         }
         self.dirty(&SKind::Modal);
         true
+    }
+
+    fn app_icon_next(&mut self) {
+        if self.st.apps.is_empty() {
+            return;
+        }
+        let current = self.st.apps.iter().position(|app| app.id == self.st.app_icon_id).unwrap_or(0);
+        let app = &self.st.apps[(current + 1) % self.st.apps.len()];
+        self.st.app_icon_id.clone_from(&app.id);
+        self.st.app_icon_field.set(&app.icon);
+        self.st.app_icon_note.clear();
+    }
+
+    fn app_icon_apply(&mut self) {
+        let Some(app) = self.st.apps.iter().find(|app| app.id == self.st.app_icon_id) else {
+            self.st.app_icon_note = crate::tf!("приложение не выбрано", "no app selected", "nenhum app selecionado").to_string();
+            return;
+        };
+        let id = app.id.clone();
+        let entered = self.st.app_icon_field.text.trim().to_string();
+        if entered.is_empty() {
+            self.st.app_icon_note = crate::tf!("введи имя значка или выбери файл SVG/PNG", "enter an icon name or choose an SVG/PNG file", "informe um nome de ícone ou escolha um arquivo SVG/PNG").to_string();
+            return;
+        }
+        let path = if Path::new(&entered).is_absolute() {
+            std::fs::canonicalize(&entered).ok()
+        } else if !entered.contains('/') && !entered.contains("..") {
+            self.res.icons.find(&entered, 48)
+        } else {
+            None
+        };
+        let Some(path) = path.filter(|path| aspire_px::icons::load_file(path, 48).is_some()) else {
+            self.st.app_icon_note = crate::tf!("значок не найден: укажи установленное имя или файл SVG/PNG", "invalid icon: use an installed name or a valid SVG/PNG file", "ícone inválido: use um nome instalado ou arquivo SVG/PNG válido").to_string();
+            return;
+        };
+        let icon = if Path::new(&entered).is_absolute() { path.to_string_lossy().into_owned() } else { entered };
+        self.st.set.app_icons.insert(id, icon);
+        self.app_icons_updated();
+        self.st.app_icon_note = crate::tf!("значок сохранён для приложения", "icon saved for this app", "ícone salvo para este app").to_string();
+    }
+
+    fn app_icon_reset(&mut self) {
+        let id = self.st.app_icon_id.clone();
+        if id.is_empty() {
+            self.st.app_icon_note = crate::tf!("приложение не выбрано", "no app selected", "nenhum app selecionado").to_string();
+            return;
+        }
+        self.st.set.app_icons.remove(&id);
+        self.app_icons_updated();
+        if let Some(app) = self.st.apps.iter().find(|app| app.id == id) {
+            self.st.app_icon_field.set(&app.icon);
+        }
+        self.st.app_icon_note = crate::tf!("исходный значок восстановлен", "original icon restored", "ícone original restaurado").to_string();
+    }
+
+    fn app_icons_updated(&mut self) {
+        self.st.set.sanitize();
+        self.st.apps = crate::appicons::load(&self.st.set);
+        self.st.launcher.refresh(&self.st.apps, &self.st.wm.wins);
+        self.settings_changed();
+        self.save_now();
+    }
+
+    fn app_icon_pick(&mut self) {
+        self.close_modal();
+        let tx = self.tx.clone();
+        let home = aspire_px::paths::home();
+        let title = crate::tf!("Выбрать значок SVG/PNG", "Choose an SVG/PNG icon", "Escolher ícone SVG/PNG");
+        std::thread::spawn(move || {
+            let path = crate::proc::files_pick("open", &home, &["--title", &title, "--filter", "Iconos SVG/PNG|*.svg;*.png"]);
+            let _ = tx.send(crate::app::Msg::AppIconPicked(path));
+        });
+    }
+
+    pub fn app_icon_picked(&mut self, path: Option<String>) {
+        if let Some(path) = path {
+            self.st.app_icon_field.set(&path);
+            self.st.app_icon_note.clear();
+            self.st.field_focus = Some("app_icon");
+        }
+        self.open_settings_tab("launcher");
+        self.dirty(&SKind::Modal);
     }
 
     pub(crate) fn apply_hex(&mut self) {

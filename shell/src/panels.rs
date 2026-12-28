@@ -3,7 +3,6 @@
 
 use crate::app::*;
 use crate::gfx::R;
-use crate::icons::{self};
 use crate::{launcher, menu, net, popups};
 
 use smithay_client_toolkit::shell::{
@@ -52,18 +51,22 @@ impl App {
         // новый лаунчер или панель во время анимации закрытия.
         self.close_all_now();
         let out = self.focus_out();
-        let (w, h) = match m {
-            Modal::Launcher => if clip { launcher::CLIP_SIZE } else { launcher::SIZE },
-            Modal::Power => crate::power::SIZE,
-            Modal::Settings => crate::settings::SIZE,
-            Modal::Reply => crate::reply::SIZE,
-            Modal::Walls => crate::walls::SIZE,
-        };
         self.st.modal = Some(m);
         match m {
             Modal::Launcher => {
-                self.st.apps = icons::load_apps();
+                self.st.apps = crate::appicons::load(&self.st.set);
+                let style = self.st.set.launcher_style.clone();
                 self.st.launcher.open(clip, &self.st.apps, &self.st.wm.wins);
+                self.st.launcher.set_style(&style);
+                if !clip && style == "style5" {
+                    let dir = if !self.st.set.launcher_img_dir.trim().is_empty() {
+                        aspire_px::paths::expand(&self.st.set.launcher_img_dir)
+                    } else {
+                        let cur = crate::wall::own(&self.st.set);
+                        crate::walls::dir(&self.st.set.wall_dir, cur.as_deref())
+                    };
+                    self.st.launcher.load_banner(&dir, self.tx.clone());
+                }
                 if clip {
                     launcher::load_clip(self.tx.clone());
                     self.st.launcher.preview_start(self.tx.clone());
@@ -81,11 +84,22 @@ impl App {
                 self.st.mods_here = crate::welcome::Here::probe();
                 self.tab_probe();
                 self.st.hex.set(&self.st.set.accent.clone());
+                self.st.launcher.style_pick = None;
+                self.st.launcher.img_dir_field.set(&self.st.set.launcher_img_dir.clone());
                 if self.st.sel_widget == 0 {
                     self.st.sel_widget = self.st.set.widgets.first().map(|w| w.id).unwrap_or(0);
                 }
             }
         }
+        let (w, h) = match m {
+            Modal::Launcher => launcher::size_for_items(&self.st.set.launcher_style, clip, self.st.launcher.items.len()),
+            Modal::Power => crate::power::SIZE,
+            Modal::Settings => crate::settings::SIZE,
+            Modal::Reply => crate::reply::SIZE,
+            Modal::Walls => crate::walls::size(self.st.walls.carousel, self.output_size(&out)),
+        };
+        let anchor = Anchor::empty();
+        let margin = (0, 0, 0, 0);
         self.mk(SKind::Dim, &out, Layer::Overlay, "aspire-dim", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
         self.mk(SKind::Modal, &out, Layer::Overlay, match m {
             Modal::Launcher => if clip { "aspire-clip" } else { "aspire-launcher" },
@@ -93,7 +107,7 @@ impl App {
             Modal::Settings => "aspire-settings",
             Modal::Reply => "aspire-reply",
             Modal::Walls => "aspire-walls",
-        }, Anchor::empty(), (w, h + 12), (0, 0, 0, 0), -1, KeyboardInteractivity::Exclusive);
+        }, anchor, (w, h + 12), margin, -1, KeyboardInteractivity::Exclusive);
         // мастер, который закрыли не пройдя: настройки возвращают в него
         if m == Modal::Settings {
             self.welcome_unpark();
@@ -141,12 +155,22 @@ impl App {
             self.walls_free();
         }
         if self.st.modal == Some(Modal::Settings) {
+            self.settings_remember();
             self.sets_free();
             self.welcome_park();
+            self.st.wifi_qr = None;
+            self.st.wifi_qr_note.clear();
+            self.st.wifi_qr_busy = false;
         }
-        if self.st.modal == Some(Modal::Launcher) {
+        let reopen_launcher_tab = if self.st.modal == Some(Modal::Launcher) {
+            let ret = self.st.launcher.return_settings && animate;
+            self.st.launcher.return_settings = false;
             self.st.launcher.thumbs_free();
-        }
+            self.st.launcher.restore_preview_style(&mut self.st.set);
+            ret
+        } else {
+            false
+        };
         if self.st.modal == Some(Modal::Reply) {
             self.st.reply.field.wipe();
         }
@@ -166,6 +190,10 @@ impl App {
             self.destroy_kind(&SKind::Modal);
             self.destroy_kind(&SKind::Dim);
         }
+        if reopen_launcher_tab {
+            self.st.stab = "launcher";
+            self.toggle_modal(Modal::Settings, false);
+        }
     }
 
     // ── burbujas de la barra ─────────────────────────────────────────────────────
@@ -184,7 +212,11 @@ impl App {
         // модули бара рисуют, открыта ли их всплывашка (стрелка трея, календарь)
         self.dirty(&SKind::Bar);
         match kind {
-            "net" | "control" => net::refresh_wifi(self.tx.clone()),
+            "net" => net::refresh_wifi(self.tx.clone()),
+            "control" => {
+                net::refresh_wifi(self.tx.clone());
+                self.wall_need();
+            }
             "bt" => net::refresh_bt(self.tx.clone()),
             "profile" => crate::profile::refresh(None, self.tx.clone()),
             "cal" => self.st.cal_month = 0,

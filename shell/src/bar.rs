@@ -5,8 +5,8 @@
 use crate::app::{App, SKind, State};
 use crate::clock::{local_now, RU_DAY};
 use crate::config::Settings;
-use crate::font::{self, PX};
-use crate::gfx::{BoxStyle, R};
+use crate::font;
+use crate::gfx::{BoxStyle, C, R};
 use crate::icons;
 use crate::theme::CLEAR;
 use crate::ui::{Act, Cur, Tone, Ui};
@@ -20,6 +20,10 @@ fn hour12(hour: u32) -> u32 {
 
 fn meridiem(hour: u32) -> &'static str {
     if hour % 24 < 12 { "AM" } else { "PM" }
+}
+
+fn gpu_module_visible(sys: &crate::sys::Sys) -> bool {
+    sys.has_gpu
 }
 
 fn clock_time(hour: u32, min: u32, sec: Option<u32>) -> String {
@@ -81,7 +85,11 @@ pub const EDGES: &[(&str, &str)] = &[("top", "сверху"), ("bottom", "сни
 
 /// Indica si la barra ocupa todo el ancho junto al borde, en vez de ser una placa.
 pub fn strip(s: &Settings) -> bool {
-    !s.bar_float && s.num("bar_width_pc") >= 100
+    !s.bar_float && !s.bar_pila && s.num("bar_width_pc") >= 100
+}
+
+fn bar_panel(t: aspire_px::theme::Theme, set: &Settings) -> C {
+    if set.lite { t.panel } else { t.glass_panel() }
 }
 
 pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
@@ -92,18 +100,24 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     let set = &st.set;
     #[allow(non_snake_case)]
     let H = set.num("bar_height");
+    if set.bar_pila {
+        return draw_pila(ui, st, out, w, H);
+    }
     // Fondo vacío de la barra (los módulos se dibujan encima); clic derecho abre el centro de control.
     ui.zone(R::new(0, 0, w, H), Act::BarBg, Cur::Default);
+    let panel = bar_panel(t, set);
     if strip(set) {
-        ui.cv.blur_rect(R::new(0, 0, w, H), 0);
-        ui.cv.fill(R::new(0, 0, w, H), t.glass_panel());
+        if set.blur_on() {
+            ui.cv.blur_rect(R::new(0, 0, w, H), 0);
+        }
+        ui.cv.fill(R::new(0, 0, w, H), panel);
         // La línea va hacia el escritorio: abajo para la barra superior y arriba para la inferior.
         if set.bar_border {
             ui.cv.fill(R::new(0, if low(set) { 0 } else { H - 1 }, w, 1), t.red);
         }
     } else {
-        let edge = if set.bar_border { t.red } else { t.glass_panel() };
-        ui.cv.pxbox(R::new(0, 0, w, H), &BoxStyle::new(t.glass_panel(), edge));
+        let edge = if set.bar_border { t.red } else { panel };
+        ui.cv.pxbox(R::new(0, 0, w, H), &BoxStyle::new(panel, edge));
     }
 
     let mid = set.num("bar_mid");
@@ -137,6 +151,89 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
     ui.cv.push_clip(R::new(x0, 0, (x1 - x0).max(0), H));
     row(ui, st, out, &mut set.bar_center.iter(), cx, 1, true, ctw);
     ui.cv.pop_clip();
+}
+
+/// Modo pila: tres placas unidas al borde de la pantalla (izquierda, centro y derecha)
+/// con huecos transparentes entre ellas. Funciona con la barra fija o flotante y con
+/// cualquier ancho de barra; no fuerza márgenes ni ocupa todo el ancho.
+#[allow(non_snake_case)]
+fn draw_pila(ui: &mut Ui, st: &State, out: &str, w: i32, H: i32) {
+    let t = ui.t;
+    let set = &st.set;
+    let pod_pad = 12;
+    let gap = 6;
+    let has = |l: &[String]| l.iter().any(|m| m == "tasks");
+    let at = if has(&set.bar_left) { 0 } else if has(&set.bar_center) { 1 } else if has(&set.bar_right) { 2 } else { 3 };
+    let nat = tasks_width(st, out, i32::MAX);
+    let tw = |g: usize, full: i32| if g == at { full } else { 0 };
+    let gap_sum = |lw: i32, cw: i32, rw: i32| {
+        let shown = (lw > 0) as i32 + (cw > 0) as i32 + (rw > 0) as i32;
+        let pad = |x: i32| if x > 0 { x + pod_pad * 2 } else { 0 };
+        pad(lw) + pad(cw) + pad(rw) + gap * (shown - 1).max(0)
+    };
+    let mut grow = |full: i32| {
+        let lw = row(ui, st, out, &mut set.bar_left.iter(), 0, 1, false, tw(0, full));
+        let cw = row(ui, st, out, &mut set.bar_center.iter(), 0, 1, false, tw(1, full));
+        let rw = row(ui, st, out, &mut set.bar_right.iter(), 0, 1, false, tw(2, full));
+        gap_sum(lw, cw, rw)
+    };
+    let over = if at < 3 && nat > 0 { grow(nat) - w } else { 0 };
+    let tw_now = if over > 0 { tasks_width(st, out, nat - over) } else { nat };
+    let lw = row(ui, st, out, &mut set.bar_left.iter(), 0, 1, false, tw(0, tw_now));
+    let cw = row(ui, st, out, &mut set.bar_center.iter(), 0, 1, false, tw(1, tw_now));
+    let rw = row(ui, st, out, &mut set.bar_right.iter(), 0, 1, false, tw(2, tw_now));
+
+    let media_active = st.media.playing();
+    let fill = bar_panel(t, set);
+    let side_edge = if set.bar_border { t.red } else { t.border };
+    let hero_edge = if set.bar_border || media_active { t.red } else { t.border.lerp(t.red, 0.55) };
+    let hero_fill = if media_active { fill.lerp(t.surface_hi, 0.35) } else { fill };
+    let draw_plate = |ui: &mut Ui, r: R, hero: bool| {
+        if r.w <= 0 || r.h <= 0 {
+            return;
+        }
+        let st_box = BoxStyle::new(if hero { hero_fill } else { fill }, if hero { hero_edge } else { side_edge }).bevel(true);
+        ui.zone(r, Act::BarBg, Cur::Default);
+        if set.blur_on() {
+            ui.cv.blur_rect(r, 0);
+        }
+        if set.bar_float {
+            ui.cv.pxbox(r, &st_box.shadow(4));
+        } else {
+            ui.cv.pxbox(r, &st_box);
+        }
+        if media_active && hero {
+            ui.cv.fill(R::new(r.x + 8, r.bottom() - 2, (r.w - 16).max(0), 1), t.red.fade(0.7));
+        }
+    };
+
+    // Las tres placas se anclan al borde: izquierda a la izquierda, derecha a la derecha,
+    // centro en el medio (desplazado solo si no cabe entre las otras dos).
+    let lp = if lw > 0 { lw + pod_pad * 2 } else { 0 };
+    let rp = if rw > 0 { rw + pod_pad * 2 } else { 0 };
+    let cp = if cw > 0 { cw + pod_pad * 2 } else { 0 };
+    let left_edge = if lw > 0 { lp + gap } else { 0 };
+    let right_edge = if rw > 0 { w - rp - gap } else { w };
+    let cw_fit = cp.min((right_edge - left_edge).max(0));
+    let cx = if cw > 0 { (w / 2 - cw_fit / 2).clamp(left_edge, (right_edge - cw_fit).max(left_edge)) } else { 0 };
+
+    if lw > 0 {
+        let pr = R::new(0, 0, lp, H);
+        draw_plate(ui, pr, false);
+        row(ui, st, out, &mut set.bar_left.iter(), pod_pad, 1, true, tw(0, tw_now));
+    }
+    if rw > 0 {
+        let pr = R::new(w - rp, 0, rp, H);
+        draw_plate(ui, pr, false);
+        row(ui, st, out, &mut set.bar_right.iter().rev(), w - pod_pad, -1, true, tw(2, tw_now));
+    }
+    if cw > 0 && cw_fit > 0 {
+        let pr = R::new(cx, 0, cw_fit, H);
+        draw_plate(ui, pr, true);
+        ui.cv.push_clip(R::new(pr.x + 4, 0, (pr.w - 8).max(0), H));
+        row(ui, st, out, &mut set.bar_center.iter(), pr.x + pod_pad, 1, true, tw(1, tw_now));
+        ui.cv.pop_clip();
+    }
 }
 
 /// Dibuja o mide una fila de módulos desde x0 en la dirección `dir` (1 a la derecha, -1 a la izquierda).
@@ -205,6 +302,33 @@ fn sep(ui: &mut Ui, st: &State, x: i32, w: i32) {
     }
 }
 
+fn bar_font(st: &State) -> font::Face {
+    font::px((st.set.num("bar_height") / 2).clamp(12, 24) as u16)
+}
+
+fn bar_font_px(st: &State) -> i32 {
+    (st.set.num("bar_height") / 2).clamp(12, 24)
+}
+
+fn bar_icon_cell(st: &State) -> i32 {
+    (st.set.num("bar_height") / 16).clamp(1, 3)
+}
+
+fn bar_icon_size(st: &State) -> i32 {
+    7 * bar_icon_cell(st)
+}
+
+fn battery_bar_layout(cell: i32, text_width: i32) -> (i32, i32) {
+    let text_x = 11 * cell + 6;
+    (text_x + text_width, text_x)
+}
+
+fn bar_icon(ui: &mut Ui, st: &State, name: &str, x: i32, cy: i32, c: crate::gfx::C) {
+    let cell = bar_icon_cell(st);
+    let size = 7 * cell;
+    ui.cv.icon(name, x, cy - size / 2, cell, c);
+}
+
 /// Dibuja el icono de bandeja de 16×16 con la esquina superior izquierda en (x, y), en la barra o el popup `tray`.
 /// `pixel` (trayPixel, #19) lo representa con celdas en tonos de la paleta, igual que el dock y el lanzador en modo pixelado.
 pub fn tray_icon(ui: &mut Ui, it: &crate::dbus::TrayItem, x: i32, y: i32, pixel: bool) {
@@ -228,47 +352,72 @@ pub fn tray_icon(ui: &mut Ui, it: &crate::dbus::TrayItem, x: i32, y: i32, pixel:
 fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) -> i32 {
     let t = ui.t;
     #[allow(non_snake_case)]
+    let PX = bar_font(st);
+    let icon_w = bar_icon_size(st);
+    #[allow(non_snake_case)]
     let H = st.set.num("bar_height");
     let cy = (H - 1) / 2;
     match m {
         "launcher" => {
             if !measure {
-                let r = R::new(x, 0, 26, H - 1);
+                let w = (icon_w + 12).max(26);
+                let r = R::new(x, 0, w, H - 1);
                 let hov = ui.hover(r) || st.modal == Some(crate::app::Modal::Launcher);
                 match st.set.menu_icon.as_str() {
-                    "distro" => ui.cv.icon("arch", x + 6, cy - 7, 2, if hov { t.red } else { t.text }),
-                    "aspire" => ui.cv.icon("aspire", x + 6, cy - 7, 2, if hov { t.red } else { t.text }),
+                    "distro" => bar_icon(ui, st, "arch", x + (w - icon_w) / 2, cy, if hov { t.red } else { t.text }),
+                    "aspire" => bar_icon(ui, st, "aspire", x + (w - icon_w) / 2, cy, if hov { t.red } else { t.text }),
                     _ => {
+                        let cell = bar_icon_cell(st);
+                        let dot = 3 * cell;
+                        let gap = cell;
+                        let span = dot * 2 + gap;
+                        let sx = x + (w - span) / 2;
+                        let sy = cy - span / 2;
                         for i in 0..4 {
                             let c = if i == 0 || hov { t.red } else { t.dim };
-                            ui.cv.fill(R::new(x + 6 + (i % 2) * 8, cy - 7 + (i / 2) * 8, 6, 6), c);
+                            ui.cv.fill(R::new(sx + (i % 2) * (dot + gap), sy + (i / 2) * (dot + gap), dot, dot), c);
                         }
                     }
                 }
                 ui.zone(r, Act::Launcher, Cur::Pointer);
             }
-            26
+            (icon_w + 12).max(26)
         }
         "workspaces" => crate::workspaces::draw(ui, st, out, x, cy, measure),
+        "layout" => {
+            let Some(symbol) = st.wm.active_layout(out) else { return 0 };
+            let symbol: String = symbol.chars().take(6).collect();
+            let text_w = ui.w(PX, &symbol);
+            let w = icon_w + 6 + text_w;
+            if !measure {
+                let r = R::new(x - 2, 0, w + 4, H - 1);
+                let hov = ui.hover(r);
+                bar_icon(ui, st, "grid", x, cy, if hov { t.text_hi } else { t.text_dim });
+                ui.text_in(PX, R::new(x + icon_w + 6, 0, text_w, H - 1), &symbol, if hov { t.text_hi } else { t.text });
+                ui.zone(r, Act::Block, Cur::Default);
+            }
+            w
+        }
         // Bandeja en modo flecha: un solo botón y los iconos en el popup (popups.rs, `tray`); el punto indica una solicitud pendiente.
         "tray" if st.set.tray_mode == "arrow" => {
             if crate::popups::tray_items(st).next().is_none() {
                 return 0;
             }
             if !measure {
-                let r = R::new(x, cy - 11, 22, 22);
+                let size = (icon_w + 8).max(22);
+                let r = R::new(x, cy - size / 2, size, size);
                 let open = st.popup_is("tray");
                 let hov = ui.hover(r);
                 if hov || open {
                     ui.cv.pxbox(r, &BoxStyle::new(t.surface_hi, if open { t.red } else { t.border }));
                 }
-                ui.cv.icon(if open { "up" } else { "down" }, x + 4, cy - 7, 2, if hov || open { t.text_hi } else { t.text_dim });
+                bar_icon(ui, st, if open { "up" } else { "down" }, x + (size - icon_w) / 2, cy, if hov || open { t.text_hi } else { t.text_dim });
                 if crate::popups::tray_items(st).any(|i| i.status == "NeedsAttention") {
                     ui.cv.fill(R::new(x + 17, cy - 9, 4, 4), t.ember);
                 }
                 ui.zone(r, Act::Popup("tray"), Cur::Pointer);
             }
-            22
+            (icon_w + 8).max(22)
         }
         "tray" => {
             let w = crate::popups::tray_items(st).count() as i32 * 24 - 2;
@@ -292,14 +441,14 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             let off = !st.sys.online;
             // Usa la ruta predeterminada (sys.rs), no la lista de iwd, que solo está disponible mientras el popup está abierto.
             let wifi = st.sys.wifi || (off && st.net.loaded && st.net.wifi_present && st.net.wifi_on);
-            let w = if off { 14 + 6 + ui.w(PX, "нет сети") } else { 14 };
+            let w = if off { icon_w + 6 + ui.w(PX, "нет сети") } else { icon_w };
             if !measure {
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if off { t.ember } else if hov { t.text_hi } else { t.text };
-                ui.cv.icon(if wifi { "wifi" } else { "lan" }, x, cy - 7, 2, c);
+                bar_icon(ui, st, if wifi { "wifi" } else { "lan" }, x, cy, c);
                 if off {
-                    ui.text_in(PX, R::new(x + 20, 0, w, H - 1), "нет сети", t.ember);
+                    ui.text_in(PX, R::new(x + icon_w + 6, 0, w, H - 1), "нет сети", t.ember);
                 }
                 ui.zone(r, Act::Popup("net"), Cur::Pointer);
             }
@@ -322,14 +471,14 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             }
             let n = st.bt.devices.iter().filter(|d| d.connected).count();
             let label = if n > 0 { n.to_string() } else { String::new() };
-            let w = 14 + if n > 0 { 4 + ui.w(PX, &label) } else { 0 };
+            let w = icon_w + if n > 0 { 4 + ui.w(PX, &label) } else { 0 };
             if !measure {
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if !st.bt.powered { t.text_faint } else if hov { t.text_hi } else if n > 0 { t.red } else { t.text_dim };
-                ui.cv.icon("bt", x, cy - 7, 2, c);
+                bar_icon(ui, st, "bt", x, cy, c);
                 if n > 0 {
-                    ui.text_in(PX, R::new(x + 18, 0, 40, H - 1), &label, t.text);
+                    ui.text_in(PX, R::new(x + icon_w + 4, 0, w, H - 1), &label, t.text);
                 }
                 ui.zone(r, Act::Popup("bt"), Cur::Pointer);
             }
@@ -337,24 +486,24 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
         }
         "profile" => {
             if !measure {
-                let r = R::new(x - 2, 0, 18, H - 1);
+                let r = R::new(x - 2, 0, icon_w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if hov { t.text_hi } else if !st.prof.present { t.text_faint } else if st.prof.active == "performance" { t.red } else if st.prof.active == "power-saver" { t.ok } else { t.text_dim };
-                ui.cv.icon(st.prof.icon(), x, cy - 7, 2, c);
+                bar_icon(ui, st, st.prof.icon(), x, cy, c);
                 ui.zone(r, Act::Popup("profile"), Cur::Pointer);
             }
-            14
+            icon_w
         }
         "bat" => {
-            // Batería del portátil; si no existe, oculta el módulo. Dibuja el icono con celdas de 2 px, como los demás de la barra.
+            // Batería del portátil; si no existe, oculta el módulo. El icono escala con la altura de la barra.
             let Some(bat) = st.sys.bat else { return 0 };
             // Oculta opcionalmente el módulo cuando está conectado a la corriente y no carga (batería llena o límite activo) (#21).
             if st.set.bat_hide_full && bat.plugged && !bat.charging {
                 return 0;
             }
             let txt = format!("{}%", bat.pct);
-            let bw = if bat.charging { 16 } else { 0 };
-            let w = bw + 22 + 6 + ui.w(PX, &txt);
+            let cell = bar_icon_cell(st);
+            let (w, text_x) = battery_bar_layout(cell, ui.w(PX, &txt));
             if measure {
                 return w;
             }
@@ -362,12 +511,26 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             let hov = ui.hover(r);
             let low = bat.pct <= 15 && !bat.charging && !bat.plugged;
             let col = if low { t.ember } else if bat.charging || bat.plugged { t.ok } else { t.red };
-            if bat.charging {
-                ui.cv.icon("bolt", x, cy - 7, 2, if hov { t.text_hi } else { t.ok });
-            }
             let body = if low { t.ember } else if hov { t.text_hi } else { t.text_dim };
-            ui.cv.battery(x + bw, cy - 7, 2, bat.pct as f32 / 100.0, body, col, t.surface_hi.lerp(t.border, 0.45));
-            ui.text_in(PX, R::new(x + bw + 28, 0, w, H - 1), &txt, if low { t.ember } else if hov { t.text } else { t.text_dim });
+            let text_col = if low {
+                t.ember
+            } else if hov {
+                t.text
+            } else if bat.charging {
+                t.ok
+            } else {
+                t.text_dim
+            };
+            ui.cv.battery(
+                x,
+                cy - icon_w / 2,
+                cell,
+                bat.pct as f32 / 100.0,
+                body,
+                col,
+                t.surface_hi.lerp(t.border, 0.45),
+            );
+            ui.text_in(PX, R::new(x + text_x, 0, w, H - 1), &txt, text_col);
             ui.zone(r, Act::Popup("profile"), Cur::Pointer);
             w
         }
@@ -400,8 +563,8 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             w
         }
         "cpu" | "ram" | "temp" | "gpu" | "disk" => {
-            // No hay forma de consultar la GPU (faltan amdgpu y nvidia-smi); oculta el módulo.
-            if m == "gpu" && !st.sys.has_gpu {
+            // La tarjeta puede existir sin que el driver exponga una métrica de carga.
+            if m == "gpu" && !gpu_module_visible(&st.sys) {
                 return 0;
             }
             let s = &st.sys;
@@ -410,6 +573,7 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
                 "ram" => ("озу", s.mem, format!("{}%", (s.mem * 100.0).round()), s.mem > 0.85),
                 // No despierta la GPU discreta del portátil (sys.rs); muestra «suspendida» en vez de cifras.
                 "gpu" if s.gpu_sleep => ("гп", 0.0, crate::i18n::tr("сон").to_string(), false),
+                "gpu" if !s.gpu_load_available => ("гп", 0.0, "—".to_string(), false),
                 "gpu" => ("гп", s.gpu_load, format!("{}%", (s.gpu_load * 100.0).round()), s.gpu_load > 0.95 || s.gpu_temp > 85.0),
                 "disk" => ("диск", s.disk, format!("{}%", (s.disk * 100.0).round()), s.disk > 0.9),
                 _ => ("t°", (s.temp / 100.0).min(1.0), format!("{}°", s.temp.round()), s.temp > 80.0),
@@ -427,7 +591,7 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             ui.text_in(PX, R::new(x, 0, lw, H - 1), label, if hov { t.text_dim } else { t.text_faint });
             let gx = x + lw + 6;
             let col = if hot { t.ember } else { t.red };
-            if style == "graph" {
+            if style == "graph" && !(m == "gpu" && (!s.gpu_load_available || s.gpu_sleep)) {
                 let src = match m {
                     "cpu" => "cpu",
                     "ram" => "ram",
@@ -441,7 +605,7 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
                     ui.cv.fill(R::new(gx + i as i32 * 2, cy + 7 - hh.max(1), 2, hh.max(1)), if i == pts.len() - 1 { col } else { col.fade(0.8) });
                 }
                 ui.cv.fill(R::new(gx, cy + 8, 48, 1), t.border);
-            } else if style == "gauge" {
+            } else if style == "gauge" && !(m == "gpu" && (!s.gpu_load_available || s.gpu_sleep)) {
                 ui.cv.gauge(R::new(gx, cy - 5, 48, 10), 6, v, col, t.surface_hi.lerp(t.border, 0.45), 2);
             }
             let tx = gx + gw + if gw > 0 { 6 } else { 0 };
@@ -452,12 +616,12 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
         "vol" => {
             let a = &st.audio;
             let s = if a.muted { "—".to_string() } else { format!("{}", crate::audio::pct(a.volume)) };
-            let w = 14 + 5 + ui.w(PX, "100");
+            let w = icon_w + 5 + ui.w(PX, "100");
             if !measure {
                 let r = R::new(x, 0, w, H - 1);
                 let hov = ui.hover(r);
-                ui.cv.icon(if a.muted { "mute" } else { "speaker" }, x, cy - 7, 2, if a.muted { t.text_faint } else if hov { t.text_hi } else { t.text });
-                ui.text_in(PX, R::new(x + 19, 0, w - 19, H - 1), &s, if a.muted { t.text_faint } else { t.text });
+                bar_icon(ui, st, if a.muted { "mute" } else { "speaker" }, x, cy, if a.muted { t.text_faint } else if hov { t.text_hi } else { t.text });
+                ui.text_in(PX, R::new(x + icon_w + 5, 0, w - icon_w - 5, H - 1), &s, if a.muted { t.text_faint } else { t.text });
                 ui.zone(r, Act::Popup("sound"), Cur::Pointer);
             }
             w
@@ -471,19 +635,27 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             if !measure {
                 let r = R::new(x, 0, w, H - 1);
                 let hov = ui.hover(r);
-                // Ecualizador pequeño de cinco barras; mediaViz = off lo oculta (#13).
-                let eq = st.set.media_viz != "off";
-                if eq {
-                    for i in 0..5 {
-                        let v = st.viz.get(i * 4 + 2).copied().unwrap_or(0.0);
-                        let hh = if me.playing() { (2.0 + v * 12.0).round() as i32 } else { 2 };
-                        ui.cv.fill(R::new(x + i as i32 * 3, cy + 7 - hh, 2, hh), t.red);
+                let art = st.art.get(&me.art).cloned().flatten();
+                let viz_w = if st.set.media_viz != "off" { icon_w } else { 0 };
+                if let Some(photo) = &art {
+                    crate::widgets::cover_image(ui, st, photo, R::new(x, cy - icon_w / 2, icon_w, icon_w));
+                    if viz_w > 0 {
+                        crate::widgets::viz(ui, st, R::new(x + icon_w + 2, cy - 6, viz_w, 12), &st.set.media_viz, t.red);
                     }
+                } else if viz_w > 0 {
+                    crate::widgets::viz(ui, st, R::new(x, cy - 7, icon_w, 14), &st.set.media_viz, t.red);
                 } else {
-                    ui.cv.icon("music", x, cy - 6, 2, if me.playing() { t.red } else { t.text_faint });
+                    bar_icon(ui, st, "music", x, cy, if me.playing() { t.red } else { t.text_faint });
                 }
-                let label = if me.artist.is_empty() { me.title.clone() } else { format!("{} — {}", me.artist, me.title) };
-                ui.text_in(PX, R::new(x + 20, 0, w - 20, H - 1), &label, if hov { t.text_hi } else { t.text_dim });
+                let lyric = st.lyrics.now(me.now_pos()).and_then(|i| st.lyrics.lines.get(i)).map(|line| line.text.clone());
+                let label = lyric.unwrap_or_else(|| if me.artist.is_empty() { me.title.clone() } else { format!("{} — {}", me.artist, me.title) });
+                let text_x = x + icon_w + 6 + if art.is_some() { viz_w + 2 } else { 0 };
+                ui.text_in(PX, R::new(text_x, 0, w - text_x + x, H - 1), &label, if hov { t.text_hi } else { t.text_dim });
+                if me.length > 0.0 {
+                    let progress = (me.now_pos() / me.length).clamp(0.0, 1.0) as f32;
+                    ui.cv.fill(R::new(x, H - 2, w, 1), t.border);
+                    ui.cv.fill(R::new(x, H - 2, (w as f32 * progress) as i32, 1), t.ember);
+                }
                 ui.zone(r, Act::Popup("media"), Cur::Pointer);
             }
             w
@@ -511,25 +683,25 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
         }
         "night" => {
             if !measure {
-                let r = R::new(x - 2, 0, 18, H - 1);
+                let r = R::new(x - 2, 0, icon_w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if hov { t.text_hi } else if st.night.on { t.warn } else { t.text_faint };
-                ui.cv.icon("moon", x, cy - 7, 2, c);
+                bar_icon(ui, st, "moon", x, cy, c);
                 ui.zone(r, Act::NightToggle, Cur::Pointer);
             }
-            14
+            icon_w
         }
         "weather" => {
             // Clima (weather.rs): icono y temperatura; muestra «?» si no hay ciudad o aún no hay respuesta.
             let wt = crate::weather::ready(st);
             let txt = wt.map(|w| crate::weather::deg(w.temp)).unwrap_or_else(|| "?".into());
-            let w = 16 + ui.w(PX, &txt);
+            let w = icon_w + 2 + ui.w(PX, &txt);
             if !measure {
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if hov { t.text_hi } else if wt.is_some() { t.text } else { t.text_faint };
-                ui.cv.icon(wt.map(|w| crate::weather::icon(w.code, w.day)).unwrap_or("cloud"), x, cy - 7, 2, c);
-                ui.cv.text_in(ui.f, PX, R::new(x + 16, 0, w - 14, H - 1), &txt, c);
+                bar_icon(ui, st, wt.map(|w| crate::weather::icon(w.code, w.day)).unwrap_or("cloud"), x, cy, c);
+                ui.cv.text_in(ui.f, PX, R::new(x + icon_w + 2, 0, w - icon_w - 2, H - 1), &txt, c);
                 ui.zone(r, Act::Popup("weather"), Cur::Pointer);
             }
             w
@@ -544,15 +716,15 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             // En la barra muestra solo la primera línea, hasta 48 caracteres; el texto multilínea se reserva para widgets.
             let text: String = p.text.lines().next().unwrap_or("").chars().take(48).collect();
             let tw = ui.f.width(PX, &text);
-            let w = if icon { 16 } else { 0 } + tw;
+            let w = if icon { icon_w + 2 } else { 0 } + tw;
             if !measure {
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = !p.click.is_empty() && ui.hover(r);
                 let c = if hov { t.text_hi } else { crate::plugins::color(&t, &p.color) };
                 if icon {
-                    ui.cv.icon(&p.icon, x, cy - 7, 2, c);
+                    bar_icon(ui, st, &p.icon, x, cy, c);
                 }
-                ui.cv.text_in(ui.f, PX, R::new(x + if icon { 16 } else { 0 }, 0, tw + 2, H - 1), &text, c);
+                ui.cv.text_in(ui.f, PX, R::new(x + if icon { icon_w + 2 } else { 0 }, 0, tw + 2, H - 1), &text, c);
                 if !p.click.is_empty() {
                     ui.zone(r, Act::Plug(p.click.clone()), Cur::Pointer);
                 }
@@ -561,14 +733,14 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
         }
         "notif" => {
             let n = st.notifs.history.len();
-            let w = 14 + if n > 0 { 4 + ui.w(PX, &n.to_string()) } else { 0 };
+            let w = icon_w + if n > 0 { 4 + ui.w(PX, &n.to_string()) } else { 0 };
             if !measure {
                 let r = R::new(x - 2, 0, w + 4, H - 1);
                 let hov = ui.hover(r);
                 let c = if st.set.dnd { t.text_faint } else if hov { t.text_hi } else if n > 0 { t.red } else { t.text_dim };
-                ui.cv.icon(if st.set.dnd { "bellx" } else { "bell" }, x, cy - 7, 2, c);
+                bar_icon(ui, st, if st.set.dnd { "bellx" } else { "bell" }, x, cy, c);
                 if n > 0 {
-                    ui.text_in(PX, R::new(x + 18, 0, 30, H - 1), &n.to_string(), t.text);
+                    ui.text_in(PX, R::new(x + icon_w + 4, 0, w, H - 1), &n.to_string(), t.text);
                 }
                 ui.zone(r, Act::Popup("cal"), Cur::Pointer);
             }
@@ -577,12 +749,12 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
         // Brillo (#38): retroiluminación o monitor de esta pantalla mediante DDC/CI; oculta el módulo si no hay nada que controlar.
         "bright" => {
             let Some(v) = crate::ddc::level(st, out) else { return 0 };
-            let w = 14 + 5 + ui.w(PX, "100");
+            let w = icon_w + 5 + ui.w(PX, "100");
             if !measure {
                 let r = R::new(x, 0, w, H - 1);
                 let hov = ui.hover(r) || st.popup_is("bright");
-                ui.cv.icon("sun", x, cy - 7, 2, if hov { t.text_hi } else { t.text });
-                ui.text_in(PX, R::new(x + 19, 0, w - 19, H - 1), &format!("{}", (v * 100.0).round()), t.text);
+                bar_icon(ui, st, "sun", x, cy, if hov { t.text_hi } else { t.text });
+                ui.text_in(PX, R::new(x + icon_w + 5, 0, w - icon_w - 5, H - 1), &format!("{}", (v * 100.0).round()), t.text);
                 ui.zone(r, Act::Popup("bright"), Cur::Pointer);
             }
             w
@@ -631,15 +803,19 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, h: i32) {
     let H = set.num("bar_height");
     ui.zone(R::new(0, 0, H, h), Act::BarBg, Cur::Default);
     let h = if strip(set) {
-        ui.cv.blur_rect(R::new(0, 0, H, h), 0);
-        ui.cv.fill(R::new(0, 0, H, h), t.glass_panel());
+        if set.blur_on() {
+            ui.cv.blur_rect(R::new(0, 0, H, h), 0);
+        }
+        let panel = bar_panel(t, set);
+        ui.cv.fill(R::new(0, 0, H, h), panel);
         if set.bar_border {
             ui.cv.fill(R::new(if set.bar_pos == "right" { 0 } else { H - 1 }, 0, 1, h), t.red);
         }
         h
     } else {
-        let edge = if set.bar_border { t.red } else { t.glass_panel() };
-        ui.cv.pxbox(R::new(0, 0, H, h), &BoxStyle::new(t.glass_panel(), edge));
+        let panel = bar_panel(t, set);
+        let edge = if set.bar_border { t.red } else { panel };
+        ui.cv.pxbox(R::new(0, 0, H, h), &BoxStyle::new(panel, edge));
         h
     };
     let mid = set.num("bar_mid");
@@ -741,26 +917,31 @@ fn vsep(ui: &mut Ui, st: &State, y: i32, h: i32) {
 fn vicon(ui: &mut Ui, st: &State, name: &str, y: i32, c: crate::gfx::C) {
     #[allow(non_snake_case)]
     let W = side_content_width(st);
-    ui.cv.icon(name, vx(st) + W / 2 - 7, y, 2, c);
+    let size = bar_icon_size(st);
+    ui.cv.icon(name, vx(st) + (W - size) / 2, y, bar_icon_cell(st), c);
 }
 
 /// Dibuja una línea de texto de 14 px centrada en la columna a la altura `y`.
 fn vtext(ui: &mut Ui, st: &State, y: i32, s: &str, c: crate::gfx::C) {
     #[allow(non_snake_case)]
     let W = side_content_width(st);
-    ui.text_center(PX, R::new(vx(st), y, W, 14), s, c);
+    #[allow(non_snake_case)]
+    let PX = bar_font(st);
+    ui.text_center(PX, R::new(vx(st), y, W, bar_font_px(st)), s, c);
 }
 
 /// Dibuja un icono y una etiqueta breve debajo (volumen, clima, batería, etc.); altura 30 o 14 sin etiqueta.
 #[allow(clippy::too_many_arguments)]
 fn vstack(ui: &mut Ui, st: &State, y: i32, icon: &str, ic: crate::gfx::C, label: &str, lc: crate::gfx::C, act: Act, measure: bool) -> i32 {
-    let h = if label.is_empty() { 14 } else { 30 };
+    let icon_h = bar_icon_size(st);
+    let text_h = bar_font_px(st);
+    let h = if label.is_empty() { icon_h } else { icon_h + 2 + text_h };
     #[allow(non_snake_case)]
     let W = side_content_width(st);
     if !measure {
         vicon(ui, st, icon, y, ic);
         if !label.is_empty() {
-            vtext(ui, st, y + 16, label, lc);
+            vtext(ui, st, y + icon_h + 2, label, lc);
         }
         ui.zone(R::new(vx(st), y - 2, W, h + 4), act, Cur::Pointer);
     }
@@ -789,6 +970,9 @@ pub fn rate3(b: f64) -> String {
 fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -> i32 {
     let t = ui.t;
     #[allow(non_snake_case)]
+    let PX = bar_font(st);
+    let icon_w = bar_icon_size(st);
+    #[allow(non_snake_case)]
     let W = side_content_width(st);
     let (x0, cx) = (vx(st), vx(st) + W / 2);
     // La marca de hover aparece del lado del escritorio, como el subrayado del reloj en la barra superior.
@@ -800,30 +984,51 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
     };
     match m {
         "launcher" => {
+            let h = (icon_w + 8).max(22);
             if !measure {
-                let r = R::new(x0, y, W, 26);
+                let r = R::new(x0, y, W, h);
                 let hov = ui.hover(r) || st.modal == Some(crate::app::Modal::Launcher);
                 match st.set.menu_icon.as_str() {
-                    "distro" => ui.cv.icon("arch", cx - 7, y + 6, 2, if hov { t.red } else { t.text }),
-                    "aspire" => ui.cv.icon("aspire", cx - 7, y + 6, 2, if hov { t.red } else { t.text }),
+                    "distro" => bar_icon(ui, st, "arch", cx - icon_w / 2, y + h / 2, if hov { t.red } else { t.text }),
+                    "aspire" => bar_icon(ui, st, "aspire", cx - icon_w / 2, y + h / 2, if hov { t.red } else { t.text }),
                     _ => {
+                        let cell = bar_icon_cell(st);
+                        let dot = 3 * cell;
+                        let gap = cell;
+                        let span = dot * 2 + gap;
+                        let sx = cx - span / 2;
+                        let sy = y + (h - span) / 2;
                         for i in 0..4 {
                             let c = if i == 0 || hov { t.red } else { t.dim };
-                            ui.cv.fill(R::new(cx - 7 + (i % 2) * 8, y + 6 + (i / 2) * 8, 6, 6), c);
+                            ui.cv.fill(R::new(sx + (i % 2) * (dot + gap), sy + (i / 2) * (dot + gap), dot, dot), c);
                         }
                     }
                 }
                 ui.zone(r, Act::Launcher, Cur::Pointer);
             }
-            26
+            h
         }
         "workspaces" => crate::workspaces::draw_v(ui, st, out, cx, y, measure),
+        "layout" => {
+            let Some(symbol) = st.wm.active_layout(out) else { return 0 };
+            let symbol: String = symbol.chars().take(4).collect();
+            let h = icon_w + 2 + bar_font_px(st);
+            if !measure {
+                let r = R::new(x0, y, W, h);
+                let hov = ui.hover(r);
+                vicon(ui, st, "grid", y, if hov { t.text_hi } else { t.text_dim });
+                vtext(ui, st, y + icon_w + 2, &symbol, if hov { t.text_hi } else { t.text });
+                ui.zone(r, Act::Block, Cur::Default);
+            }
+            h
+        }
         "tray" if st.set.tray_mode == "arrow" => {
             if crate::popups::tray_items(st).next().is_none() {
                 return 0;
             }
             if !measure {
-                let r = R::new(cx - 11, y, 22, 22);
+                let size = (icon_w + 8).max(22);
+                let r = R::new(cx - size / 2, y, size, size);
                 let open = st.popup_is("tray");
                 let hov = ui.hover(r);
                 if hov || open {
@@ -832,13 +1037,13 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 // La flecha apunta hacia donde aparecerá el popup.
                 let away = if st.set.bar_pos == "right" { "left" } else { "right" };
                 let back = if away == "left" { "right" } else { "left" };
-                ui.cv.icon(if open { back } else { away }, cx - 7, y + 4, 2, if hov || open { t.text_hi } else { t.text_dim });
+                bar_icon(ui, st, if open { back } else { away }, cx - icon_w / 2, y + size / 2, if hov || open { t.text_hi } else { t.text_dim });
                 if crate::popups::tray_items(st).any(|i| i.status == "NeedsAttention") {
                     ui.cv.fill(R::new(cx + 6, y + 2, 4, 4), t.ember);
                 }
                 ui.zone(r, Act::Popup("tray"), Cur::Pointer);
             }
-            22
+            (icon_w + 8).max(22)
         }
         "tray" => {
             let h = crate::popups::tray_items(st).count() as i32 * 24 - 2;
@@ -863,14 +1068,16 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             vstack(ui, st, y, if wifi { "wifi" } else { "lan" }, c, "", c, Act::Popup("net"), measure)
         }
         "netspeed" => {
+            let row_h = bar_font_px(st);
+            let h = row_h * 2 + 2;
             if !measure {
-                let r = R::new(x0, y, W, 30);
+                let r = R::new(x0, y, W, h);
                 let hov = ui.hover(r);
                 vtext(ui, st, y, &rate3(st.sys.rx), if hov { t.text_hi } else { t.text });
-                vtext(ui, st, y + 16, &rate3(st.sys.tx), if hov { t.text } else { t.text_dim });
+                vtext(ui, st, y + row_h + 2, &rate3(st.sys.tx), if hov { t.text } else { t.text_dim });
                 ui.zone(r, Act::Popup("net"), Cur::Pointer);
             }
-            30
+            h
         }
         "privacy" => crate::privacy::vbar(ui, st, x0, W, y, measure),
         "bt" => {
@@ -892,8 +1099,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             if st.set.bat_hide_full && bat.plugged && !bat.charging {
                 return 0;
             }
-            let bh = if bat.charging { 16 } else { 0 };
-            let h = bh + 14 + 2 + 14;
+            let h = icon_w + 4 + bar_font_px(st);
             if measure {
                 return h;
             }
@@ -901,12 +1107,26 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             let hov = ui.hover(r);
             let low = bat.pct <= 15 && !bat.charging && !bat.plugged;
             let col = if low { t.ember } else if bat.charging || bat.plugged { t.ok } else { t.red };
-            if bat.charging {
-                vicon(ui, st, "bolt", y, if hov { t.text_hi } else { t.ok });
-            }
             let body = if low { t.ember } else if hov { t.text_hi } else { t.text_dim };
-            ui.cv.battery(cx - 11, y + bh, 2, bat.pct as f32 / 100.0, body, col, t.surface_hi.lerp(t.border, 0.45));
-            vtext(ui, st, y + bh + 16, &bat.pct.to_string(), if low { t.ember } else if hov { t.text } else { t.text_dim });
+            let text_col = if low {
+                t.ember
+            } else if hov {
+                t.text
+            } else if bat.charging {
+                t.ok
+            } else {
+                t.text_dim
+            };
+            ui.cv.battery(
+                cx - icon_w / 2,
+                y,
+                bar_icon_cell(st),
+                bat.pct as f32 / 100.0,
+                body,
+                col,
+                t.surface_hi.lerp(t.border, 0.45),
+            );
+            vtext(ui, st, y + icon_w + 4, &bat.pct.to_string(), text_col);
             ui.zone(r, Act::Popup("profile"), Cur::Pointer);
             h
         }
@@ -914,13 +1134,14 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             if !measure {
                 let s = st.wm.kb_short();
                 let s = if s.is_empty() { "??".to_string() } else { s };
+                let bh = (bar_font_px(st) + 6).max(22);
                 let bw = (ui.w(PX, &s) + 8).min(W - 2);
-                ui.button(R::new(cx - bw / 2, y, bw, 22), &s, "", Tone::Plain, false, true, Act::Kb);
+                ui.button(R::new(cx - bw / 2, y, bw, bh), &s, "", Tone::Plain, false, true, Act::Kb);
             }
-            22
+            (bar_font_px(st) + 6).max(22)
         }
         "cpu" | "ram" | "temp" | "gpu" | "disk" => {
-            if m == "gpu" && !st.sys.has_gpu {
+            if m == "gpu" && !gpu_module_visible(&st.sys) {
                 return 0;
             }
             let s = &st.sys;
@@ -929,6 +1150,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 "cpu" => ("cpu", s.cpu, format!("{}", (s.cpu * 100.0).round()), s.cpu > 0.85),
                 "ram" => ("ram", s.mem, format!("{}", (s.mem * 100.0).round()), s.mem > 0.85),
                 "gpu" if s.gpu_sleep => ("screen", 0.0, "z".to_string(), false),
+                "gpu" if !s.gpu_load_available => ("screen", 0.0, "—".to_string(), false),
                 "gpu" => ("screen", s.gpu_load, format!("{}", (s.gpu_load * 100.0).round()), s.gpu_load > 0.95 || s.gpu_temp > 85.0),
                 "disk" => ("save", s.disk, format!("{}", (s.disk * 100.0).round()), s.disk > 0.9),
                 _ => ("temp", (s.temp / 100.0).min(1.0), format!("{}°", s.temp.round()), s.temp > 80.0),
@@ -936,8 +1158,8 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             // En modo compacto (temp_style), usa un termómetro en vez de etiqueta y escala.
             let compact = m == "temp" && st.set.temp_style == "compact";
             let style = if compact { "number" } else if m == "disk" && st.set.cpu_style == "graph" { "gauge" } else { st.set.cpu_style.as_str() };
-            let gh = if style == "number" { 0 } else { 12 };
-            let h = if compact { 14 + 2 + 14 } else { 16 + gh + 14 };
+            let gh = if style == "number" { 0 } else { bar_font_px(st) * 3 / 4 };
+            let h = if compact { icon_w + 2 + bar_font_px(st) } else { icon_w + 2 + gh + bar_font_px(st) };
             if measure {
                 return h;
             }
@@ -947,14 +1169,15 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             let mut ty = y;
             if compact {
                 let cells = ((st.sys.temp / 100.0).clamp(0.0, 1.0) * 7.0).round() as i32;
-                ui.cv.fill(R::new(cx - 2, y, 4, 14), t.surface_hi.lerp(t.border, 0.45));
-                ui.cv.fill(R::new(cx - 2, y + 14 - cells * 2, 4, cells * 2), col);
-                ty += 16;
+                let cell = bar_icon_cell(st);
+                ui.cv.fill(R::new(cx - cell, y, cell * 2, icon_w), t.surface_hi.lerp(t.border, 0.45));
+                ui.cv.fill(R::new(cx - cell, y + icon_w - cells * cell, cell * 2, cells * cell), col);
+                ty += icon_w + 2;
             } else {
                 vicon(ui, st, icon, y, if hov { t.text_dim } else { t.text_faint });
-                ty += 16;
+                ty += icon_w + 2;
                 let gx = cx - 12;
-                if style == "graph" {
+                if style == "graph" && !(m == "gpu" && (!s.gpu_load_available || s.gpu_sleep)) {
                     let src = match m {
                         "cpu" => "cpu",
                         "ram" => "ram",
@@ -964,11 +1187,12 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                     let (ser, full) = st.sys.series(src);
                     let pts = ser.tail(12);
                     for (i, p) in pts.iter().enumerate() {
-                        let hh = ((p / full).clamp(0.0, 1.0) * 8.0).round() as i32;
-                        ui.cv.fill(R::new(gx + i as i32 * 2, ty + 9 - hh.max(1), 2, hh.max(1)), if i == pts.len() - 1 { col } else { col.fade(0.8) });
+                        let hh = ((p / full).clamp(0.0, 1.0) * (gh - 1) as f32).round() as i32;
+                        ui.cv.fill(R::new(gx + i as i32 * 2, ty + gh - hh.max(1), 2, hh.max(1)), if i == pts.len() - 1 { col } else { col.fade(0.8) });
                     }
-                } else if style == "gauge" {
-                    ui.cv.gauge(R::new(gx, ty + 2, 24, 6), 4, v, col, t.surface_hi.lerp(t.border, 0.45), 2);
+                } else if style == "gauge" && !(m == "gpu" && (!s.gpu_load_available || s.gpu_sleep)) {
+                    let cell = bar_icon_cell(st);
+                    ui.cv.gauge(R::new(gx, ty + cell, W - 8, cell * 3), cell * 2, v, col, t.surface_hi.lerp(t.border, 0.45), cell);
                 }
                 ty += gh;
             }
@@ -991,12 +1215,10 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             if !measure {
                 let r = R::new(x0, y - 2, W, 18);
                 mark(ui, r);
-                if st.set.media_viz != "off" {
-                    for i in 0..5 {
-                        let v = st.viz.get(i * 4 + 2).copied().unwrap_or(0.0);
-                        let hh = if me.playing() { (2.0 + v * 12.0).round() as i32 } else { 2 };
-                        ui.cv.fill(R::new(cx - 7 + i as i32 * 3, y + 14 - hh, 2, hh), t.red);
-                    }
+                if let Some(photo) = st.art.get(&me.art).cloned().flatten() {
+                    crate::widgets::cover_image(ui, st, &photo, R::new(cx - 7, y, 14, 14));
+                } else if st.set.media_viz != "off" {
+                    crate::widgets::viz(ui, st, R::new(cx - 7, y, 14, 14), &st.set.media_viz, t.red);
                 } else {
                     vicon(ui, st, "music", y, if me.playing() { t.red } else { t.text_faint });
                 }
@@ -1057,7 +1279,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                     break;
                 }
             }
-            let h = if icon { 14 } else { 0 } + if text.is_empty() { 0 } else if icon { 16 } else { 14 };
+            let h = if icon { icon_w } else { 0 } + if text.is_empty() { 0 } else if icon { 2 } else { 0 } + if text.is_empty() { 0 } else { bar_font_px(st) };
             if h == 0 || measure {
                 return h;
             }
@@ -1068,7 +1290,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
                 vicon(ui, st, &p.icon, y, c);
             }
             if !text.is_empty() {
-                ui.cv.text_center(ui.f, PX, R::new(x0, y + if icon { 16 } else { 0 }, W, 14), &text, c);
+                ui.cv.text_center(ui.f, PX, R::new(x0, y + if icon { icon_w + 2 } else { 0 }, W, bar_font_px(st)), &text, c);
             }
             if !p.click.is_empty() {
                 ui.zone(r, Act::Plug(p.click.clone()), Cur::Pointer);
@@ -1088,62 +1310,72 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             vstack(ui, st, y, "sun", c, &format!("{}", (v * 100.0).round()), t.text, Act::Popup("bright"), measure)
         }
         "control" => {
+            let size = (icon_w + 8).max(22);
             if !measure {
-                ui.button(R::new(cx - 12, y, 24, 22), "", "sliders", Tone::Ghost, st.popup_is("control") || st.popup.as_ref().is_some_and(|p| p.back.is_some()), true, Act::Popup("control"));
+                ui.button(R::new(cx - size / 2, y, size, size), "", "sliders", Tone::Ghost, st.popup_is("control") || st.popup.as_ref().is_some_and(|p| p.back.is_some()), true, Act::Popup("control"));
             }
-            22
+            size
         }
         "settings" => {
+            let size = (icon_w + 8).max(22);
             if !measure {
-                ui.button(R::new(cx - 12, y, 24, 22), "", "gear", Tone::Ghost, st.modal == Some(crate::app::Modal::Settings), true, Act::Settings);
+                ui.button(R::new(cx - size / 2, y, size, size), "", "gear", Tone::Ghost, st.modal == Some(crate::app::Modal::Settings), true, Act::Settings);
             }
-            22
+            size
         }
         "power" => {
+            let size = (icon_w + 8).max(22);
             if !measure {
-                ui.button(R::new(cx - 12, y, 24, 22), "", "power", Tone::Danger, st.modal == Some(crate::app::Modal::Power), true, Act::Power);
+                ui.button(R::new(cx - size / 2, y, size, size), "", "power", Tone::Danger, st.modal == Some(crate::app::Modal::Power), true, Act::Power);
             }
-            22
+            size
         }
         _ => 0,
     }
 }
 
 /// Ventanas del espacio de trabajo en la barra lateral, como cuadrados con iconos; la altura no supera `max` (0 si no hay ventanas o espacio).
-const VTASK: i32 = 26;
+fn vtask_size(st: &State) -> i32 {
+    (bar_icon_size(st) + 12).clamp(18, 38)
+}
+
 fn vtasks_h(st: &State, out: &str, max: i32) -> i32 {
     let n = task_list(st, out).len() as i32;
     let tg = st.set.num("bar_task_gap");
-    let fit = (max.saturating_add(tg) / (VTASK + tg)).clamp(0, n);
+    let task = vtask_size(st);
+    let fit = (max.saturating_add(tg) / (task + tg)).clamp(0, n);
     if fit == 0 {
         return 0;
     }
-    fit * VTASK + (fit - 1) * tg
+    fit * task + (fit - 1) * tg
 }
 
 fn vtasks(ui: &mut Ui, st: &State, out: &str, area: R) {
     let t = ui.t;
     let tg = st.set.num("bar_task_gap");
+    let task = vtask_size(st);
     let list = task_list(st, out);
-    let fit = ((area.h + tg) / (VTASK + tg)).max(0) as usize;
+    let fit = ((area.h + tg) / (task + tg)).max(0) as usize;
     let mut y = area.y;
+    let (active_fill, _) = focused_task_colors(&t);
     for w in list.into_iter().take(fit) {
-        let r = R::new(area.x + (area.w - VTASK) / 2, y, VTASK, VTASK);
+        let r = R::new(area.x + (area.w - task) / 2, y, task, task);
         let hidden = st.wm.is_min(&w);
         let hov = ui.hover(r);
-        let fill = if w.focused { t.selection } else if hov { t.surface_hi } else if hidden { CLEAR } else { t.surface };
+        let fill = if w.focused { active_fill } else if hov { t.surface_hi } else if hidden { CLEAR } else { t.surface };
         let outline = if w.focused || hov { t.red } else if hidden { t.border.fade(0.6) } else { t.border };
         ui.cv.pxbox(r, &BoxStyle::new(fill, outline).bevel(!hidden).shadow(if w.focused { 2 } else { 0 }));
         if w.focused {
-            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.red);
+            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.bg.fade(0.35));
         }
         if w.urgent && !w.focused {
             ui.cv.outline(r, t.ember, 1);
         }
         let icon = icons::icon_for(&st.apps, &w.app_id);
-        ui.app_icon(&icon, r.x + 5, r.y + 5, 16, if hidden { 0.45 } else { 1.0 });
+        let icon_size = bar_icon_size(st).min(task - 6);
+        ui.app_icon(&icon, r.x + (task - icon_size) / 2, r.y + (task - icon_size) / 2, icon_size, if hidden { 0.45 } else { 1.0 });
         ui.zone(r, Act::Task(w.id), Cur::Pointer);
-        y += VTASK + tg;
+        y += task + tg;
     }
 }
 
@@ -1173,16 +1405,17 @@ fn tasks_width(st: &State, out: &str, max: i32) -> i32 {
     fit * iw + (fit - 1) * tg
 }
 
-/// Ventanas del espacio: la activa conserva el fondo de selección del tema y usa el texto oscuro
-/// (`t.bg`, igual que el número del área de trabajo activa); las inactivas usan el texto claro
-/// del tema y las minimizadas se atenúan con un icono.
+/// Ventanas del espacio: la activa usa el color de acento vivo (`t.red`, igual que el área de
+/// trabajo activa) con texto oscuro (`t.bg`) para asegurar buen contraste; las inactivas usan
+/// el texto claro del tema y las minimizadas se atenúan con un icono.
 fn focused_task_colors(t: &aspire_px::theme::Theme) -> (crate::gfx::C, crate::gfx::C) {
-    let fill = t.selection;
-    (fill, t.bg)
+    (t.red, t.bg)
 }
 
 fn tasks(ui: &mut Ui, st: &State, out: &str, area: R) {
     let t = ui.t;
+    let task_h = (st.set.num("bar_height") - 8).clamp(16, 40);
+    let icon_size = bar_icon_size(st).min(task_h - 4);
     let list = task_list(st, out);
     if list.is_empty() || area.w <= 0 {
         return;
@@ -1194,29 +1427,29 @@ fn tasks(ui: &mut Ui, st: &State, out: &str, area: R) {
     ui.cv.push_clip(area);
     let mut x = area.x;
     for w in list {
-        let r = R::new(x, area.cy() - 12, iw, 24);
+        let r = R::new(x, area.cy() - task_h / 2, iw, task_h);
         let hidden = st.wm.is_min(&w);
         let hov = ui.hover(r);
         let fill = if w.focused { active_fill } else if hov { t.surface_hi } else if hidden { CLEAR } else { t.surface };
         let outline = if w.focused || hov { t.red } else if hidden { t.border.fade(0.6) } else { t.border };
         ui.cv.pxbox(r, &BoxStyle::new(fill, outline).bevel(!hidden).shadow(if w.focused { 2 } else { 0 }));
         if w.focused {
-            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.red);
+            ui.cv.fill(R::new(r.x + 4, r.bottom() - 3, r.w - 8, 1), t.bg.fade(0.35));
         }
         if w.urgent && !w.focused {
             ui.cv.outline(r, t.ember, 1);
         }
         let mut cx = r.x + 6;
         let icon = icons::icon_for(&st.apps, &w.app_id);
-        ui.app_icon(&icon, cx, r.cy() - 8, 16, if hidden { 0.45 } else { 1.0 });
-        cx += 22;
+        ui.app_icon(&icon, cx, r.cy() - icon_size / 2, icon_size, if hidden { 0.45 } else { 1.0 });
+        cx += icon_size + 6;
         if hidden {
-            ui.cv.icon("min", cx, r.cy() - 7, 2, t.text_faint);
-            cx += 20;
+            bar_icon(ui, st, "min", cx, r.cy(), t.text_faint);
+            cx += icon_size + 6;
         }
         let title = if w.title.is_empty() { &w.app_id } else { &w.title };
         let c = if w.focused { active_text } else if hidden { t.text_faint } else { t.text };
-        ui.text_in(font::PX, R::new(cx, r.y, r.right() - cx - 6, r.h), title, c);
+        ui.text_in(bar_font(st), R::new(cx, r.y, r.right() - cx - 6, r.h), title, c);
         ui.zone(r, Act::Task(w.id), Cur::Pointer);
         x += iw + tg;
     }
@@ -1429,8 +1662,35 @@ pub fn shown_on(list: &[String], present: &[String], out: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn focused_task_keeps_selection_fill_with_dark_text() {
+    fn battery_percentage_starts_after_the_full_icon_width() {
+        for (cell, text_width) in [(1, 18), (3, 24)] {
+            let (width, text_x) = super::battery_bar_layout(cell, text_width);
+            assert_eq!(text_x, 11 * cell + 6);
+            assert_eq!(width, text_x + text_width);
+        }
+    }
+
+    #[test]
+    fn gpu_bar_shows_detected_hardware_without_fabricating_a_load() {
+        let mut sys = crate::sys::Sys::default();
+        sys.has_gpu = true;
+        assert!(super::gpu_module_visible(&sys));
+
+        sys.gpu_load_available = true;
+        assert!(super::gpu_module_visible(&sys));
+
+        sys.gpu_load_available = false;
+        sys.gpu_sleep = true;
+        assert!(super::gpu_module_visible(&sys));
+
+        sys.has_gpu = false;
+        assert!(!super::gpu_module_visible(&sys));
+    }
+
+    #[test]
+    fn focused_task_uses_accent_fill_with_dark_text() {
         let mut theme = aspire_px::theme::Theme::new(0x3788b3, 1.0, 0.55, 0.0, 1.0, false);
+        theme.red = crate::gfx::C::hex(0x3788b3);
         theme.selection = crate::gfx::C::hex(0x35262a);
         theme.bg = crate::gfx::C::hex(0x0d0e11);
         theme.text_hi = crate::gfx::C::hex(0xffffff);
@@ -1438,9 +1698,17 @@ mod tests {
 
         let (fill, foreground) = super::focused_task_colors(&theme);
 
-        // El fondo no cambia (selección del tema); el texto de la activa usa t.bg (igual que el workspace activo).
-        assert_eq!(fill, theme.selection);
+        // El fondo usa el acento vivo del tema (igual que el workspace activo) con texto oscuro t.bg.
+        assert_eq!(fill, theme.red);
         assert_eq!(foreground, theme.bg);
+    }
+
+    #[test]
+    fn lite_mode_uses_an_opaque_bar_panel() {
+        let settings = crate::config::Settings { lite: true, ..crate::config::Settings::default() };
+        let theme = aspire_px::theme::Theme::new(0xc4161c, 1.0, 0.78, 0.0, 1.0, false);
+
+        assert_eq!(super::bar_panel(theme, &settings).0 >> 24, 0xff);
     }
 
     #[test]

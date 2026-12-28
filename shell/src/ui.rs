@@ -57,6 +57,9 @@ pub enum Act {
     SSideScroll,
     SPreset(usize),
     SBool(&'static str),
+    /// Ajustes → Fuentes: abrir el buscador para un destino o elegir una familia.
+    FontPick(&'static str),
+    FontSet(String),
     /// configuración → color → programas: ¿colorear esta programa? (config::THEME_APPS)
     SThemeApp(&'static str),
     /// plantilla propia, modificada a mano, — sobrescribir (#27)
@@ -75,8 +78,6 @@ pub enum Act {
     SNum(&'static str, i32),
     /// pestaña «actualizaciones»: elegir, a dónde volver («prev» — la última compilación, y no la versión)
     UpdSel(String),
-    /// barra lateral para transmisiones: plegar / subir
-    Curtain,
     /// pestaña «fondos» (wall.rs)
     SWall(&'static str),
     /// pestaña «compilador» (mangotab.rs): animaciones, diseños de espacios, reglas de apps
@@ -85,6 +86,7 @@ pub enum Act {
     /// selección de fondos (walls.rs): celda, rueda sobre la cuadrícula, otra carpeta, otro archivo, atrás
     WallPick(usize),
     WallsScroll,
+    WallsStep(i32),
     WallsDir,
     WallsFile,
     WallsBack,
@@ -162,7 +164,10 @@ pub enum Act {
     MediaPlayer,
     Wifi(bool),
     WifiNet(String),
+    WifiShare,
+    WifiQrHide,
     WifiRescan,
+    WifiQr,
     BtPower(bool),
     BtDev(String),
     BtScan,
@@ -172,6 +177,7 @@ pub enum Act {
     BtSettings,
     /// copias de seguridad (backups.rs): guardar ahora, elegir la programación y la retención
     BakSave,
+    BakOutside,
     BakSchedule,
     BakKeep,
     BakSure(String),
@@ -198,7 +204,8 @@ pub enum Act {
     WDrag(u32),
     WMenu(u32),
     EditDone,
-    DockItem(usize),
+    /// clic o arrastre de un elemento del dock; las posiciones fijadas se pueden reordenar.
+    DockDrag(usize),
     DockLauncher,
     DockTrash,
     DockPin(String, i32),
@@ -211,7 +218,7 @@ pub enum Act {
 
 impl Act {
     pub fn is_drag(&self) -> bool {
-        matches!(self, Act::SSlider(..) | Act::VolSlider | Act::CtlVol | Act::CtlBright | Act::Bright(_) | Act::MicSlider | Act::AppVol(_) | Act::MediaSeek | Act::MDrag | Act::WDrag(_) | Act::DispDrag(_) | Act::SModDrag(..) | Act::SModNew(_))
+        matches!(self, Act::SSlider(..) | Act::VolSlider | Act::CtlVol | Act::CtlBright | Act::Bright(_) | Act::MicSlider | Act::AppVol(_) | Act::MediaSeek | Act::MDrag | Act::WDrag(_) | Act::DispDrag(_) | Act::SModDrag(..) | Act::SModNew(_) | Act::DockDrag(_))
     }
 }
 

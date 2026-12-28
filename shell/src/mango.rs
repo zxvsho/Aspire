@@ -78,6 +78,7 @@ fn snapshot(monitors: &Value, clients: &Value) -> (Value, Value) {
                 "idx": idx,
                 "name": tag["name"].as_str(),
                 "output": output,
+                "layout": monitor["layout_symbol"].as_str().unwrap_or(""),
                 "is_active": active,
                 "is_focused": monitor["active"].as_bool().unwrap_or(false) && primary_tag == Some(idx),
                 "is_urgent": tag["is_urgent"].as_bool().unwrap_or(false),
@@ -103,17 +104,20 @@ fn snapshot(monitors: &Value, clients: &Value) -> (Value, Value) {
                 "id": client["id"],
                 "title": client["title"].as_str().unwrap_or(""),
                 "app_id": client["appid"].as_str().unwrap_or(""),
+                "output": output,
                 "workspace_id": membership.first().copied(),
                 "workspace_ids": membership,
                 "is_floating": client["is_floating"].as_bool().unwrap_or(false),
                 "is_focused": client["is_focused"].as_bool().unwrap_or(false),
                 "is_urgent": client["is_urgent"].as_bool().unwrap_or(false),
                 "is_fullscreen": client["is_fullscreen"].as_bool().unwrap_or(false),
+                "is_maximized": client["is_maximized"].as_bool().unwrap_or(false),
                 "is_minimized": client["is_minimized"].as_bool().unwrap_or(false) || client["is_scratchpad"].as_bool().unwrap_or(false),
                 "pid": client["pid"],
                 "focus_timestamp": { "secs": order, "nanos": 0 },
                 "layout": {
                     "tile_pos_in_workspace_view": [x, y],
+                    "tile_position": [x, y],
                     "tile_size": [client["width"].as_f64().unwrap_or(0.0), client["height"].as_f64().unwrap_or(0.0)],
                 },
             })
@@ -311,8 +315,17 @@ pub fn translate(n: &Wm, action: &Value) -> Vec<String> {
         "CloseWindow" => data["id"].as_u64().map(|id| vec![client_cmd("killclient", id)]).unwrap_or_default(),
         "ToggleWindowFloating" => data["id"].as_u64().map(|id| vec![client_cmd("togglefloating", id)]).unwrap_or_default(),
         "FullscreenWindow" | "ToggleWindowFullscreen" => data["id"].as_u64().map(|id| vec![client_cmd("togglefullscreen", id)]).unwrap_or_default(),
+        "ToggleWindowMaximize" => data["id"].as_u64().map(|id| vec![client_cmd("togglemaximizescreen", id)]).unwrap_or_default(),
         "MinimizeWindow" => data["id"].as_u64().map(|id| vec![client_cmd("minimized", id)]).unwrap_or_default(),
         "RestoreWindow" => data["id"].as_u64().map(|id| vec![client_cmd("restore_minimized", id)]).unwrap_or_default(),
+        "MoveWindowBy" => {
+            let (Some(id), Some(dx), Some(dy)) = (data["id"].as_u64(), data["dx"].as_i64(), data["dy"].as_i64()) else { return Vec::new() };
+            vec![client_cmd(&format!("movewin,{dx:+},{dy:+}"), id)]
+        }
+        "ResizeWindowBy" => {
+            let (Some(id), Some(dw), Some(dh)) = (data["id"].as_u64(), data["dw"].as_i64(), data["dh"].as_i64()) else { return Vec::new() };
+            vec![client_cmd(&format!("resizewin,{dw:+},{dh:+}"), id)]
+        }
         "SwitchLayout" => vec!["switch_keyboard_layout".into()],
         "Quit" => vec!["quit".into()],
         "ToggleOverview" => vec!["toggleoverview,0".into()],
@@ -329,7 +342,7 @@ mod tests {
     #[test]
     fn snapshot_preserves_per_monitor_and_multi_tag_membership() {
         let monitors = json!({"all_monitors": [{
-            "name": "DP-1", "active": true, "x": 0, "y": 0, "active_tags": [2],
+            "name": "DP-1", "active": true, "x": 0, "y": 0, "active_tags": [2], "layout_symbol": "[]=",
             "tags": [
                 {"index": 1, "is_active": false, "is_urgent": false},
                 {"index": 2, "is_active": true, "is_urgent": true},
@@ -350,16 +363,31 @@ mod tests {
         assert_eq!(list[1]["id"], workspace_id(0, 2));
         assert_eq!(list[1]["is_active"], true);
         assert_eq!(list[1]["is_focused"], true);
+        assert_eq!(list[1]["layout"], "[]=");
         assert_eq!(list[1]["is_urgent"], true);
         assert_eq!(win["workspace_ids"], json!([workspace_id(0, 1), workspace_id(0, 3)]));
         assert_eq!(win["workspace_id"], workspace_id(0, 1));
     }
 
     #[test]
+    fn desk_geometry_actions_target_the_requested_client() {
+        let wm = Wm::default();
+        assert_eq!(
+            translate(&wm, &json!({"MoveWindowBy": {"id": 71, "dx": 12, "dy": -8}})),
+            vec!["movewin,+12,-8 client,71"]
+        );
+        assert_eq!(
+            translate(&wm, &json!({"ResizeWindowBy": {"id": 71, "dw": -2, "dh": 34}})),
+            vec!["resizewin,-2,+34 client,71"]
+        );
+        assert!(translate(&wm, &json!({"MoveWindowBy": {"dx": 12, "dy": 8}})).is_empty());
+    }
+
+    #[test]
     fn snapshot_keeps_unfocused_monitors_with_valid_modes() {
         let monitors = json!({"all_monitors": [
-            {"name":"HDMI-A-1", "active":true, "x":0, "y":0, "tags":[{"index":1,"is_active":true}]},
-            {"name":"eDP-1", "active":false, "x":1680, "y":0, "tags":[{"index":1,"is_active":true}]}
+            {"name":"HDMI-A-1", "active":true, "x":0, "y":0, "layout_symbol":"[]=", "tags":[{"index":1,"is_active":true}]},
+            {"name":"eDP-1", "active":false, "x":1680, "y":0, "layout_symbol":"|||", "tags":[{"index":1,"is_active":true}]}
         ]});
         let clients = json!({"all_clients": []});
         let (workspaces, _) = snapshot(&monitors, &clients);
@@ -367,6 +395,7 @@ mod tests {
         assert!(workspaces.iter().any(|ws| ws["output"] == "HDMI-A-1"));
         let unfocused = workspaces.iter().find(|ws| ws["output"] == "eDP-1").unwrap();
         assert_eq!(unfocused["is_focused"], false);
+        assert_eq!(unfocused["layout"], "|||");
     }
 
     #[test]
@@ -383,7 +412,7 @@ mod tests {
     #[test]
     fn events_populate_the_shared_window_model() {
         let monitors = json!({"all_monitors": [{
-            "name": "DP-1", "active": true, "x": 0, "y": 0, "active_tags": [2],
+            "name": "DP-1", "active": true, "x": 0, "y": 0, "active_tags": [2], "layout_symbol": "[]=",
             "tags": [
                 {"index": 1, "is_active": false, "is_urgent": false},
                 {"index": 2, "is_active": true, "is_urgent": false}
@@ -402,6 +431,7 @@ mod tests {
 
         assert_eq!(n.focused_output(), "DP-1");
         assert_eq!(n.active_ws("DP-1").map(|ws| ws.idx), Some(2));
+        assert_eq!(n.active_layout("DP-1"), Some("[]="));
         let win = n.win(71).unwrap();
         assert!(win.on_workspace(workspace_id(0, 1)));
         assert!(win.on_workspace(workspace_id(0, 2)));

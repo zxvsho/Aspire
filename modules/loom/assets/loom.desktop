@@ -5,7 +5,7 @@ Comment=Color theme editor for Aspire
 Comment[es]=Editor de temas Base24 para Aspire
 GenericName=Palette Editor
 GenericName[es]=Editor de paletas
-Exec=/bin/sh -c "PATH=\\$HOME/.local/bin:\\$PATH; export PATH; exec loom-gui"
+Exec=loom-gui
 Icon=loom
 Terminal=false
 StartupWMClass=loom

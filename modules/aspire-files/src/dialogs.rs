@@ -326,25 +326,27 @@ pub(crate) fn dialog(ui: &mut Ui, fm: &Fm, d: &Dlg, born: Instant, w: i32, h: i3
             let lr = R::new(main.x + 6, main.y + 6, main.w - 12, main.h - 12);
             ui.cv.push_clip(lr);
             let parent = dir.parent().map(|p| p.to_path_buf());
-            let mut entries: Vec<(String, PathBuf, bool)> = Vec::new();
+            let mut entries: Vec<(String, PathBuf, bool, bool)> = Vec::new();
             if let Some(p) = &parent {
-                entries.push((format!(".. {}", fsx::pretty(p)), p.clone(), true));
+                entries.push((format!(".. {}", fsx::pretty(p)), p.clone(), true, true));
             }
             for row in rows {
                 let name = row.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                entries.push((name, row.clone(), false));
+                entries.push((name, row.clone(), false, row.is_dir()));
             }
             let rh = 28;
             let mut y = lr.y - *scroll;
-            for (label, path, is_parent) in &entries {
+            for (label, path, is_parent, is_dir) in &entries {
                 if y + rh >= lr.y && y <= lr.bottom() {
                     let rowrect = R::new(lr.x, y, lr.w, rh - 2);
                     if ui.hover(rowrect) {
                         ui.cv.pxbox(rowrect, &BoxStyle::new(t.surface_hi, C(0)));
                     }
-                    ui.cv.icon(if *is_parent { "up" } else { "folder" }, rowrect.x + 8, rowrect.y + 6, 2, t.red);
+                    ui.cv.icon(if *is_parent { "up" } else if *is_dir { "folder" } else { "file" }, rowrect.x + 8, rowrect.y + 6, 2, t.red);
                     raw(ui, PX, R::new(rowrect.x + 32, rowrect.y, rowrect.w - 40, rowrect.h), label, t.text);
-                    ui.zone(rowrect.inter(&lr), Act::MoveDir(path.clone()), Cur::Pointer);
+                    if *is_dir {
+                        ui.zone(rowrect.inter(&lr), Act::MoveDir(path.clone()), Cur::Pointer);
+                    }
                 }
                 y += rh;
             }

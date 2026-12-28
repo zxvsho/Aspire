@@ -1,56 +1,102 @@
 {
   "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
-  "version": 2,
+  "version": 4,
   "final_space": true,
-  "console_title_template": "{{ .Shell }} - {{ .PWD }}",
+  "palette": {
+    "white": "black",
+    "tan": "red",
+    "teal": "cyan",
+    "plum": "magenta",
+    "blush": "yellow",
+    "salmon": "green",
+    "sky": "blue",
+    "teal_blue": "blue"
+  },
   "blocks": [
+    {
+      "type": "rprompt",
+      "alignment": "left",
+      "segments": [
+        {
+          "type": "text",
+          "style": "diamond",
+          "leading_diamond": "\ue0b6",
+          "foreground": "p:white",
+          "background": "p:tan",
+          "template": "{{ if .Env.PNPPSHOST }} \uf8c5 {{ .Env.PNPPSHOST }} {{ end }}"
+        },
+        {
+          "type": "text",
+          "style": "powerline",
+          "foreground": "p:white",
+          "background": "p:teal",
+          "powerline_symbol": "\ue0b0",
+          "template": "{{ if .Env.PNPPSSITE }} \uf2dd {{ .Env.PNPPSSITE }}{{ end }}"
+        },
+        {
+          "type": "text",
+          "style": "diamond",
+          "trailing_diamond": "\ue0b4",
+          "foreground": "p:white",
+          "background": "p:teal",
+          "template": "{{ if .Env.PNPPSSITE }}\u00a0{{ end }}"
+        }
+      ]
+    },
     {
       "type": "prompt",
       "alignment": "left",
-      "newline": false,
       "segments": [
         {
-          "type": "path",
+          "type": "session",
           "style": "diamond",
           "leading_diamond": "\ue0b6",
-          "trailing_diamond": "",
-          "background": "blue",
-          "foreground": "black",
-          "template": " \ue795 {{ .Path }} ",
-          "properties": {
-            "style": "folder",
-            "home_icon": "~"
+          "foreground": "p:white",
+          "background": "p:plum",
+          "template": "{{ .UserName }} "
+        },
+        {
+          "type": "path",
+          "style": "powerline",
+          "foreground": "p:white",
+          "background": "p:blush",
+          "powerline_symbol": "\ue0b0",
+          "template": " {{ .Path }} ",
+          "options": {
+            "style": "folder"
           }
+        },
+        {
+          "type": "git",
+          "style": "powerline",
+          "foreground": "p:white",
+          "background": "p:salmon",
+          "powerline_symbol": "\ue0b0",
+          "template": " \u279c ({{ .UpstreamIcon }}{{ .HEAD }}{{ if gt .StashCount 0 }} \ueb4b {{ .StashCount }}{{ end }}) ",
+          "options": {
+            "branch_icon": ""
+          }
+        },
+        {
+          "type": "node",
+          "style": "powerline",
+          "foreground": "p:white",
+          "background": "p:sky",
+          "powerline_symbol": "\ue0b0",
+          "template": " \ue718 {{ if .PackageManagerIcon }}{{ .PackageManagerIcon }} {{ end }}{{ .Full }} "
         },
         {
           "type": "time",
           "style": "diamond",
-          "leading_diamond": "<blue,magenta>\ue0b0</>",
-          "trailing_diamond": "\ue0b4",
-          "background": "magenta",
-          "foreground": "black",
+          "trailing_diamond": "\ue0b0",
+          "foreground": "p:white",
+          "background": "p:teal_blue",
           "template": " {{ .CurrentDate | date .Format }} ",
-          "properties": {
+          "options": {
             "time_format": "15:04"
-          }
-        },
-        {
-          "type": "exit",
-          "style": "plain",
-          "background": "transparent",
-          "foreground": "blue",
-          "template": " \u276f",
-          "properties": {
-            "always_enabled": true,
-            "error_color": "red"
           }
         }
       ]
     }
-  ],
-  "transient_prompt": {
-    "background": "transparent",
-    "foreground": "blue",
-    "template": "\u276f "
-  }
+  ]
 }

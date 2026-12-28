@@ -114,4 +114,10 @@ TR=(
   ["palette «{}»: the shell, wallpaper and the chosen programs"]="палітра «{}»: оболонка, шпалери й вибрані програми"
   ["module {} is unavailable on the server: untick it or check the network"]="модуль {} недоступний на сервері: зніми його або перевір мережу"
   ["a module repository is unavailable: untick that module or check the network"]="репозиторій модуля недоступний: зніми цей модуль або перевір мережу"
+  ["Wi-Fi service: choose one"]="Вибери службу Wi-Fi"
+  ["current option, recommended"]="поточний варіант, рекомендовано"
+  ["most common option"]="найпоширеніший варіант"
+  ["choice [1]: "]="вибір [1]: "
+  ["unknown choice — keeping iwd"]="невідомий вибір — залишаю iwd"
+  ["services: bluetooth, power profiles, {} Wi-Fi"]="служби: Bluetooth, профілі живлення, Wi-Fi {}"
 )

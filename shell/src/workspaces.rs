@@ -218,8 +218,8 @@ fn cube(ui: &mut Ui, st: &State, c: &WsCfg, s: &Slot, r: R, vert: bool, live: bo
     let hov = live && ui.hover(r);
     let (acc, on_acc) = accent(ui);
     // срочный стол мигает
-    let blink = c.blink && lk.urgent && !lk.active && (st.started.elapsed().as_millis() / 400) % 2 == 1;
-    if c.blink && lk.urgent && !lk.active {
+    let blink = st.set.anim() && c.blink && lk.urgent && !lk.active && (st.started.elapsed().as_millis() / 400) % 2 == 1;
+    if blink {
         ui.anim = true;
     }
     if !blink {

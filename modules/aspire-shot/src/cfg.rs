@@ -13,6 +13,8 @@ pub struct Cfg {
     pub save: bool,
     pub loupe: bool,
     pub notify: bool,
+    /// preferencia del shell, que se conserva al guardar la configuración
+    pub capture_panels: bool,
     /// segundos del temporizador (botón ◷)
     pub delay: u32,
     /// space — listo al pulsar espacio o enter; instant — en cuanto se suelta la rueda
@@ -23,7 +25,7 @@ pub struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Cfg {
-        Cfg { dir: String::new(), copy: true, save: true, loupe: true, notify: true, delay: 3, confirm: "space".into(), prefix: "aspire".into() }
+        Cfg { dir: String::new(), copy: true, save: true, loupe: true, notify: true, capture_panels: false, delay: 3, confirm: "space".into(), prefix: "aspire".into() }
     }
 }
 
@@ -51,5 +53,23 @@ impl Cfg {
 
     pub fn instant(&self) -> bool {
         self.confirm == "instant"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cfg;
+
+    #[test]
+    fn panel_capture_setting_defaults_off_and_is_preserved() {
+        let old: Cfg = serde_json::from_str(r#"{"copy":true}"#).unwrap();
+        assert!(!old.capture_panels);
+
+        let mut cfg = old;
+        cfg.capture_panels = true;
+        let serialized = serde_json::to_string(&cfg).unwrap();
+        assert!(serialized.contains("\"capturePanels\":true"));
+        let loaded: Cfg = serde_json::from_str(&serialized).unwrap();
+        assert!(loaded.capture_panels);
     }
 }

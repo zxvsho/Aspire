@@ -123,6 +123,10 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.toggle(R::new(b.x, y, half, 26), "анимации", "", s.animations, Act::SBool("animations"));
     ui.toggle(R::new(x2, y, half, 26), "анимация закрытия", "", s.anim_close, Act::SBool("anim_close"));
     y += 34;
+    ui.toggle(R::new(b.x, y, b.w, 34), &crate::tf!("коррозия темы", "theme wave", "corrosão do tema"), &crate::tf!("старый экран осыпается при смене палитры и обоев", "the old screen erodes when the palette or wallpaper changes", "a tela anterior se desfaz ao mudar a paleta ou o papel de parede"), s.theme_wave, Act::SBool("theme_wave"));
+    y += 42;
+    ui.toggle(R::new(b.x, y, b.w, 34), &crate::tf!("контур обоев", "wallpaper outline", "contorno do papel de parede"), &crate::tf!("обводит детали нового фона перед раскрытием; уступает коррозии темы", "traces the new wallpaper before revealing it; theme wave takes priority", "contorna o novo fundo antes de revelá-lo; a corrosão do tema tem prioridade"), s.wall_outline, Act::SBool("wall_outline"));
+    y += 42;
     ui.slider(R::new(b.x, y, b.w, 40), "скорость анимаций (меньше — быстрее)", (s.anim_speed - 0.3) / 1.7, &format!("×{:.1}", s.anim_speed), 17, Act::SSlider("anim_speed", 0.3, 2.0, 17));
     y += 50;
     // Patrón general: se aplica a los grupos «igual que el resto» y a todas las aplicaciones de Aspire.

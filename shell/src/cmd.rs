@@ -103,8 +103,10 @@ fn help(y: &Sty, me: &str) {
     y.row("cursor [name|size N|add path]", &crate::tf!("курсоры: aspire, любой установленный, system; размер; свой набор", "cursors: aspire, any installed one, system; size; your own set", "cursores: aspire, qualquer instalado, system; tamanho; o seu conjunto"));
     y.section(&crate::tf!("настройки", "config", "configuração"));
     y.row("theme export | import FILE|URL", &crate::tf!("тема одним файлом: поделиться и поставить чужую (только вид)", "a theme as one file: share yours, apply others' (the look only)", "um tema em um arquivo: compartilhe o seu e aplique outros (apenas a aparência)"));
+    y.row("theme yaml FILE", &crate::tf!("применить палитру Base16/Base24 прямо из LOOM", "apply a Base16/Base24 palette directly from LOOM", "aplicar uma paleta Base16/Base24 diretamente do LOOM"));
     y.row("theme save | list | apply NAME", &crate::tf!("свои темы: сохранить вид, список, применить (remove — удалить)", "your themes: keep the look, list, apply (remove deletes)", "seus temas: salvar o visual, listar e aplicar (remove exclui)"));
     y.row("backup [save [LABEL] | restore FILE]", &crate::tf!("резервные копии всех настроек: список, снять, вернуть (сама — раз в сутки)", "backups of every setting: list, take one, restore (one a day by itself)", "cópias de todas as configurações: listar, salvar, restaurar (uma por dia sozinha)"));
+    y.row("outside [list | off]", &crate::tf!("показать внешние интеграции Aspire или отключить их после копии", "list Aspire's outside integrations or disable them after a backup", "listar integrações externas do Aspire ou desativá-las após uma cópia"));
     y.row("templates [force NAME]", &crate::tf!("свои шаблоны: отрисовать и показать, что вышло (force — перезаписать изменённый руками)", "your templates: render them and show what came out (force overwrites one changed by hand)", "seus modelos: renderizar e mostrar o resultado (force sobrescreve um alterado à mão)"));
     y.row("export | import FILE", &crate::tf!("все настройки одним файлом: переезд на новую систему", "every setting as one file: move to a new system", "todas as configurações num arquivo: migrar para outro sistema"));
     y.row("config …", &crate::tf!("все настройки: list get set reset check path", "every setting: list get set reset check path", "todas as configurações: list get set reset check path"));
@@ -140,10 +142,11 @@ fn help_msg(y: &Sty) {
         (&format!("popup {}", crate::popups::KINDS.join("|")), "всплывашка бара", "a bar popup"),
         ("bar | edit", "бар / правка виджетов", "bar / edit widgets"),
         ("minimize | restore", "свернуть / вернуть окно", "minimize / restore a window"),
-        ("wallpaper [path] | curtain [on|off]", "обои / шторка для трансляций", "wallpaper / privacy curtain"),
+        ("wallpaper [path]", "обои", "wallpaper"),
         ("cast-hide", "щелчком по окну спрятать программу из трансляций (или вернуть)", "click a window to hide its app from screen sharing (or show it again)"),
         ("walls", "выбор обоев: картинки папки обоев", "wallpaper picker: the wallpaper folder's pictures"),
         ("media play-pause|next|previous|player", "плееру, что в баре; player — другой плеер", "to the player shown in the bar; player switches to another one"),
+        ("pick-color", "взять цвет экрана в буфер обмена", "copy a colour from the screen"),
         ("profile", "следующий профиль питания", "next power profile"),
         ("night", "ночной свет вкл-выкл", "night light on-off"),
         ("control", "центр управления", "control center"),
@@ -158,7 +161,7 @@ fn help_msg(y: &Sty) {
 
 fn help_open(y: &Sty) {
     y.section(&crate::tf!("что открыть", "what to open", "o que abrir"));
-    y.row("launcher clipboard power walls", "");
+    y.row("launcher clipboard power walls browser", "");
     y.row("settings[:tab]", &crate::settings::tabs().map(|t| t.id).collect::<Vec<_>>().join(" "));
     y.row("screenshot[:area|window|screen]", "");
     y.row(&crate::popups::KINDS.join(" "), &crate::tf!("всплывашки бара", "bar popups", "painéis da barra"));
@@ -188,14 +191,13 @@ pub fn msg_ok(cmd: &str) -> bool {
     match head {
         // El lanzador acepta cualquier texto escrito.
         "launcher" => true,
-        "clipboard" | "power" | "lock" | "bar" | "minimize" | "restore" | "edit" | "reload" | "quit" | "ping" | "restart" | "profile" | "night" | "walls" | "cast-hide" | "control" => one(&mut w),
+        "clipboard" | "power" | "lock" | "bar" | "minimize" | "restore" | "edit" | "reload" | "quit" | "ping" | "restart" | "profile" | "night" | "pick-color" | "walls" | "cast-hide" | "control" => one(&mut w),
         // Brillo: up, down, +N, -N o N (porcentajes; el sufijo «%» es opcional).
         "bright" => w.next().is_some_and(|a| matches!(a, "up" | "down") || a.trim_end_matches('%').trim_start_matches(['+', '-']).parse::<u32>().is_ok_and(|n| n <= 100)) && one(&mut w),
         "settings" => w.next().is_none_or(|t| crate::settings::find(t).is_some()) && one(&mut w),
         "welcome" => w.next().is_none_or(crate::welcome::has_step) && one(&mut w),
         "popup" => w.next().is_some_and(|k| crate::popups::KINDS.contains(&k)) && one(&mut w),
         "screenshot" => w.next().is_none_or(|m| matches!(m, "area" | "window" | "screen")) && w.next().is_none_or(|d| d.parse::<u32>().is_ok()) && one(&mut w),
-        "curtain" => w.next().is_none_or(|a| matches!(a, "on" | "off" | "toggle")) && one(&mut w),
         "media" => w.next().is_some_and(|a| matches!(a, "play-pause" | "play" | "pause" | "stop" | "next" | "previous" | "player")) && one(&mut w),
         // Acepta una ruta de imagen (incluso con espacios) o una cadena vacía para usar el fondo pixelado de la paleta.
         "wallpaper" => true,
@@ -215,6 +217,10 @@ fn send(y: &Sty, cmd: &str) -> i32 {
 
 fn open(y: &Sty, what: &str) -> i32 {
     let (a, b) = what.split_once(':').unwrap_or((what, ""));
+    if a == "browser" {
+        crate::proc::open_browser(&Settings::load().default_browser);
+        return 0;
+    }
     let cmd = match a {
         "launcher" | "clipboard" | "power" | "lock" | "walls" => a.to_string(),
         "settings" if b.is_empty() => "settings".into(),
@@ -693,10 +699,24 @@ pub fn run(args: &[String], me: &str) -> i32 {
         },
         Some("theme") => match a.get(1) {
             Some(&w @ ("export" | "import" | "save" | "list" | "apply" | "remove")) => crate::bundle::run(&y, &format!("theme-{w}"), &a[2..]),
+            Some(&"yaml") => match a.get(2) {
+                Some(path) => match crate::base16::apply_yaml_file(std::path::Path::new(path)) {
+                    Ok(()) => 0,
+                    Err(error) => {
+                        eprintln!("{} {}", y.bad("✕"), error);
+                        2
+                    }
+                },
+                None => {
+                    eprintln!("{} theme yaml: falta FILE", y.bad("✕"));
+                    2
+                }
+            },
             _ => crate::bundle::run(&y, "", &[]),
         },
         Some("templates") => crate::restyle::cli(&y, &a[1..]),
         Some("backup") => crate::backups::cli(&y, &a[1..]),
+        Some("outside") => crate::outside::cli(&y, &a[1..]),
         Some("icons") => crate::iconsets::cli(&y, false, &a[1..]),
         Some("cursor") => crate::iconsets::cli(&y, true, &a[1..]),
         Some("export") => crate::bundle::run(&y, "export", &a[1..]),
@@ -726,7 +746,7 @@ pub fn run(args: &[String], me: &str) -> i32 {
 mod tests {
     #[test]
     fn msg_commands() {
-        for ok in ["launcher", "popup cal", "popup media", "screenshot window 3", "screenshot", "settings keys", "wallpaper /a b.png", "wallpaper", "curtain on", "update-progress 1/3 x", "night", "launcher ?keys", "launcher /a b"] {
+        for ok in ["launcher", "popup cal", "popup media", "screenshot window 3", "screenshot", "settings keys", "wallpaper /a b.png", "wallpaper", "update-progress 1/3 x", "night", "launcher ?keys", "launcher /a b", "pick-color"] {
             assert!(super::msg_ok(ok), "{ok}");
         }
         for bad in ["cal", "popup foo", "screenshot win", "settings nope", "clipboard now", "curtain maybe", ""] {

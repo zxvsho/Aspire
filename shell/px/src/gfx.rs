@@ -2,7 +2,7 @@
 // qué cambia en otros estilos (esquinas, sombras e iconos).
 // El búfer usa ARGB8888 con alfa premultiplicado (como requiere wl_shm); el color C usa 0xAARRGGBB normal.
 
-use crate::font::{Fonts, Face};
+use crate::font::{Face, Fonts};
 use crate::style::{Corners, Shadow, Style};
 use crate::theme::Theme;
 
@@ -21,7 +21,11 @@ impl C {
         self.0 >> 24
     }
     pub fn rgbf(self) -> (f32, f32, f32) {
-        (((self.0 >> 16) & 255) as f32 / 255.0, ((self.0 >> 8) & 255) as f32 / 255.0, (self.0 & 255) as f32 / 255.0)
+        (
+            ((self.0 >> 16) & 255) as f32 / 255.0,
+            ((self.0 >> 8) & 255) as f32 / 255.0,
+            (self.0 & 255) as f32 / 255.0,
+        )
     }
     pub fn alpha(self, a: f32) -> C {
         C(self.0 & 0xffffff | ((a.clamp(0.0, 1.0) * 255.0).round() as u32) << 24)
@@ -66,17 +70,30 @@ impl R {
         R { x, y, w, h }
     }
     pub fn contains(&self, px: f64, py: f64) -> bool {
-        px >= self.x as f64 && py >= self.y as f64 && px < (self.x + self.w) as f64 && py < (self.y + self.h) as f64
+        px >= self.x as f64
+            && py >= self.y as f64
+            && px < (self.x + self.w) as f64
+            && py < (self.y + self.h) as f64
     }
     pub fn inset(&self, d: i32) -> R {
-        R::new(self.x + d, self.y + d, (self.w - 2 * d).max(0), (self.h - 2 * d).max(0))
+        R::new(
+            self.x + d,
+            self.y + d,
+            (self.w - 2 * d).max(0),
+            (self.h - 2 * d).max(0),
+        )
     }
     pub fn inter(&self, o: &R) -> R {
         let x0 = self.x.max(o.x);
         let y0 = self.y.max(o.y);
         let x1 = self.x.saturating_add(self.w).min(o.x.saturating_add(o.w));
         let y1 = self.y.saturating_add(self.h).min(o.y.saturating_add(o.h));
-        R::new(x0, y0, x1.saturating_sub(x0).max(0), y1.saturating_sub(y0).max(0))
+        R::new(
+            x0,
+            y0,
+            x1.saturating_sub(x0).max(0),
+            y1.saturating_sub(y0).max(0),
+        )
     }
     pub fn right(&self) -> i32 {
         self.x + self.w
@@ -112,6 +129,8 @@ pub struct Canvas<'a> {
     pub opacity: f32,
     /// Zonas donde difuminar el fondo detrás de la superficie: solo los paneles de vidrio, sin el margen de la sombra.
     pub blur: Vec<R>,
+    /// Imágenes que se vuelven a muestrear a resolución física después de ampliar el lienzo lógico.
+    pub photos: Vec<crate::photo::Placed>,
     /// Borde inferior de las zonas de Ui y de las líneas de texto desde el último reinicio (antes del recorte): permite que una
     /// ventana desplazable calcule cuánto contenido dibujó la pestaña. También cuenta el texto; sin esto, la explicación bajo
     /// el último botón quedaría fuera del borde y no se podría desplazar hasta ella.
@@ -151,7 +170,9 @@ pub fn watch_text(on: bool) {
     }
 }
 pub fn take_text() -> Vec<Laid> {
-    LAID.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default()
+    LAID.lock()
+        .map(|mut l| std::mem::take(&mut *l))
+        .unwrap_or_default()
 }
 /// Lo siguiente se dibuja sobre el contenido existente (diálogo o elemento arrastrado); para la comprobación de maquetación no cuenta como solapamiento.
 pub fn text_layer() {
@@ -162,13 +183,22 @@ pub fn text_layer() {
 /// desbordamiento de su recorte o solapamiento con otro texto de la misma capa (la sombra de la misma línea no cuenta).
 pub fn fit_report() -> Vec<String> {
     let laid = take_text();
-    let vis: Vec<(R, &Laid)> = laid.iter().map(|l| (l.r.inter(&l.clip), l)).filter(|(r, _)| r.w > 0 && r.h > 0).collect();
+    let vis: Vec<(R, &Laid)> = laid
+        .iter()
+        .map(|l| (l.r.inter(&l.clip), l))
+        .filter(|(r, _)| r.w > 0 && r.h > 0)
+        .collect();
     let mut out = vec![];
     for (_, l) in &vis {
         if l.cut && (l.s.contains("~/") || l.s.starts_with('/')) {
             // Las rutas largas deben abreviarse con puntos suspensivos.
         } else if l.cut {
-            out.push(format!("cut «{}» (fits {} of {})", l.s, l.fit, l.s.chars().count()));
+            out.push(format!(
+                "cut «{}» (fits {} of {})",
+                l.s,
+                l.fit,
+                l.s.chars().count()
+            ));
         } else if l.r.x < l.clip.x || l.r.right() > l.clip.right() {
             out.push(format!("past the edge «{}»", l.s));
         }
@@ -232,11 +262,29 @@ pub enum Reveal {
 }
 
 impl Reveal {
-    pub const ALL: [(&'static str, Reveal); 5] = [("dither", Reveal::Dither), ("scan", Reveal::Scan), ("noise", Reveal::Noise), ("wipe", Reveal::Wipe), ("blocks", Reveal::Blocks)];
+    pub const ALL: [(&'static str, Reveal); 5] = [
+        ("dither", Reveal::Dither),
+        ("scan", Reveal::Scan),
+        ("noise", Reveal::Noise),
+        ("wipe", Reveal::Wipe),
+        ("blocks", Reveal::Blocks),
+    ];
     /// ALL contiene las opciones de Ajustes de la shell; ANY añade opciones configurables en style.json.
-    const ANY: [(&'static str, Reveal); 7] = [("dither", Reveal::Dither), ("scan", Reveal::Scan), ("noise", Reveal::Noise), ("wipe", Reveal::Wipe), ("blocks", Reveal::Blocks), ("fade", Reveal::Fade), ("none", Reveal::Off)];
+    const ANY: [(&'static str, Reveal); 7] = [
+        ("dither", Reveal::Dither),
+        ("scan", Reveal::Scan),
+        ("noise", Reveal::Noise),
+        ("wipe", Reveal::Wipe),
+        ("blocks", Reveal::Blocks),
+        ("fade", Reveal::Fade),
+        ("none", Reveal::Off),
+    ];
     pub fn from_id(s: &str) -> Reveal {
-        Reveal::ANY.iter().find(|(id, _)| *id == s).map(|x| x.1).unwrap_or(Reveal::Dither)
+        Reveal::ANY
+            .iter()
+            .find(|(id, _)| *id == s)
+            .map(|x| x.1)
+            .unwrap_or(Reveal::Dither)
     }
 }
 
@@ -247,7 +295,10 @@ static GRAIN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 pub fn set_reveal(r: Reveal, grain: i32) {
     let i = Reveal::ANY.iter().position(|x| x.1 == r).unwrap_or(0) as u8;
     REVEAL.store(i, std::sync::atomic::Ordering::Relaxed);
-    GRAIN.store(grain.clamp(1, 4) as u8, std::sync::atomic::Ordering::Relaxed);
+    GRAIN.store(
+        grain.clamp(1, 4) as u8,
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
 fn reveal() -> (Reveal, i32) {
@@ -271,8 +322,32 @@ fn hash(x: i32, y: i32) -> u32 {
 
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: i32, h: i32) -> Canvas<'a> {
-        let (w, h) = if w > 0 && h > 0 && (w as usize).checked_mul(h as usize).is_some_and(|n| n <= buf.len()) { (w, h) } else { (0, 0) };
-        Canvas { buf, w, h, ox: 0, oy: 0, clip: R::new(0, 0, w, h), clips: vec![], opacity: 1.0, blur: vec![], reach: 0, shade: C(SHADE.load(std::sync::atomic::Ordering::Relaxed)), text_shade: None, style: crate::style::current() }
+        let (w, h) = if w > 0
+            && h > 0
+            && (w as usize)
+                .checked_mul(h as usize)
+                .is_some_and(|n| n <= buf.len())
+        {
+            (w, h)
+        } else {
+            (0, 0)
+        };
+        Canvas {
+            buf,
+            w,
+            h,
+            ox: 0,
+            oy: 0,
+            clip: R::new(0, 0, w, h),
+            clips: vec![],
+            opacity: 1.0,
+            blur: vec![],
+            photos: vec![],
+            reach: 0,
+            shade: C(SHADE.load(std::sync::atomic::Ordering::Relaxed)),
+            text_shade: None,
+            style: crate::style::current(),
+        }
     }
 
     /// Efecto de aparición del panel: una celda se muestra si su umbral es inferior a `k`. El patrón procede de los ajustes
@@ -329,7 +404,13 @@ impl<'a> Canvas<'a> {
         if matches!(style, Reveal::Dither | Reveal::Blocks) {
             // Precalcula cuatro filas del patrón a lo ancho para evitar dividir por el tamaño de celda dentro del bucle.
             let l = lvl / 16;
-            let pat: Vec<Vec<bool>> = (0..4).map(|by| (0..r.w).map(|i| BAYER[by][((i / cell) & 3) as usize] as i32 >= l).collect()).collect();
+            let pat: Vec<Vec<bool>> = (0..4)
+                .map(|by| {
+                    (0..r.w)
+                        .map(|i| BAYER[by][((i / cell) & 3) as usize] as i32 >= l)
+                        .collect()
+                })
+                .collect();
             let w = self.w;
             for y in r.y..r.bottom() {
                 let hide = &pat[(((y - r.y) / cell) & 3) as usize];
@@ -356,7 +437,11 @@ impl<'a> Canvas<'a> {
                 let ly = y - r.y;
                 if ly % cell == 0 {
                     for cx in 0..cols {
-                        let m = if th(cx, ly / cell) >= lvl { 0 } else { u32::MAX };
+                        let m = if th(cx, ly / cell) >= lvl {
+                            0
+                        } else {
+                            u32::MAX
+                        };
                         keep[(cx * cell) as usize..((cx + 1) * cell).min(r.w) as usize].fill(m);
                     }
                 }
@@ -393,7 +478,12 @@ impl<'a> Canvas<'a> {
     /// Líneas de barrido: oscurece una de cada dos líneas por el factor `k` (solo donde hay contenido;
     /// como el color está premultiplicado, escala los canales y conserva el alfa).
     pub fn scanlines(&mut self, k: f32) {
-        if self.w <= 0 || self.h <= 0 || (self.w as usize).checked_mul(self.h as usize).is_none_or(|n| n > self.buf.len()) {
+        if self.w <= 0
+            || self.h <= 0
+            || (self.w as usize)
+                .checked_mul(self.h as usize)
+                .is_none_or(|n| n > self.buf.len())
+        {
             return;
         }
         let m = ((1.0 - k.clamp(0.0, 1.0)) * 256.0) as u32;
@@ -507,7 +597,11 @@ impl<'a> Canvas<'a> {
     fn put(&mut self, x: i32, y: i32, src: u32) {
         let x = x + self.ox;
         let y = y + self.oy;
-        if x < self.clip.x || y < self.clip.y || x >= self.clip.x + self.clip.w || y >= self.clip.y + self.clip.h {
+        if x < self.clip.x
+            || y < self.clip.y
+            || x >= self.clip.x + self.clip.w
+            || y >= self.clip.y + self.clip.h
+        {
             return;
         }
         let i = y as usize * self.w as usize + x as usize;
@@ -547,20 +641,40 @@ impl<'a> Canvas<'a> {
     /// Dibuja el bisel de `a` excluyendo el de `b`: la sombra sólida solo aparece donde el panel no la cubre. De lo contrario,
     /// la sombra se transparenta a través del cristal semitransparente como un segundo marco desplazado (#16).
     pub fn notched_minus(&mut self, a: R, b: R, n: i32, c: C) {
-        let n = if self.style.corners == Corners::Square { 0 } else { n };
+        let n = if self.style.corners == Corners::Square {
+            0
+        } else {
+            n
+        };
         let span = |r: R, y: i32| -> Option<(i32, i32)> {
             if y < r.y || y >= r.bottom() {
                 return None;
             }
             let cut = r.w > 2 * n && r.h > 2 * n && (y < r.y + n || y >= r.bottom() - n);
-            Some(if cut { (r.x + n, r.right() - n) } else { (r.x, r.right()) })
+            Some(if cut {
+                (r.x + n, r.right() - n)
+            } else {
+                (r.x, r.right())
+            })
         };
         // Divide en franjas dentro de las que ambos segmentos permanecen constantes.
-        let mut ys = [a.y, a.y + n, a.bottom() - n, a.bottom(), b.y, b.y + n, b.bottom() - n, b.bottom()].map(|y| y.clamp(a.y, a.bottom()));
+        let mut ys = [
+            a.y,
+            a.y + n,
+            a.bottom() - n,
+            a.bottom(),
+            b.y,
+            b.y + n,
+            b.bottom() - n,
+            b.bottom(),
+        ]
+        .map(|y| y.clamp(a.y, a.bottom()));
         ys.sort_unstable();
         for w in ys.windows(2) {
             let (y0, y1) = (w[0], w[1]);
-            let Some((a0, a1)) = span(a, y0).filter(|_| y1 > y0) else { continue };
+            let Some((a0, a1)) = span(a, y0).filter(|_| y1 > y0) else {
+                continue;
+            };
             match span(b, y0) {
                 Some((b0, b1)) if b0 < a1 && b1 > a0 => {
                     if b0 > a0 {
@@ -578,9 +692,17 @@ impl<'a> Canvas<'a> {
     /// Difumina el fondo bajo `r`, dejando limpios los bordes de las esquinas con bisel `n`.
     pub fn blur_rect(&mut self, r: R, n: i32) {
         let rad = self.rad(r, n);
-        let n = if self.style.corners == Corners::Square { 0 } else { n };
+        let n = if self.style.corners == Corners::Square {
+            0
+        } else {
+            n
+        };
         let r = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h);
-        if self.blur.iter().any(|b| b.x <= r.x && b.y <= r.y && b.right() >= r.right() && b.bottom() >= r.bottom()) {
+        if self
+            .blur
+            .iter()
+            .any(|b| b.x <= r.x && b.y <= r.y && b.right() >= r.right() && b.bottom() >= r.bottom())
+        {
             return;
         }
         if self.style.corners == Corners::Round && rad > 0 {
@@ -590,7 +712,8 @@ impl<'a> Canvas<'a> {
                 let d = rad as f32 - 0.5 - j as f32;
                 let cut = rad - ((rad * rad) as f32 - d * d).max(0.0).sqrt().round() as i32;
                 self.blur.push(R::new(r.x + cut, r.y + j, r.w - 2 * cut, 1));
-                self.blur.push(R::new(r.x + cut, r.bottom() - 1 - j, r.w - 2 * cut, 1));
+                self.blur
+                    .push(R::new(r.x + cut, r.bottom() - 1 - j, r.w - 2 * cut, 1));
             }
         } else if n > 0 {
             self.blur.push(R::new(r.x, r.y + n, r.w, r.h - 2 * n));
@@ -605,7 +728,10 @@ impl<'a> Canvas<'a> {
         if self.style.corners != Corners::Round || n <= 0 {
             return 0;
         }
-        (self.style.radius as i32 * n / 2).min(r.w / 2).min(r.h / 2).max(0)
+        (self.style.radius as i32 * n / 2)
+            .min(r.w / 2)
+            .min(r.h / 2)
+            .max(0)
     }
 
     /// Dibuja un rectángulo redondeado con esquinas suavizadas.
@@ -633,7 +759,11 @@ impl<'a> Canvas<'a> {
                 if cov <= 0.0 {
                     continue;
                 }
-                let p = if cov >= 1.0 { src } else { scale_premul(src, cov) };
+                let p = if cov >= 1.0 {
+                    src
+                } else {
+                    scale_premul(src, cov)
+                };
                 self.put(r.x + i, r.y + j, p);
                 self.put(r.right() - 1 - i, r.y + j, p);
                 self.put(r.x + i, r.bottom() - 1 - j, p);
@@ -662,8 +792,12 @@ impl<'a> Canvas<'a> {
         }
         self.notched(r, n, st.fill);
         if st.bevel {
-            let hi = st.fill.lerp(C(0xffffffff), if st.pressed { 0.0 } else { 0.22 });
-            let lo = st.fill.lerp(C(0xff000000), if st.pressed { 0.1 } else { 0.45 });
+            let hi = st
+                .fill
+                .lerp(C(0xffffffff), if st.pressed { 0.0 } else { 0.22 });
+            let lo = st
+                .fill
+                .lerp(C(0xff000000), if st.pressed { 0.1 } else { 0.45 });
             self.fill(R::new(r.x + n, r.y, r.w - 2 * n, 1), hi);
             self.fill(R::new(r.x, r.y + n, 1, r.h - 2 * n), hi);
             self.fill(R::new(r.x + n, r.bottom() - 1, r.w - 2 * n, 1), lo);
@@ -688,15 +822,23 @@ impl<'a> Canvas<'a> {
 
     /// Versión de pxbox para estilos no pixelados: conserva el vidrio y el contorno, usa las esquinas del estilo y no dibuja sombras.
     fn box_styled(&mut self, r: R, st: &BoxStyle) {
-        let n = if self.style.corners == Corners::Square { 0 } else { st.notch };
+        let n = if self.style.corners == Corners::Square {
+            0
+        } else {
+            st.notch
+        };
         let rad = self.rad(r, n);
         if st.shadow > 0 && st.fill.a() < 255 {
             self.blur_rect(r, n);
         }
         self.notched(r, n, st.fill);
         if st.bevel && self.style.bevel {
-            let hi = st.fill.lerp(C(0xffffffff), if st.pressed { 0.0 } else { 0.22 });
-            let lo = st.fill.lerp(C(0xff000000), if st.pressed { 0.1 } else { 0.45 });
+            let hi = st
+                .fill
+                .lerp(C(0xffffffff), if st.pressed { 0.0 } else { 0.22 });
+            let lo = st
+                .fill
+                .lerp(C(0xff000000), if st.pressed { 0.1 } else { 0.45 });
             let m = n.max(rad);
             self.fill(R::new(r.x + m, r.y, r.w - 2 * m, 1), hi);
             self.fill(R::new(r.x, r.y + m, 1, r.h - 2 * m), hi);
@@ -735,7 +877,10 @@ impl<'a> Canvas<'a> {
             for (j, row) in rows.iter().enumerate() {
                 for (i, ch) in row.bytes().enumerate() {
                     if ch == b'#' {
-                        self.fill(R::new(x + i as i32 * cell, y + j as i32 * cell, cell, cell), c);
+                        self.fill(
+                            R::new(x + i as i32 * cell, y + j as i32 * cell, cell, cell),
+                            c,
+                        );
                     }
                 }
             }
@@ -750,7 +895,11 @@ impl<'a> Canvas<'a> {
         ICONS.with(|m| {
             let mut m = m.borrow_mut();
             let key = (name.to_string(), cell);
-            let cov = m.entry(key).or_insert_with(|| icon7(name).map(|rows| smooth_glyph(rows, cell)).unwrap_or_default());
+            let cov = m.entry(key).or_insert_with(|| {
+                icon7(name)
+                    .map(|rows| smooth_glyph(rows, cell))
+                    .unwrap_or_default()
+            });
             if cov.len() != (size * size) as usize {
                 return;
             }
@@ -758,7 +907,15 @@ impl<'a> Canvas<'a> {
                 for i in 0..size {
                     let v = cov[(j * size + i) as usize];
                     if v > 0 {
-                        self.put(x + i, y + j, if v == 255 { src } else { scale_premul(src, v as f32 / 255.0) });
+                        self.put(
+                            x + i,
+                            y + j,
+                            if v == 255 {
+                                src
+                            } else {
+                                scale_premul(src, v as f32 / 255.0)
+                            },
+                        );
                     }
                 }
             }
@@ -769,11 +926,22 @@ impl<'a> Canvas<'a> {
     /// y seis segmentos de carga; los apagados usan `empty`. Si `frac` es mayor que cero, se ilumina al menos uno.
     #[allow(clippy::too_many_arguments)]
     pub fn battery(&mut self, x: i32, y: i32, cell: i32, frac: f32, body: C, fill: C, empty: C) {
-        let c = |i: i32, j: i32, w: i32, h: i32| R::new(x + i * cell, y + j * cell, w * cell, h * cell);
-        for r in [c(1, 0, 8, 1), c(1, 6, 8, 1), c(0, 1, 1, 5), c(9, 1, 1, 5), c(10, 2, 1, 3)] {
+        let c =
+            |i: i32, j: i32, w: i32, h: i32| R::new(x + i * cell, y + j * cell, w * cell, h * cell);
+        for r in [
+            c(1, 0, 8, 1),
+            c(1, 6, 8, 1),
+            c(0, 1, 1, 5),
+            c(9, 1, 1, 5),
+            c(10, 2, 1, 3),
+        ] {
             self.fill(r, body);
         }
-        let lit = if frac <= 0.0 { 0 } else { ((frac.min(1.0) * 6.0).ceil() as i32).max(1) };
+        let lit = if frac <= 0.0 {
+            0
+        } else {
+            ((frac.min(1.0) * 6.0).ceil() as i32).max(1)
+        };
         for k in 0..6 {
             self.fill(c(2 + k, 2, 1, 3), if k < lit { fill } else { empty });
         }
@@ -785,7 +953,12 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn image(&mut self, img: &Img, x: i32, y: i32, k: f32) {
-        if img.w <= 0 || img.h <= 0 || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
+        if img.w <= 0
+            || img.h <= 0
+            || (img.w as usize)
+                .checked_mul(img.h as usize)
+                .is_none_or(|n| img.px.len() < n)
+        {
             return;
         }
         let k = k * self.opacity;
@@ -801,9 +974,50 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Dibuja una portada con una copia filtrada para el tamaño lógico y conserva su origen para el render HiDPI.
+    pub fn photo(&mut self, photo: &std::rc::Rc<crate::photo::Photo>, r: R) {
+        self.photo_if(photo, r, |_, _| true);
+    }
+
+    /// Dibuja solo los píxeles aceptados por `keep` y vuelve a dibujar la foto nítida tras escalar el lienzo.
+    pub fn photo_if(
+        &mut self,
+        photo: &std::rc::Rc<crate::photo::Photo>,
+        r: R,
+        keep: impl Fn(i32, i32) -> bool,
+    ) {
+        if r.empty() {
+            return;
+        }
+        let low = photo.at(r.w, r.h);
+        let k = self.opacity;
+        for y in 0..r.h {
+            for x in 0..r.w {
+                if keep(x, y) {
+                    let c = low.px[(y * r.w + x) as usize];
+                    self.put(
+                        r.x + x,
+                        r.y + y,
+                        if k >= 1.0 { c } else { scale_premul(c, k) },
+                    );
+                }
+            }
+        }
+        self.photos.push(crate::photo::Placed::new(
+            photo.clone(),
+            low,
+            R::new(r.x + self.ox, r.y + self.oy, r.w, r.h),
+        ));
+    }
+
     /// Copia una imagen opaca a escala 1:1 por filas (captura de pantalla congelada).
     pub fn blit(&mut self, img: &Img, x: i32, y: i32) {
-        if img.w <= 0 || img.h <= 0 || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
+        if img.w <= 0
+            || img.h <= 0
+            || (img.w as usize)
+                .checked_mul(img.h as usize)
+                .is_none_or(|n| img.px.len() < n)
+        {
             return;
         }
         let x = x + self.ox;
@@ -824,7 +1038,13 @@ impl<'a> Canvas<'a> {
 
     /// Dibuja una imagen escalada sin suavizado en el rectángulo (fondos y portadas).
     pub fn image_scaled(&mut self, img: &Img, r: R, k: f32) {
-        if img.w <= 0 || img.h <= 0 || r.empty() || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
+        if img.w <= 0
+            || img.h <= 0
+            || r.empty()
+            || (img.w as usize)
+                .checked_mul(img.h as usize)
+                .is_none_or(|n| img.px.len() < n)
+        {
             return;
         }
         let k = k * self.opacity;
@@ -846,7 +1066,13 @@ impl<'a> Canvas<'a> {
     /// calcula cada fila una sola vez y copia las repeticiones; si el ancho coincide, copia la fila completa. En 1080p tarda
     /// aproximadamente 1 ms frente a los ~10 ms de `image_scaled`.
     pub fn image_fast(&mut self, img: &Img, r: R) {
-        if img.w <= 0 || img.h <= 0 || r.empty() || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
+        if img.w <= 0
+            || img.h <= 0
+            || r.empty()
+            || (img.w as usize)
+                .checked_mul(img.h as usize)
+                .is_none_or(|n| img.px.len() < n)
+        {
             return;
         }
         let o = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h);
@@ -856,7 +1082,13 @@ impl<'a> Canvas<'a> {
         }
         let (w, n, iw) = (self.w as usize, d.w as usize, img.w as usize);
         let same = img.w == o.w;
-        let xs: Vec<usize> = if same { vec![] } else { (d.x..d.right()).map(|x| (((x - o.x) as i64 * img.w as i64 / o.w as i64) as usize).min(iw - 1)).collect() };
+        let xs: Vec<usize> = if same {
+            vec![]
+        } else {
+            (d.x..d.right())
+                .map(|x| (((x - o.x) as i64 * img.w as i64 / o.w as i64) as usize).min(iw - 1))
+                .collect()
+        };
         let mut prev: Option<(i32, usize)> = None;
         for y in d.y..d.bottom() {
             let sy = (((y - o.y) as i64 * img.h as i64 / o.h as i64) as i32).clamp(0, img.h - 1);
@@ -894,7 +1126,15 @@ impl<'a> Canvas<'a> {
         if WATCH.load(std::sync::atomic::Ordering::Relaxed) && w > 0 {
             let r = R::new(x + self.ox, y + self.oy, w, fonts.line(face));
             if let Ok(mut l) = LAID.lock() {
-                l.push(Laid { r, clip: self.clip, buf: self.buf.as_ptr() as usize, s: s.to_string(), cut: false, fit: 0, layer: LAYER.load(std::sync::atomic::Ordering::Relaxed) });
+                l.push(Laid {
+                    r,
+                    clip: self.clip,
+                    buf: self.buf.as_ptr() as usize,
+                    s: s.to_string(),
+                    cut: false,
+                    fit: 0,
+                    layer: LAYER.load(std::sync::atomic::Ordering::Relaxed),
+                });
             }
         }
         w
@@ -918,11 +1158,55 @@ impl<'a> Canvas<'a> {
                         if cov == 0 {
                             continue;
                         }
-                        let p = if cov == 255 { col } else { scale_premul(col, cov as f32 / 255.0) };
+                        let p = if cov == 255 {
+                            col
+                        } else {
+                            scale_premul(col, cov as f32 / 255.0)
+                        };
                         self.put(gx + i, gy + j, p);
                     }
                 }
                 pen += g.adv;
+            }
+        }
+        pen - x
+    }
+
+    /// Dibuja una línea de dígitos de fuente arbitraria usando `y` como línea base; devuelve el ancho.
+    pub fn text_digits(
+        &mut self,
+        digits: &mut crate::digits::Digits,
+        big: u16,
+        x: i32,
+        y: i32,
+        s: &str,
+        c: C,
+    ) -> i32 {
+        let col = self.eff(c);
+        let mut pen = x;
+        for ch in s.chars() {
+            let g = digits.glyph(big, ch);
+            let gx = pen + g.left;
+            let gy = y + g.top;
+            for j in 0..g.h {
+                for i in 0..g.w {
+                    let Some(&cov) = g.cov.get((j * g.w + i) as usize) else {
+                        continue;
+                    };
+                    if cov == 0 {
+                        continue;
+                    }
+                    let p = if cov == 255 {
+                        col
+                    } else {
+                        scale_premul(col, cov as f32 / 255.0)
+                    };
+                    self.put(gx + i, gy + j, p);
+                }
+            }
+            pen += g.adv;
+            if g.w > 0 && g.h > 0 {
+                self.reach = self.reach.max(gy + g.h);
             }
         }
         pen - x
@@ -949,7 +1233,15 @@ impl<'a> Canvas<'a> {
         self.text_in(fonts, face, R::new(r.right() - w, r.y, w, r.h), s, c)
     }
     /// Ajusta el texto por palabras y devuelve la altura resultante.
-    pub fn text_wrap(&mut self, fonts: &mut Fonts, face: Face, r: R, s: &str, c: C, max_lines: usize) -> i32 {
+    pub fn text_wrap(
+        &mut self,
+        fonts: &mut Fonts,
+        face: Face,
+        r: R,
+        s: &str,
+        c: C,
+        max_lines: usize,
+    ) -> i32 {
         let lines = fonts.wrap(face, s, r.w, max_lines);
         let lh = fonts.line(face) + 2;
         for (i, l) in lines.iter().enumerate() {
@@ -957,7 +1249,9 @@ impl<'a> Canvas<'a> {
         }
         // El texto excedió `max_lines` y se omitió el resto.
         let solid = |t: &str| t.chars().filter(|c| !c.is_whitespace()).count();
-        if WATCH.load(std::sync::atomic::Ordering::Relaxed) && lines.iter().map(|l| solid(l)).sum::<usize>() < solid(s) {
+        if WATCH.load(std::sync::atomic::Ordering::Relaxed)
+            && lines.iter().map(|l| solid(l)).sum::<usize>() < solid(s)
+        {
             laid_cut(s);
         }
         lines.len() as i32 * lh
@@ -1066,7 +1360,12 @@ fn smooth_glyph(rows: &[&str; 7], cell: i32) -> Vec<u8> {
         }
     }
     let area = |x0: i32, y0: i32, x1: i32, y1: i32| -> u32 {
-        let (x0, y0, x1, y1) = (x0.clamp(0, n), y0.clamp(0, n), x1.clamp(0, n), y1.clamp(0, n));
+        let (x0, y0, x1, y1) = (
+            x0.clamp(0, n),
+            y0.clamp(0, n),
+            x1.clamp(0, n),
+            y1.clamp(0, n),
+        );
         let at = |x: i32, y: i32| acc[(y * (n + 1) + x) as usize];
         at(x1, y1) + at(x0, y0) - at(x0, y1) - at(x1, y0)
     };
@@ -1078,7 +1377,9 @@ fn smooth_glyph(rows: &[&str; 7], cell: i32) -> Vec<u8> {
             for sy in 0..OVER {
                 for sx in 0..OVER {
                     let (px, py) = (i * OVER + sx, j * OVER + sy);
-                    if area(px - rad, py - rad, px - rad + wide, py - rad + wide) * 2 >= (wide * wide) as u32 {
+                    if area(px - rad, py - rad, px - rad + wide, py - rad + wide) * 2
+                        >= (wide * wide) as u32
+                    {
                         hit += 1;
                     }
                 }
@@ -1102,7 +1403,15 @@ pub struct BoxStyle {
 
 impl BoxStyle {
     pub fn new(fill: C, outline: C) -> BoxStyle {
-        BoxStyle { fill, outline, notch: 2, stroke: 1, shadow: 0, bevel: false, pressed: false }
+        BoxStyle {
+            fill,
+            outline,
+            notch: 2,
+            stroke: 1,
+            shadow: 0,
+            bevel: false,
+            pressed: false,
+        }
     }
     pub fn shadow(mut self, s: i32) -> Self {
         self.shadow = s;
@@ -1119,114 +1428,318 @@ impl BoxStyle {
 }
 
 /// Devuelve el mapa de bits 7×7 de un icono (Icon de px.rs).
-pub const ASPIRE_A_ICON: [&str; 7] = ["...#...", "..#.#..", ".#...#.", ".#####.", ".#...#.", ".#...#.", ".#...#."];
+pub const ASPIRE_A_ICON: [&str; 7] = [
+    "...#...", "..#.#..", ".#...#.", ".#####.", ".#...#.", ".#...#.", ".#...#.",
+];
 
 pub fn icon7(name: &str) -> Option<&'static [&'static str; 7]> {
     Some(match name {
-        "sliders" => &["..#....", "#######", "..#....", ".......", "....#..", "#######", "....#.."],
-        "keys" => &[".......", "#######", "#.#.#.#", "#######", "##...##", "#######", "......."],
-        "copy" => &["####...", "#..#...", "#.####.", "#.#..#.", "###..#.", "..#..#.", "..####."],
-        "send" => &["#......", "###....", "#####..", "#######", "#####..", "###....", "#......"],
-        "stop" => &[".......", ".#####.", ".#####.", ".#####.", ".#####.", ".#####.", "......."],
-        "plus" => &["...#...", "...#...", "...#...", "#######", "...#...", "...#...", "...#..."],
-        "gear" => &["#.###.#", ".#####.", "##...##", "##...##", "##...##", ".#####.", "#.###.#"],
-        "close" => &["#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#"],
-        "max" => &["#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######"],
-        "restore" => &["..#####", "..#...#", "#####.#", "#####.#", "#...###", "#...#..", "#####.."],
-        "min" => &[".......", ".......", ".......", ".......", ".......", "#######", "#######"],
-        "search" => &[".###...", "#...#..", "#...#..", "#...#..", ".####..", "....##.", ".....##"],
-        "down" => &["...#...", "...#...", "...#...", "#..#..#", ".#.#.#.", "..###..", "...#..."],
-        "up" => &["...#...", "..###..", ".#.#.#.", "#..#..#", "...#...", "...#...", "...#..."],
-        "left" => &["...#...", "..#....", ".#.....", "#######", ".#.....", "..#....", "...#..."],
-        "right" => &["...#...", "....#..", ".....#.", "#######", ".....#.", "....#..", "...#..."],
-        "check" => &["......#", ".....##", "#...##.", "##.##..", ".###...", "..#....", "......."],
-        "folder" => &["###....", "#..####", "#.....#", "#.....#", "#.....#", "#######", "......."],
-        "trash" => &["..###..", "#######", ".#.#.#.", ".#.#.#.", ".#.#.#.", ".#.#.#.", "..###.."],
-        "pin" => &["..###..", ".#####.", ".#####.", "..###..", "...#...", "...#...", "...#..."],
-        "drop" => &["...#...", "..###..", ".#####.", ".##.##.", "##.####", "#######", ".#####."],
-        "image" => &["#######", "#.....#", "#.#...#", "#...#.#", "#..####", "#.#####", "#######"],
-        "power" => &["...#...", ".#.#.#.", "#..#..#", "#.....#", "#.....#", ".#...#.", "..###.."],
-        "user" => &["..###..", "..###..", "..###..", ".......", ".#####.", "#######", "#######"],
-        "bolt" => &["....##.", "...##..", "..##...", ".#####.", "...##..", "..##...", ".##...."],
-        "leaf" => &["....###", "..#####", ".###..#", ".##..##", "#.#.##.", "#..##..", "#......"],
-        "gauge" => &[".......", "..###..", ".#...#.", "#..#..#", "#.#...#", "#.....#", "#######"],
-        "lock" => &["..###..", ".#...#.", ".#...#.", "#######", "###.###", "###.###", "#######"],
-        "speaker" => &["...#...", "..##.#.", "####..#", "####..#", "####..#", "..##.#.", "...#..."],
-        "mute" => &["...#...", "..##...", "####.#.", "####..#", "####.#.", "..##...", "...#..."],
-        "mic" => &["..###..", "..###..", "..###..", "#.###.#", ".#####.", "...#...", "..###.."],
-        "float" => &["####...", "#..#...", "#.#####", "###...#", "..#...#", "..#...#", "..#####"],
-        "tile" => &["###.###", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "###.###"],
-        "moon" => &["..###..", ".##....", "##.....", "##.....", "##.....", ".##...#", "..####."],
-        "sun" => &["...#...", ".#...#.", "..###..", "#.###.#", "..###..", ".#...#.", "...#..."],
-        "calc" => &["#######", "#.....#", "#######", "#.#.#.#", "#######", "#.#.#.#", "#######"],
-        "qr" => &["###.###", "#.#.#.#", "###.###", ".......", "###.#.#", "#.#..#.", "###.#.#"],
-        "term" => &[".......", "#......", ".#.....", "..#....", ".#.....", "#..###.", "......."],
-        "reboot" => &["..####.", ".#...##", "#...###", "#......", "#.....#", ".#...#.", "..###.."],
-        "exit" => &["####...", "#......", "#...#..", "#.#####", "#...#..", "#......", "####..."],
-        "top" => &["#######", ".......", "...#...", "..###..", ".#.#.#.", "...#...", "...#..."],
-        "shade" => &["#######", "#######", ".......", ".......", ".......", ".......", "......."],
-        "sticky" => &["..####.", "..#..#.", "####.#.", "#..###.", "#..#...", "####...", "......."],
-        "wifi" => &[".#####.", "#.....#", "..###..", ".#...#.", "...#...", "..#.#..", "...#..."],
-        "net" => &["...#...", "..###..", ".#.#.#.", "...#...", "...#...", "...#...", "#######"],
+        "sliders" => &[
+            "..#....", "#######", "..#....", ".......", "....#..", "#######", "....#..",
+        ],
+        "keys" => &[
+            ".......", "#######", "#.#.#.#", "#######", "##...##", "#######", ".......",
+        ],
+        "copy" => &[
+            "####...", "#..#...", "#.####.", "#.#..#.", "###..#.", "..#..#.", "..####.",
+        ],
+        "send" => &[
+            "#......", "###....", "#####..", "#######", "#####..", "###....", "#......",
+        ],
+        "stop" => &[
+            ".......", ".#####.", ".#####.", ".#####.", ".#####.", ".#####.", ".......",
+        ],
+        "plus" => &[
+            "...#...", "...#...", "...#...", "#######", "...#...", "...#...", "...#...",
+        ],
+        "gear" => &[
+            "#.###.#", ".#####.", "##...##", "##...##", "##...##", ".#####.", "#.###.#",
+        ],
+        "close" => &[
+            "#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#",
+        ],
+        "max" => &[
+            "#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######",
+        ],
+        "restore" => &[
+            "..#####", "..#...#", "#####.#", "#####.#", "#...###", "#...#..", "#####..",
+        ],
+        "min" => &[
+            ".......", ".......", ".......", ".......", ".......", "#######", "#######",
+        ],
+        "search" => &[
+            ".###...", "#...#..", "#...#..", "#...#..", ".####..", "....##.", ".....##",
+        ],
+        "down" => &[
+            "...#...", "...#...", "...#...", "#..#..#", ".#.#.#.", "..###..", "...#...",
+        ],
+        "up" => &[
+            "...#...", "..###..", ".#.#.#.", "#..#..#", "...#...", "...#...", "...#...",
+        ],
+        "left" => &[
+            "...#...", "..#....", ".#.....", "#######", ".#.....", "..#....", "...#...",
+        ],
+        "right" => &[
+            "...#...", "....#..", ".....#.", "#######", ".....#.", "....#..", "...#...",
+        ],
+        "check" => &[
+            "......#", ".....##", "#...##.", "##.##..", ".###...", "..#....", ".......",
+        ],
+        "folder" => &[
+            "###....", "#..####", "#.....#", "#.....#", "#.....#", "#######", ".......",
+        ],
+        "trash" => &[
+            "..###..", "#######", ".#.#.#.", ".#.#.#.", ".#.#.#.", ".#.#.#.", "..###..",
+        ],
+        "pin" => &[
+            "..###..", ".#####.", ".#####.", "..###..", "...#...", "...#...", "...#...",
+        ],
+        "drop" => &[
+            "...#...", "..###..", ".#####.", ".##.##.", "##.####", "#######", ".#####.",
+        ],
+        "dropper" => &[
+            "....##.", "...####", "..#.###", ".#.#.#.", "#...#..", "#..#...", ".##....",
+        ],
+        "image" => &[
+            "#######", "#.....#", "#.#...#", "#...#.#", "#..####", "#.#####", "#######",
+        ],
+        "power" => &[
+            "...#...", ".#.#.#.", "#..#..#", "#.....#", "#.....#", ".#...#.", "..###..",
+        ],
+        "user" => &[
+            "..###..", "..###..", "..###..", ".......", ".#####.", "#######", "#######",
+        ],
+        "bolt" => &[
+            "....##.", "...##..", "..##...", ".#####.", "...##..", "..##...", ".##....",
+        ],
+        "leaf" => &[
+            "....###", "..#####", ".###..#", ".##..##", "#.#.##.", "#..##..", "#......",
+        ],
+        "gauge" => &[
+            ".......", "..###..", ".#...#.", "#..#..#", "#.#...#", "#.....#", "#######",
+        ],
+        "lock" => &[
+            "..###..", ".#...#.", ".#...#.", "#######", "###.###", "###.###", "#######",
+        ],
+        "speaker" => &[
+            "...#...", "..##.#.", "####..#", "####..#", "####..#", "..##.#.", "...#...",
+        ],
+        "mute" => &[
+            "...#...", "..##...", "####.#.", "####..#", "####.#.", "..##...", "...#...",
+        ],
+        "mic" => &[
+            "..###..", "..###..", "..###..", "#.###.#", ".#####.", "...#...", "..###..",
+        ],
+        "float" => &[
+            "####...", "#..#...", "#.#####", "###...#", "..#...#", "..#...#", "..#####",
+        ],
+        "tile" => &[
+            "###.###", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "#.#.#.#", "###.###",
+        ],
+        "moon" => &[
+            "..###..", ".##....", "##.....", "##.....", "##.....", ".##...#", "..####.",
+        ],
+        "sun" => &[
+            "...#...", ".#...#.", "..###..", "#.###.#", "..###..", ".#...#.", "...#...",
+        ],
+        "calc" => &[
+            "#######", "#.....#", "#######", "#.#.#.#", "#######", "#.#.#.#", "#######",
+        ],
+        "qr" => &[
+            "###.###", "#.#.#.#", "###.###", ".......", "###.#.#", "#.#..#.", "###.#.#",
+        ],
+        "term" => &[
+            ".......", "#......", ".#.....", "..#....", ".#.....", "#..###.", ".......",
+        ],
+        "reboot" => &[
+            "..####.", ".#...##", "#...###", "#......", "#.....#", ".#...#.", "..###..",
+        ],
+        "exit" => &[
+            "####...", "#......", "#...#..", "#.#####", "#...#..", "#......", "####...",
+        ],
+        "top" => &[
+            "#######", ".......", "...#...", "..###..", ".#.#.#.", "...#...", "...#...",
+        ],
+        "shade" => &[
+            "#######", "#######", ".......", ".......", ".......", ".......", ".......",
+        ],
+        "sticky" => &[
+            "..####.", "..#..#.", "####.#.", "#..###.", "#..#...", "####...", ".......",
+        ],
+        "wifi" => &[
+            ".#####.", "#.....#", "..###..", ".#...#.", "...#...", "..#.#..", "...#...",
+        ],
+        "net" => &[
+            "...#...", "..###..", ".#.#.#.", "...#...", "...#...", "...#...", "#######",
+        ],
         // Iconos del clima (weather.rs): nube, sol entre nubes, lluvia, nieve, tormenta y niebla.
-        "cloud" => &[".......", "..##...", ".####..", ".#####.", "#######", "#######", "......."],
-        "cloudsun" => &["#.#....", ".##....", "#..##..", "..####.", ".######", "#######", "......."],
-        "rain" => &["..##...", ".####..", "#######", "#######", ".......", "#.#.#..", ".#.#.#."],
-        "snow" => &["..##...", ".####..", "#######", ".......", "#..#..#", ".......", ".#..#.."],
-        "storm" => &["..##...", ".####..", "#######", "...#...", "..##...", "...#...", "..#...."],
-        "fog" => &[".......", "#####..", ".......", ".######", ".......", "#####..", "......."],
+        "cloud" => &[
+            ".......", "..##...", ".####..", ".#####.", "#######", "#######", ".......",
+        ],
+        "cloudsun" => &[
+            "#.#....", ".##....", "#..##..", "..####.", ".######", "#######", ".......",
+        ],
+        "rain" => &[
+            "..##...", ".####..", "#######", "#######", ".......", "#.#.#..", ".#.#.#.",
+        ],
+        "snow" => &[
+            "..##...", ".####..", "#######", ".......", "#..#..#", ".......", ".#..#..",
+        ],
+        "storm" => &[
+            "..##...", ".####..", "#######", "...#...", "..##...", "...#...", "..#....",
+        ],
+        "fog" => &[
+            ".......", "#####..", ".......", ".######", ".......", "#####..", ".......",
+        ],
         // Red cableada: nodo y dos equipos (módulo `net` de la barra).
-        "lan" => &["..###..", "..###..", "...#...", ".#####.", ".#...#.", "###.###", "###.###"],
-        "bt" => &["...##..", "#..#.#.", ".#.#.#.", "..##...", ".#.#.#.", "#..#.#.", "...##.."],
-        "link" => &["###....", "#.#....", "####...", "..###..", "...####", "....#.#", "....###"],
-        "play" => &[".#.....", ".##....", ".###...", ".####..", ".###...", ".##....", ".#....."],
-        "pause" => &[".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##."],
-        "next" => &["#...#.#", "##..#.#", "###.#.#", "####..#", "###.#.#", "##..#.#", "#...#.#"],
-        "prev" => &["#.#...#", "#.#..##", "#.#.###", "#..####", "#.#.###", "#.#..##", "#.#...#"],
-        "bell" => &["...#...", "..###..", ".#####.", ".#####.", ".#####.", "#######", "...#..."],
-        "bellx" => &["#..#...", ".####..", ".##.##.", ".###.#.", ".####.#", "#######", "...#..."],
-        "cpu" => &[".#.#.#.", "#######", ".#...#.", "##.#.##", ".#...#.", "#######", ".#.#.#."],
-        "temp" => &["..##...", "..#.#..", "..##...", "..#.#..", ".####..", "######.", ".####.."],
-        "ram" => &["#######", "#.#.#.#", "#.#.#.#", "#######", ".#.#.#.", ".#.#.#.", "......."],
-        "clock" => &["..###..", ".#.#.#.", "#..#..#", "#..##.#", "#.....#", ".#...#.", "..###.."],
-        "cal" => &["#.#.#.#", "#######", "#.....#", "#.#.#.#", "#.....#", "#.#.#.#", "#######"],
-        "grid" => &["##.##..", "##.##..", ".......", "##.##..", "##.##..", ".......", "......."],
-        "drag" => &["#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#"],
-        "eye" => &[".......", "..###..", ".#...#.", "#..#..#", ".#...#.", "..###..", "......."],
-        "music" => &["..####.", "..#..#.", "..#..#.", "..#..#.", "###.###", "###.###", "......."],
-        "about" => &[".#####.", "#.....#", "#.#.#.#", "#.....#", ".#.#.#.", "..###..", "......."],
-        "chart" => &["......#", ".....##", "...#.##", "..##.##", "#.##.##", "#.##.##", "#######"],
-        "menu" => &["#######", ".......", "#######", ".......", "#######", ".......", "......."],
-        "dots" => &[".......", ".......", ".......", "#..#..#", ".......", ".......", "......."],
+        "lan" => &[
+            "..###..", "..###..", "...#...", ".#####.", ".#...#.", "###.###", "###.###",
+        ],
+        "bt" => &[
+            "...##..", "#..#.#.", ".#.#.#.", "..##...", ".#.#.#.", "#..#.#.", "...##..",
+        ],
+        "link" => &[
+            "###....", "#.#....", "####...", "..###..", "...####", "....#.#", "....###",
+        ],
+        "play" => &[
+            ".#.....", ".##....", ".###...", ".####..", ".###...", ".##....", ".#.....",
+        ],
+        "pause" => &[
+            ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.", ".##.##.",
+        ],
+        "next" => &[
+            "#...#.#", "##..#.#", "###.#.#", "####..#", "###.#.#", "##..#.#", "#...#.#",
+        ],
+        "prev" => &[
+            "#.#...#", "#.#..##", "#.#.###", "#..####", "#.#.###", "#.#..##", "#.#...#",
+        ],
+        "bell" => &[
+            "...#...", "..###..", ".#####.", ".#####.", ".#####.", "#######", "...#...",
+        ],
+        "bellx" => &[
+            "#..#...", ".####..", ".##.##.", ".###.#.", ".####.#", "#######", "...#...",
+        ],
+        "cpu" => &[
+            ".#.#.#.", "#######", ".#...#.", "##.#.##", ".#...#.", "#######", ".#.#.#.",
+        ],
+        "temp" => &[
+            "..##...", "..#.#..", "..##...", "..#.#..", ".####..", "######.", ".####..",
+        ],
+        "ram" => &[
+            "#######", "#.#.#.#", "#.#.#.#", "#######", ".#.#.#.", ".#.#.#.", ".......",
+        ],
+        "clock" => &[
+            "..###..", ".#.#.#.", "#..#..#", "#..##.#", "#.....#", ".#...#.", "..###..",
+        ],
+        "cal" => &[
+            "#.#.#.#", "#######", "#.....#", "#.#.#.#", "#.....#", "#.#.#.#", "#######",
+        ],
+        "grid" => &[
+            "##.##..", "##.##..", ".......", "##.##..", "##.##..", ".......", ".......",
+        ],
+        "drag" => &[
+            "#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#", ".......", "#.#.#.#",
+        ],
+        "eye" => &[
+            ".......", "..###..", ".#...#.", "#..#..#", ".#...#.", "..###..", ".......",
+        ],
+        "eyeoff" => &[
+            "#......", ".####..", "#.#.#.#", "#.##..#", ".#..#.#", "..##.#.", "......#",
+        ],
+        "music" => &[
+            "..####.", "..#..#.", "..#..#.", "..#..#.", "###.###", "###.###", ".......",
+        ],
+        "about" => &[
+            ".#####.", "#.....#", "#.#.#.#", "#.....#", ".#.#.#.", "..###..", ".......",
+        ],
+        "chart" => &[
+            "......#", ".....##", "...#.##", "..##.##", "#.##.##", "#.##.##", "#######",
+        ],
+        "menu" => &[
+            "#######", ".......", "#######", ".......", "#######", ".......", ".......",
+        ],
+        "dots" => &[
+            ".......", ".......", ".......", "#..#..#", ".......", ".......", ".......",
+        ],
         // Iconos del módulo launcher de la barra (menuIcon): la A retro de Aspire y la montaña de Arch.
         "aspire" => &ASPIRE_A_ICON,
-        "arch" => &["...#...", "..###..", ".##.##.", ".#####.", "#######", "##.#.##", "##...##"],
+        "arch" => &[
+            "...#...", "..###..", ".##.##.", ".#####.", "#######", "##.#.##", "##...##",
+        ],
         // Capturador de pantalla.
-        "camera" => &[".......", "..##...", "#######", "#..#..#", "#.#.#.#", "#..#..#", "#######"],
-        "cursor" => &["#......", "##.....", "###....", "####...", "#####..", "##.....", "#.#...."],
-        "pen" => &[".....##", "....###", "...###.", "..###..", ".###...", "##.....", "#......"],
-        "rect" => &[".......", "#######", "#.....#", "#.....#", "#.....#", "#######", "......."],
-        "arrow" => &["...####", ".....##", "....#.#", "...#..#", "..#....", ".#.....", "#......"],
-        "marker" => &[".......", ".......", "#######", "#######", "#######", ".......", "......."],
-        "mosaic" => &["##..##.", "##..##.", "..##..#", "..##..#", "##..##.", "##..##.", "..##..#"],
-        "count" => &[".#####.", "##.#.##", "#..#..#", "##.#.##", "#..#..#", "##...##", ".#####."],
-        "text" => &["#######", "#..#..#", "...#...", "...#...", "...#...", "...#...", "..###.."],
-        "window" => &["#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######"],
-        "screen" => &["#######", "#.....#", "#.....#", "#.....#", "#######", "...#...", "..###.."],
-        "timer" => &["..###..", "...#...", ".#####.", "#..#..#", "#..##.#", "#.....#", ".#####."],
+        "camera" => &[
+            ".......", "..##...", "#######", "#..#..#", "#.#.#.#", "#..#..#", "#######",
+        ],
+        "cursor" => &[
+            "#......", "##.....", "###....", "####...", "#####..", "##.....", "#.#....",
+        ],
+        "pen" => &[
+            ".....##", "....###", "...###.", "..###..", ".###...", "##.....", "#......",
+        ],
+        "rect" => &[
+            ".......", "#######", "#.....#", "#.....#", "#.....#", "#######", ".......",
+        ],
+        "arrow" => &[
+            "...####", ".....##", "....#.#", "...#..#", "..#....", ".#.....", "#......",
+        ],
+        "marker" => &[
+            ".......", ".......", "#######", "#######", "#######", ".......", ".......",
+        ],
+        "mosaic" => &[
+            "##..##.", "##..##.", "..##..#", "..##..#", "##..##.", "##..##.", "..##..#",
+        ],
+        "count" => &[
+            ".#####.", "##.#.##", "#..#..#", "##.#.##", "#..#..#", "##...##", ".#####.",
+        ],
+        "text" => &[
+            "#######", "#..#..#", "...#...", "...#...", "...#...", "...#...", "..###..",
+        ],
+        "window" => &[
+            "#######", "#######", "#.....#", "#.....#", "#.....#", "#.....#", "#######",
+        ],
+        "screen" => &[
+            "#######", "#.....#", "#.....#", "#.....#", "#######", "...#...", "..###..",
+        ],
+        "timer" => &[
+            "..###..", "...#...", ".#####.", "#..#..#", "#..##.#", "#.....#", ".#####.",
+        ],
         // Visor de imágenes.
-        "rotl" => &[".####..", "#....#.", "#.....#", "###...#", ".#....#", "......#", "..####."],
-        "rotr" => &["..####.", ".#....#", "#.....#", "#...###", "#....#.", "#......", ".####.."],
-        "fliph" => &["...#...", "#..#..#", "##.#.##", "####.##", "##.#.##", "#..#..#", "...#..."],
-        "fit" => &["##...##", "#.....#", "..###..", "..###..", "..###..", "#.....#", "##...##"],
-        "one" => &["...#...", "..##...", "...#...", "...#...", "...#...", "...#...", "..###.."],
-        "full" => &["###.###", "#.....#", "#.....#", ".......", "#.....#", "#.....#", "###.###"],
-        "zoomin" => &[".###...", "#.#.#..", "#####..", "#.#.#..", ".####..", "....##.", ".....##"],
-        "zoomout" => &[".###...", "#...#..", "#####..", "#...#..", ".####..", "....##.", ".....##"],
-        "crop" => &[".#.....", ".######", ".#...#.", ".#...#.", ".#...#.", "######.", ".....#."],
-        "save" => &["######.", "#....##", "#.....#", "#######", "#.###.#", "#.###.#", "#######"],
-        "slides" => &["#######", "#.....#", "#.#...#", "#.##..#", "#.#...#", "#.....#", "#######"],
-        "redo" => &["...#...", "....#..", "#######", "....#..", "...#...", ".......", "......."],
+        "rotl" => &[
+            ".####..", "#....#.", "#.....#", "###...#", ".#....#", "......#", "..####.",
+        ],
+        "rotr" => &[
+            "..####.", ".#....#", "#.....#", "#...###", "#....#.", "#......", ".####..",
+        ],
+        "fliph" => &[
+            "...#...", "#..#..#", "##.#.##", "####.##", "##.#.##", "#..#..#", "...#...",
+        ],
+        "fit" => &[
+            "##...##", "#.....#", "..###..", "..###..", "..###..", "#.....#", "##...##",
+        ],
+        "one" => &[
+            "...#...", "..##...", "...#...", "...#...", "...#...", "...#...", "..###..",
+        ],
+        "full" => &[
+            "###.###", "#.....#", "#.....#", ".......", "#.....#", "#.....#", "###.###",
+        ],
+        "zoomin" => &[
+            ".###...", "#.#.#..", "#####..", "#.#.#..", ".####..", "....##.", ".....##",
+        ],
+        "zoomout" => &[
+            ".###...", "#...#..", "#####..", "#...#..", ".####..", "....##.", ".....##",
+        ],
+        "crop" => &[
+            ".#.....", ".######", ".#...#.", ".#...#.", ".#...#.", "######.", ".....#.",
+        ],
+        "save" => &[
+            "######.", "#....##", "#.....#", "#######", "#.###.#", "#.###.#", "#######",
+        ],
+        "slides" => &[
+            "#######", "#.....#", "#.#...#", "#.##..#", "#.#...#", "#.....#", "#######",
+        ],
+        "redo" => &[
+            "...#...", "....#..", "#######", "....#..", "...#...", ".......", ".......",
+        ],
         _ => return None,
     })
 }
@@ -1252,7 +1765,9 @@ fn parse_ppm(b: &[u8]) -> Option<Img> {
         fields.push(String::from_utf8_lossy(&b[s..i]).to_string());
     }
     i += 1;
-    if fields.first().map(|f| f != "P6").unwrap_or(true) || fields.get(3).map(|f| f != "255").unwrap_or(true) {
+    if fields.first().map(|f| f != "P6").unwrap_or(true)
+        || fields.get(3).map(|f| f != "255").unwrap_or(true)
+    {
         return None;
     }
     let w: i32 = fields.get(1)?.parse().ok()?;
@@ -1263,13 +1778,21 @@ fn parse_ppm(b: &[u8]) -> Option<Img> {
     let nbytes = (w as usize).checked_mul(h as usize)?.checked_mul(3)?;
     let end = i.checked_add(nbytes)?;
     let data = b.get(i..end)?;
-    let px = data.as_chunks::<3>().0.iter().map(|p| 0xff000000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
+    let px = data
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| 0xff000000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32)
+        .collect();
     Some(Img { w, h, px })
 }
 
 /// Captura un monitor con grim (capturador de pantalla y cortina de pantalla compartida).
 pub fn grab_output(out: &str) -> Option<Img> {
-    let o = std::process::Command::new("grim").args(["-o", out, "-t", "ppm", "-"]).output().ok()?;
+    let o = std::process::Command::new("grim")
+        .args(["-o", out, "-t", "ppm", "-"])
+        .output()
+        .ok()?;
     if !o.status.success() {
         return None;
     }
@@ -1279,7 +1802,10 @@ pub fn grab_output(out: &str) -> Option<Img> {
 /// Calcula el tamaño físico del búfer para el tamaño lógico `w×h` con la escala de salida `scale`
 /// (por ejemplo, 1.0, 1.25 o 2.0, de wp_fractional_scale: preferred_scale / 120).
 pub fn phys(w: i32, h: i32, scale: f64) -> (i32, i32) {
-    (((w as f64) * scale).round().max(1.0) as i32, ((h as f64) * scale).round().max(1.0) as i32)
+    (
+        ((w as f64) * scale).round().max(1.0) as i32,
+        ((h as f64) * scale).round().max(1.0) as i32,
+    )
 }
 
 /// Amplía el lienzo lógico `src` (`w×h`) al búfer `dst` (`pw×ph`) con vecino más cercano, conservando los píxeles:
@@ -1293,7 +1819,9 @@ pub fn upscale(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32) {
         return;
     }
     let (w, h, pw, ph) = (w as usize, h as usize, pw as usize, ph as usize);
-    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else { return };
+    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else {
+        return;
+    };
     if src.len() < sn || dst.len() < dn {
         return;
     }
@@ -1338,7 +1866,9 @@ fn upscale_smooth(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32
         return;
     }
     let (w, h, pw, ph) = (w as usize, h as usize, pw as usize, ph as usize);
-    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else { return };
+    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else {
+        return;
+    };
     if src.len() < sn || dst.len() < dn {
         return;
     }
@@ -1376,7 +1906,9 @@ pub fn overlay_up(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32
         return;
     }
     let (w, h, pw, ph) = (w as usize, h as usize, pw as usize, ph as usize);
-    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else { return };
+    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else {
+        return;
+    };
     if src.len() < sn || dst.len() < dn {
         return;
     }
@@ -1395,7 +1927,9 @@ pub fn overlay_up(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32
             } else if a > 0 {
                 let d = out[x];
                 let inv = 255 - a;
-                let ch = |sh: u32| (((s >> sh) & 255) + (((d >> sh) & 255) * inv + 127) / 255).min(255) << sh;
+                let ch = |sh: u32| {
+                    (((s >> sh) & 255) + (((d >> sh) & 255) * inv + 127) / 255).min(255) << sh
+                };
                 out[x] = 0xff00_0000 | ch(16) | ch(8) | ch(0);
             }
         }
@@ -1412,8 +1946,18 @@ mod tests {
         let mut buf = vec![0u32; 60 * 50];
         {
             let mut cv = Canvas::new(&mut buf, 60, 50);
-            cv.style = Style { corners: Corners::Round, radius: 8, shadow: Shadow::Hard, bevel: false, cells: true, smooth: false };
-            cv.pxbox(R::new(2, 2, 36, 26), &BoxStyle::new(C(0xffffffff), C(0xffffffff)).shadow(3));
+            cv.style = Style {
+                corners: Corners::Round,
+                radius: 8,
+                shadow: Shadow::Hard,
+                bevel: false,
+                cells: true,
+                smooth: false,
+            };
+            cv.pxbox(
+                R::new(2, 2, 36, 26),
+                &BoxStyle::new(C(0xffffffff), C(0xffffffff)).shadow(3),
+            );
         }
         let at = |x: usize, y: usize| buf[y * 60 + x];
         assert_eq!(at(2, 2), 0, "corner must stay unpainted");
@@ -1433,7 +1977,14 @@ mod tests {
             let mut buf = vec![0u32; 120 * 90];
             {
                 let mut cv = Canvas::new(&mut buf, 120, 90);
-                cv.style = Style { corners, radius, shadow: Shadow::Off, bevel: false, cells: false, smooth: false };
+                cv.style = Style {
+                    corners,
+                    radius,
+                    shadow: Shadow::Off,
+                    bevel: false,
+                    cells: false,
+                    smooth: false,
+                };
                 let t = Theme::new(0xff112233, 0.0, 0.5, 0.0, 0.5, false);
                 let r = R::new(10, 10, 100, 60);
                 cv.header(&t, r);
@@ -1444,13 +1995,25 @@ mod tests {
         };
         let round = draw(Corners::Round, 8);
         // Esquina del encabezado: fuera del arco redondeado no se pinta.
-        assert_eq!(round[10 * 120 + 10], 0, "corner square stays unpainted with round corners");
+        assert_eq!(
+            round[10 * 120 + 10],
+            0,
+            "corner square stays unpainted with round corners"
+        );
         // Borde del marco en las franjas adyacentes al arco.
         assert_eq!(round[10 * 120 + 18], 0xffff0000, "top frame border painted");
-        assert_eq!(round[18 * 120 + 10], 0xffff0000, "left frame border painted");
+        assert_eq!(
+            round[18 * 120 + 10],
+            0xffff0000,
+            "left frame border painted"
+        );
         // Control: con esquinas cuadradas el encabezado rellena la esquina.
         let square = draw(Corners::Square, 0);
-        assert_ne!(square[10 * 120 + 10], 0, "corner square filled with square corners");
+        assert_ne!(
+            square[10 * 120 + 10],
+            0,
+            "corner square filled with square corners"
+        );
     }
 
     #[test]
@@ -1460,14 +2023,36 @@ mod tests {
             let mut buf = vec![0u32; 40 * 40];
             {
                 let mut cv = Canvas::new(&mut buf, 40, 40);
-                cv.style = Style { corners, radius, shadow: Shadow::Off, bevel: false, cells: false, smooth: false };
-                cv.pxbox(R::new(2, 2, 30, 30), &BoxStyle::new(C(0xffffffff), C(0xffffffff)));
+                cv.style = Style {
+                    corners,
+                    radius,
+                    shadow: Shadow::Off,
+                    bevel: false,
+                    cells: false,
+                    smooth: false,
+                };
+                cv.pxbox(
+                    R::new(2, 2, 30, 30),
+                    &BoxStyle::new(C(0xffffffff), C(0xffffffff)),
+                );
             }
             buf
         };
         let square = draw(Corners::Square, 8);
-        assert_ne!(draw(Corners::Round, 8), square, "round corners differ from square ones");
-        assert_ne!(draw(Corners::Round, 12), draw(Corners::Round, 8), "the radius changes the shape");
-        assert_eq!(draw(Corners::Round, 0), square, "radius 0 draws square corners");
+        assert_ne!(
+            draw(Corners::Round, 8),
+            square,
+            "round corners differ from square ones"
+        );
+        assert_ne!(
+            draw(Corners::Round, 12),
+            draw(Corners::Round, 8),
+            "the radius changes the shape"
+        );
+        assert_eq!(
+            draw(Corners::Round, 0),
+            square,
+            "radius 0 draws square corners"
+        );
     }
 }

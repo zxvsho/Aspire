@@ -14,16 +14,17 @@ P_mango=()
 P_mango_extra=()
 P_login=(greetd)
 P_extras=()
+P_network=()
 case "$FAM" in
   arch)
     P_mango=(mangowm)
     P_login=(greetd greetd-agreety)
     P_mango_extra=(xorg-xwayland xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
-    P_base=(polkit gnome-keyring pipewire pipewire-pulse wireplumber libpulse iwd bluez bluez-utils
+    P_base=(polkit gnome-keyring pipewire pipewire-pulse wireplumber libpulse bluez bluez-utils
       cliphist wl-clipboard grim brightnessctl playerctl git openssh noto-fonts noto-fonts-cjk noto-fonts-emoji
       power-profiles-daemon libxkbcommon pam fontconfig curl xdg-utils mpd rmpc)
     P_build=(rust gcc pkgconf libxkbcommon pam)
-    P_apps=(kitty foot fastfetch btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
+    P_apps=(kitty foot btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb)
     P_files=(ffmpegthumbnailer libarchive)
     P_play=(mpv)
@@ -34,11 +35,11 @@ case "$FAM" in
   fedora)
     P_mango=(mango)
     P_mango_extra=(xorg-x11-server-Xwayland xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
-    P_base=(polkit gnome-keyring pipewire pipewire-pulseaudio wireplumber pulseaudio-utils iwd bluez
+    P_base=(polkit gnome-keyring pipewire pipewire-pulseaudio wireplumber pulseaudio-utils bluez
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-clients google-noto-sans-fonts google-noto-sans-cjk-fonts
       google-noto-color-emoji-fonts tuned-ppd libxkbcommon pam fontconfig curl xdg-utils mpd rmpc)
     P_build=(rust cargo gcc pkgconf-pkg-config libxkbcommon-devel pam-devel)
-    P_apps=(kitty foot fastfetch btop wlsunset zsh shadow-utils zsh-autosuggestions zsh-syntax-highlighting)
+    P_apps=(kitty foot btop wlsunset zsh shadow-utils zsh-autosuggestions zsh-syntax-highlighting)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-fuse)
     P_files=(ffmpegthumbnailer bsdtar)
     P_play=(mpv-libs)
@@ -48,11 +49,11 @@ case "$FAM" in
     ;;
   debian)
     P_mango_extra=(xwayland xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
-    P_base=(polkitd gnome-keyring pipewire pipewire-pulse wireplumber pulseaudio-utils iwd bluez
+    P_base=(polkitd gnome-keyring pipewire pipewire-pulse wireplumber pulseaudio-utils bluez
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-client fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
       power-profiles-daemon libxkbcommon0 libpam0g fontconfig curl xdg-utils mpd rmpc)
     P_build=(cargo rustc gcc pkg-config libxkbcommon-dev libpam0g-dev)
-    P_apps=(kitty foot fastfetch btop wlsunset zsh passwd zsh-autosuggestions zsh-syntax-highlighting)
+    P_apps=(kitty foot btop wlsunset zsh passwd zsh-autosuggestions zsh-syntax-highlighting)
     P_drives=(udisks2 gvfs gvfs-backends gvfs-fuse)
     P_files=(ffmpegthumbnailer libarchive-tools)
     P_play=(libmpv2)
@@ -62,11 +63,11 @@ case "$FAM" in
     ;;
   suse)
     P_mango_extra=(xwayland xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
-    P_base=(polkit gnome-keyring pipewire pipewire-pulseaudio wireplumber pulseaudio-utils iwd bluez
+    P_base=(polkit gnome-keyring pipewire pipewire-pulseaudio wireplumber pulseaudio-utils bluez
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-clients google-noto-sans-fonts google-noto-sans-cjk-fonts
       noto-coloremoji-fonts power-profiles-daemon libxkbcommon0 pam fontconfig curl xdg-utils mpd rmpc)
     P_build=(rust cargo gcc pkgconf libxkbcommon-devel pam-devel)
-    P_apps=(kitty foot fastfetch btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
+    P_apps=(kitty foot btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
     P_drives=(udisks2 gvfs gvfs-backends gvfs-backend-afc gvfs-fuse)
     P_files=(ffmpegthumbnailer bsdtar)
     P_play=(libmpv2)
@@ -77,11 +78,11 @@ case "$FAM" in
   void)
     P_mango=(mangowc)
     P_mango_extra=(xorg-server-xwayland xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
-    P_base=(polkit gnome-keyring pipewire wireplumber pulseaudio-utils iwd bluez
+    P_base=(polkit gnome-keyring pipewire wireplumber pulseaudio-utils bluez
       cliphist wl-clipboard grim brightnessctl playerctl git openssh noto-fonts-ttf noto-fonts-cjk noto-fonts-emoji
       power-profiles-daemon libxkbcommon pam fontconfig curl xdg-utils mpd rmpc)
     P_build=(rust cargo gcc pkg-config libxkbcommon-devel pam-devel)
-    P_apps=(kitty foot fastfetch btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
+    P_apps=(kitty foot btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb)
     P_files=(ffmpegthumbnailer bsdtar)
     P_play=(mpv)
@@ -92,11 +93,11 @@ case "$FAM" in
   alpine)
     P_login=(greetd greetd-agreety)
     P_mango_extra=(xwayland xdg-desktop-portal-wlr xdg-desktop-portal-gtk)
-    P_base=(polkit gnome-keyring pipewire pipewire-pulse wireplumber pulseaudio-utils iwd bluez
+    P_base=(polkit gnome-keyring pipewire pipewire-pulse wireplumber pulseaudio-utils bluez
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-keygen font-noto font-noto-cjk font-noto-emoji
       power-profiles-daemon libxkbcommon linux-pam fontconfig curl xdg-utils mpd rmpc)
     P_build=(rust cargo gcc musl-dev pkgconf libxkbcommon-dev linux-pam-dev)
-    P_apps=(kitty foot fastfetch btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
+    P_apps=(kitty foot btop wlsunset zsh shadow zsh-autosuggestions zsh-syntax-highlighting)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-fuse)
     P_files=(ffmpegthumbnailer libarchive-tools)
     P_play=(mpv-libs)
@@ -108,11 +109,11 @@ case "$FAM" in
     P_mango=(gui-wm/mangowm)
     P_mango_extra=(x11-base/xwayland gui-libs/xdg-desktop-portal-wlr sys-apps/xdg-desktop-portal-gtk)
     P_base=(sys-auth/polkit gnome-base/gnome-keyring media-video/pipewire media-video/wireplumber
-      net-wireless/iwd net-wireless/bluez gui-apps/cliphist gui-apps/wl-clipboard gui-apps/grim
+      net-wireless/bluez gui-apps/cliphist gui-apps/wl-clipboard gui-apps/grim
       app-misc/brightnessctl media-sound/playerctl dev-vcs/git net-misc/openssh x11-misc/xdg-utils media-fonts/noto media-fonts/noto-cjk media-fonts/noto-emoji
       sys-power/power-profiles-daemon x11-libs/libxkbcommon sys-libs/pam net-misc/curl mpd rmpc)
     P_build=(virtual/rust virtual/pkgconfig)
-    P_apps=(x11-terms/kitty gui-apps/foot app-misc/fastfetch sys-process/btop gui-apps/wlsunset app-shells/zsh sys-apps/shadow app-shells/zsh-autosuggestions app-shells/zsh-syntax-highlighting)
+    P_apps=(x11-terms/kitty gui-apps/foot sys-process/btop gui-apps/wlsunset app-shells/zsh sys-apps/shadow app-shells/zsh-autosuggestions app-shells/zsh-syntax-highlighting)
     P_drives=(sys-fs/udisks gnome-base/gvfs)
     P_files=(media-video/ffmpegthumbnailer app-arch/libarchive)
     P_play=(media-video/mpv)
@@ -122,6 +123,22 @@ case "$FAM" in
     ;;
   *)
     P_mango_extra=(xdg-desktop-portal-wlr xdg-desktop-portal-gtk) ;;
+esac
+case "$FAM:$NETWORK_SERVICE" in
+  arch:iwd) P_network=(iwd) ;;
+  arch:networkmanager) P_network=(networkmanager) ;;
+  fedora:iwd) P_network=(iwd) ;;
+  fedora:networkmanager) P_network=(NetworkManager) ;;
+  debian:iwd) P_network=(iwd) ;;
+  debian:networkmanager) P_network=(network-manager) ;;
+  suse:iwd) P_network=(iwd) ;;
+  suse:networkmanager) P_network=(NetworkManager) ;;
+  void:iwd) P_network=(iwd) ;;
+  void:networkmanager) P_network=(NetworkManager) ;;
+  alpine:iwd) P_network=(iwd) ;;
+  alpine:networkmanager) P_network=(networkmanager) ;;
+  gentoo:iwd) P_network=(net-wireless/iwd) ;;
+  gentoo:networkmanager) P_network=(net-misc/networkmanager) ;;
 esac
 case "$FAM" in
   arch | fedora | debian | suse | void | alpine)
@@ -138,7 +155,7 @@ MANGO_PACKAGE="${P_mango[0]:-}"
 print_packages() {
   local a
   printf 'family: %s\n' "$FAM"
-  for a in P_mango P_mango_extra P_base P_build P_apps P_extras P_drives P_files P_play P_shot P_login P_look P_games; do
+  for a in P_mango P_mango_extra P_base P_network P_build P_apps P_extras P_drives P_files P_play P_shot P_login P_look P_games; do
     declare -n arr=$a
     printf '%s: %s\n' "$a" "${arr[*]}"
   done
@@ -148,7 +165,7 @@ print_packages() {
 wanted_packages() {
   local p
   if ((!APPLY)) && on core; then
-    printf '%s\n' "${P_base[@]}" "${P_apps[@]}"
+    printf '%s\n' "${P_base[@]}" "${P_network[@]}" "${P_apps[@]}"
     printf '%s\n' "${P_mango_extra[@]}" "${P_mango[@]}"
   fi
   # a working toolchain (rustup included) is kept: only the libraries and pkg-config are added.

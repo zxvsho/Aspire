@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ready binaries that run on every glibc distribution: the shell and the modules linked against an old
-# glibc, one archive with everything the installer and the packages need, SHA256SUMS over it.
+# glibc, including LOOM, one archive with everything the installer and the packages need, SHA256SUMS over it.
 #   tools/dist.sh                  x86_64 archive into dist/ (the sysroot below when this system is newer)
 #   tools/dist.sh --deb            also one .deb per program
 #   tools/dist.sh --loose          also each module as one file: `aspire-files install` from the binary alone
@@ -51,7 +51,9 @@ ver_gt() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" && $
 # checksum of each package. Without those keys the index rests on HTTPS alone: said out loud, and the
 # sysroot remembers it (.done), so a release build repeats the warning until it is rebuilt checked.
 DEBS=(libc6 libc6-dev linux-libc-dev libgcc-12-dev libgcc-s1 libgomp1 libitm1 libatomic1 libasan8 liblsan0 libtsan2 libubsan1 libquadmath0
-  libcrypt1 libcrypt-dev libxkbcommon0 libxkbcommon-dev libpam0g libpam0g-dev libaudit1 libcap-ng0)
+  libcrypt1 libcrypt-dev libxkbcommon0 libxkbcommon-dev libpam0g libpam0g-dev libaudit1 libcap-ng0
+  libfontconfig1 libfontconfig-dev libfreetype6 libfreetype-dev libexpat1 libexpat1-dev libpng16-16 libpng-dev
+  libbrotli1 libbrotli-dev zlib1g zlib1g-dev)
 SYS="$CACHE/sysroot/debian-12-amd64"
 debian_keyring() {
   local k
@@ -139,6 +141,8 @@ for m in "${PROGS[@]}"; do
   say "$m"
   build "$MODS/$m/Cargo.toml"
 done
+say loom
+build "$MODS/loom/Cargo.toml"
 
 # ── the tree inside the archive: what the installer and the packages take from it ─────────
 say "archive"
@@ -149,6 +153,8 @@ strip_to() { install -m755 "$BUILT/$1" "$T/bin/$1"; }
 strip_to aspire-shell
 strip_to aspire-agents
 for m in "${PROGS[@]}"; do strip_to "$m"; done
+strip_to loom
+strip_to loom-gui
 glibc_of() { (objdump -T "$1" | grep -o 'GLIBC_[0-9.]*' || true) | sort -Vu | tail -n1 | cut -d_ -f2; }
 for b in "$T"/bin/*; do
   g="$(glibc_of "$b")"
@@ -165,6 +171,8 @@ for m in "${PROGS[@]}"; do
   mkdir -p "$T/modules/$m"
   [[ -d $MODS/$m/config ]] && cp -a "$MODS/$m/config" "$T/modules/$m/"
 done
+mkdir -p "$T/modules/loom"
+cp -a "$MODS/loom/assets" "$T/modules/loom/"
 mkdir -p "$OUT"
 ARCHIVE="$NAME.tar.gz"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH" -C "$STAGE" -cf - "$NAME" | gzip -n9 >"$OUT/$ARCHIVE"
@@ -205,18 +213,20 @@ make_deb() { # package, stage.sh target
 if ((DEB)); then
   say ".deb"
   base="libc6 (>= $GLIBC_MAX), libgcc-s1, libxkbcommon0"
-  make_deb aspire-shell "$base, libpam0g, polkitd | policykit-1" "mango, aspire-files, aspire-view, aspire-play, aspire-shot, xdg-desktop-portal-wlr, udisks2, gvfs-backends, gvfs-fuse, grim, wl-clipboard, cliphist, playerctl, brightnessctl, kitty"
+  make_deb aspire-shell "$base, libpam0g, polkitd | policykit-1" "mango, aspire-files, aspire-view, aspire-play, aspire-shot, loom, xdg-desktop-portal-wlr, udisks2, gvfs-backends, gvfs-fuse, grim, wl-clipboard, cliphist, playerctl, brightnessctl, kitty"
   make_deb aspire-files "$base" "ffmpegthumbnailer, libarchive-tools, udisks2, gvfs-backends, gvfs-fuse"
   make_deb aspire-view "$base"
   make_deb aspire-play "$base, libmpv2"
   make_deb aspire-shot "$base, grim" "tesseract-ocr, tesseract-ocr-eng, zbar-tools"
   make_deb aspire-greet "$base, greetd"
+  make_deb loom "$base, libfontconfig1"
 fi
 
 # ── checksums and the signature ─────────────────────────────────────────────
 LOOSE_FILES=()
 if ((LOOSE)); then
   for m in "${PROGS[@]}"; do install -m755 "$T/bin/$m" "$OUT/$m"; LOOSE_FILES+=("$m"); done
+  for m in loom loom-gui; do install -m755 "$T/bin/$m" "$OUT/$m"; LOOSE_FILES+=("$m"); done
 fi
 (cd "$OUT" && rm -f SHA256SUMS SHA256SUMS.sig && sha256sum "$ARCHIVE" ${DEB_FILES[@]+"${DEB_FILES[@]}"} ${LOOSE_FILES[@]+"${LOOSE_FILES[@]}"} >SHA256SUMS)
 if [[ -n $KEY ]]; then

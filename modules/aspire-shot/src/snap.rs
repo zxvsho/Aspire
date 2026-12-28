@@ -82,6 +82,7 @@ pub struct Snap {
     /// есть tesseract / zbarimg: кнопки «текст» и «QR» в панели
     pub ocr: bool,
     pub qr: bool,
+    pub direct_mode: bool,
 }
 
 impl Snap {
@@ -155,6 +156,7 @@ impl Snap {
             hint: None,
             ocr: true,
             qr: true,
+            direct_mode: false,
         }
     }
 }
@@ -251,7 +253,7 @@ pub(crate) fn file_name(prefix: &str) -> String {
 }
 
 impl App {
-    pub fn on_snap_ready(&mut self, imgs: HashMap<String, Img>, wins: Vec<(String, R, String)>, mode: Mode, focused_output: String) {
+    pub fn on_snap_ready(&mut self, imgs: HashMap<String, Img>, wins: Vec<(String, R, String)>, mode: Mode, direct_mode: bool, focused_output: String) {
         if imgs.is_empty() {
             self.toast_note("скриншот не вышел", "нужен grim (пакет grim)");
             self.closing = true;
@@ -259,7 +261,7 @@ impl App {
         }
         let outs: Vec<String> = imgs.keys().cloned().collect();
         let focus = if outs.contains(&focused_output) { focused_output } else { self.focus_out(&outs) };
-        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, focus_output: focus.clone(), sel: None, drag: None, tool: Tool::Select, color: 0, size: 4, marks: vec![], redo: vec![], ptr: None, captured_at: None, wins, busy: false, hint: None, ocr: aspire_px::paths::find_exe("tesseract").is_some(), qr: aspire_px::paths::find_exe("zbarimg").is_some() };
+        let mut sn = Snap { imgs: imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect(), mode, focus_output: focus.clone(), sel: None, drag: None, tool: Tool::Select, color: 0, size: 4, marks: vec![], redo: vec![], ptr: None, captured_at: None, wins, busy: false, hint: None, ocr: aspire_px::paths::find_exe("tesseract").is_some(), qr: aspire_px::paths::find_exe("zbarimg").is_some(), direct_mode };
         sn.sel = initial_selection(mode, self.cfg.instant(), &focus, self.output_size(&focus));
         self.snap = Some(sn);
         // мгновенный режим: снимок экрана — без оверлея, сразу в буфер и/или в папку
@@ -492,6 +494,10 @@ impl App {
     pub fn snap_key(&mut self, e: &KeyEvent) {
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
         let ptr_w = self.snap.as_ref().and_then(|s| s.ptr.as_ref()).map(|p| self.output_size(&p.0).0).unwrap_or(1);
+        if e.keysym == Keysym::Escape {
+            self.snap_close();
+            return;
+        }
         let Some(sn) = &mut self.snap else { return };
         // снимок уже сделан или ждёт диалога: второй пробел, enter или автоповтор
         // клавиши не делают второй снимок (#13)
@@ -500,16 +506,6 @@ impl App {
         }
         let raw = e.raw_code;
         match e.keysym {
-            Keysym::Escape => {
-                if sn.sel.is_some() && sn.mode != Mode::Screen && !sn.marks.is_empty() {
-                    sn.marks.clear();
-                } else if sn.sel.is_some() && sn.mode == Mode::Area {
-                    sn.sel = None;
-                } else {
-                    self.snap_close();
-                    return;
-                }
-            }
             Keysym::Return | Keysym::KP_Enter | Keysym::space => {
                 if sn.sel.is_none() {
                     // окно под курсором или весь монитор
@@ -652,6 +648,7 @@ impl App {
         let Some((png, _)) = self.snap_render() else { return };
         self.snap_close();
         let tx = self.tx.clone();
+        let qr_stdout = self.qr_stdout;
         self.work(move || {
             if !qr {
                 let text = image::load_from_memory(&png).ok().and_then(|i| crate::ocr::recognize(&i));
@@ -676,7 +673,15 @@ impl App {
             let _ = std::fs::remove_dir_all(&dir);
             let text = out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|t| !t.is_empty());
             if let Some(t) = &text {
-                copy_text(t);
+                if qr_stdout {
+                    use std::io::Write;
+                    let mut out = std::io::stdout().lock();
+                    let _ = out.write_all(t.as_bytes());
+                    let _ = out.write_all(b"\n");
+                    let _ = out.flush();
+                } else {
+                    copy_text(t);
+                }
             }
             let _ = tx.send(Msg::SnapText(qr, text));
         });
@@ -686,10 +691,22 @@ impl App {
         let title = if qr { "QR-код" } else { "текст со снимка" };
         match text {
             Some(t) => {
-                let short: String = t.chars().take(160).collect();
-                self.toast_note(&crate::tf!("{} — в буфере", "{}: copied", "{}: copiado", crate::i18n::tr(title)), &short);
+                let short = Self::snap_preview(qr, &t);
+                if qr && self.qr_stdout {
+                    self.toast_note(title, &short);
+                } else {
+                    self.toast_note(&crate::tf!("{} — в буфере", "{}: copied", "{}: copiado", crate::i18n::tr(title)), &short);
+                }
             }
             None => self.toast_note(title, if qr { "QR-код не найден" } else { "текст не распознан" }),
+        }
+    }
+
+    fn snap_preview(qr: bool, text: &str) -> String {
+        if qr && text.starts_with("WIFI:") {
+            crate::tf!("данные Wi-Fi скрыты", "Wi-Fi credentials hidden", "dados de Wi-Fi ocultos")
+        } else {
+            text.chars().take(160).collect()
         }
     }
 
@@ -837,6 +854,13 @@ fn write_new(p: &std::path::Path, data: &[u8]) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wifi_qr_preview_does_not_expose_credentials() {
+        let preview = App::snap_preview(true, "WIFI:T:WPA;S:Home;P:secretpass;;");
+        assert!(!preview.contains("secretpass"));
+        assert!(App::snap_preview(true, "https://example.test/QR").contains("example.test"));
+    }
 
     #[test]
     fn saving_twice_with_a_unicode_prefix_keeps_both_shots() {

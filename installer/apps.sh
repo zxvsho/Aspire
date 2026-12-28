@@ -6,7 +6,6 @@
 # shellcheck shell=bash
 
 plan_apps() {
-  on core && add "aspire-fastfetch: use your config.jsonc and sea.gif" do_aspire_fastfetch
   if ! on shot && may_drop && app_here aspire-shot; then add "$(t "скриншоты: убрать Aspire Shot (не выбран)" "screenshots: remove Aspire Shot (not chosen)" "capturas: remover o Aspire Shot (não escolhido)")" drop_app aspire-shot; fi
   # Aspire Agents are part of the shell: their portal and D-Bus files go with it.
   on core && add "$(t "службы шелла: пароли, показ экрана, флешки" "the shell's services: passwords, screen sharing, drives" "serviços do shell: senhas, compartilhar a tela, pendrives")" do_agents
@@ -16,25 +15,9 @@ plan_apps() {
   elif may_drop && app_here aspire-view; then add "$(t "картинки: убрать Aspire View (не выбран)" "images: remove Aspire View (not chosen)" "imagens: remover Aspire View (não escolhido)")" drop_app aspire-view; fi
   if on play; then add "$(t "плеер: Aspire Play" "player: Aspire Play" "player: Aspire Play")" do_play
   elif may_drop && app_here aspire-play; then add "$(t "плеер: убрать Aspire Play (не выбран)" "player: remove Aspire Play (not chosen)" "player: remover Aspire Play (não escolhido)")" drop_app aspire-play; fi
+  if on loom; then add "$(t "LOOM: редактор палитры" "LOOM: palette editor" "LOOM: editor de paleta")" do_loom
+  elif may_drop && app_here loom; then add "$(t "LOOM: убрать (не выбран)" "LOOM: remove (not chosen)" "LOOM: remover (não escolhido)")" drop_loom; fi
   return 0
-}
-
-do_aspire_fastfetch() {
-  local target="$BIN/aspire-fastfetch" asset="$CFG/aspire-shell/fastfetch/sea.gif" first
-  if [[ -e $target ]] && ! grep -q '^# ASPIRE: user-config Fastfetch launcher$' "$target" 2>/dev/null; then
-    note "Keeping your existing launcher at $target"
-    return 0
-  fi
-  install -Dm755 "$ROOT/config/fastfetch/aspire-fastfetch" "$target" || return 1
-  if [[ ! -e $asset ]]; then
-    install -Dm644 "$ROOT/config/fastfetch/sea.gif" "$asset" || return 1
-  elif ! cmp -s "$ROOT/config/fastfetch/sea.gif" "$asset"; then
-    note "Keeping your existing Fastfetch logo at $asset"
-  fi
-  if [[ -f $CFG/fastfetch/aspire.jsonc ]]; then
-    IFS= read -r first <"$CFG/fastfetch/aspire.jsonc" || true
-    [[ $first == '// ASPIRE: пишет aspire-shell recolor по палитре шелла' ]] && rm -f -- "$CFG/fastfetch/aspire.jsonc"
-  fi
 }
 
 # unticked modules go only when someone chose: a base install over an old one removes nothing
@@ -58,6 +41,21 @@ app_desktop() {
 # pictures open in Aspire View, video and music in Aspire Play
 do_view() { app_desktop aspire-view; }
 do_play() { app_desktop aspire-play; }
+do_loom() {
+  local data="${XDG_DATA_HOME:-$HOME/.local/share}" src
+  src="$(m_src loom)" || return 1
+  install -Dm755 "$src/scripts/install.sh" "$CACHE/install-loom.sh" 2>/dev/null || true
+  install -Dm644 "$src/assets/loom.desktop" "$data/applications/loom.desktop" || return 1
+  install -Dm755 "$src/assets/loom.svg" "$data/icons/hicolor/scalable/apps/loom.svg" 2>/dev/null || true
+  install -Dm755 "$src/assets/loom-symbolic.svg" "$data/icons/hicolor/scalable/apps/loom-symbolic.svg" 2>/dev/null || true
+  command -v update-desktop-database >/dev/null && update-desktop-database -q "$data/applications" 2>/dev/null || true
+}
+drop_loom() {
+  local data="${XDG_DATA_HOME:-$HOME/.local/share}"
+  rm -f -- "$BIN/loom" "$BIN/loom-gui" "$data/applications/loom.desktop" \
+    "$data/icons/hicolor/scalable/apps/loom.svg" "$data/icons/hicolor/scalable/apps/loom-symbolic.svg"
+  command -v update-desktop-database >/dev/null && update-desktop-database -q "$data/applications" 2>/dev/null || true
+}
 # an app that is no longer chosen: its binary, .desktop and the defaults pointing at it
 drop_app() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}"

@@ -67,7 +67,9 @@ pub(crate) fn chip_w(ui: &mut Ui, m: &str) -> i32 {
     if m == "sep" {
         16 + 12 + 20
     } else {
-        16 + ui.w(PX, mod_name(m)) + 4 + 20
+        let name = mod_name(m);
+        let width = if m == "layout" { ui.f.width(PX, name) } else { ui.w(PX, name) };
+        16 + width + 4 + 20
     }
 }
 
@@ -102,7 +104,13 @@ pub(crate) fn chip(ui: &mut Ui, r: R, m: &str, lifted: bool) {
     if m == "sep" {
         ui.cv.sep(r.x + 20, r.cy(), t.text_dim);
     } else {
-        ui.text_in(PX, R::new(r.x + 16, r.y, r.w - 36, r.h), mod_name(m), t.text);
+        let name = mod_name(m);
+        let label = R::new(r.x + 16, r.y, r.w - 36, r.h);
+        if m == "layout" {
+            ui.cv.text_in(ui.f, PX, label, name, t.text);
+        } else {
+            ui.text_in(PX, label, name, t.text);
+        }
     }
 }
 
@@ -231,22 +239,25 @@ fn tab_bar_look(ui: &mut Ui, st: &State, b: R, tw: i32) {
     let height_label = crate::tf!("высота бара", "altura de la barra", "altura da barra");
     opt_btn(ui, R::new(rx, y + 4, rw, 26), "край экрана", edge, Act::SCycle("bar_pos"));
     ui.toggle(R::new(rx, y + 38, rw, 40), "плавает", &float_hint, s.bar_float, Act::SBool("bar_float"));
-    ui.toggle(R::new(rx, y + 82, rw, 40), &border_label, &border_hint, s.bar_border, Act::SBool("bar_border"));
+    ui.toggle(R::new(rx, y + 82, rw, 40), &crate::tf!("pila", "pila", "pila"), &crate::tf!("плашки слева/центр/справа", "left/center/right plates", "placas esquerda/centro/direita"), s.bar_pila, Act::SBool("bar_pila"));
+    ui.toggle(R::new(rx, y + 126, rw, 40), &border_label, &border_hint, s.bar_border, Act::SBool("bar_border"));
     let len = if crate::bar::vert(s) { "высота, %" } else { "ширина, %" };
-    num_btn(ui, R::new(rx, y + 126, rw, 26), len, s.num("bar_width_pc"), "bar_width_pc");
-    num_btn(ui, R::new(rx, y + 158, rw, 26), "отступ от краёв", s.num("bar_margin"), "bar_margin");
-    num_btn(ui, R::new(rx, y + 190, rw, 26), &height_label, s.num("bar_height"), "bar_height");
+    num_btn(ui, R::new(rx, y + 170, rw, 26), len, s.num("bar_width_pc"), "bar_width_pc");
+    num_btn(ui, R::new(rx, y + 202, rw, 26), "отступ от краёв", s.num("bar_margin"), "bar_margin");
+    num_btn(ui, R::new(rx, y + 234, rw, 26), &height_label, s.num("bar_height"), "bar_height");
     let align = if s.bar_center_align != "after-left" { "по центру" } else if crate::bar::vert(s) { "под верхними" } else { "за левыми" };
-    opt_btn(ui, R::new(rx, y + 222, rw, 26), "модули середины", align, Act::SCycle("bar_center_align"));
-    let shape = if crate::bar::strip(s) {
-        if crate::bar::vert(s) { "столбец во всю высоту" } else { "полоса во всю ширину" }
+    opt_btn(ui, R::new(rx, y + 266, rw, 26), "модули середины", align, Act::SCycle("bar_center_align"));
+    let shape: String = if s.bar_pila {
+        crate::tf!("отдельные плашки pila", "separate pila plates", "placas separadas pila").to_string()
+    } else if crate::bar::strip(s) {
+        if crate::bar::vert(s) { "столбец во всю высоту" } else { "полоса во всю ширину" }.to_string()
     } else if s.bar_float {
-        "плашка с отступом"
+        "плашка с отступом".to_string()
     } else {
-        "плашка у края"
+        "плашка у края".to_string()
     };
-    ui.text_in(PX, R::new(rx + 4, y + 254, rw - 4, 20), shape, t.text_faint);
-    let mut bot = y + 278;
+    ui.text_in(PX, R::new(rx + 4, y + 298, rw - 4, 20), &shape, t.text_faint);
+    let mut bot = y + 322;
     let common_size = crate::tf!("одинаковый процент на каждом мониторе", "same percentage on each monitor", "mesma porcentagem em cada monitor");
     bot += ui.wrap(PX, R::new(rx + 4, bot, rw - 4, 38), &common_size, t.text_faint, 2);
     if crate::bar::vert(s) {
@@ -297,10 +308,6 @@ fn tab_bar_look(ui: &mut Ui, st: &State, b: R, tw: i32) {
     // #11: la bandeja usa una flecha y la temperatura, una columna.
     opt_btn(ui, cell(&mut y), "трей", if s.tray_mode == "arrow" { "стрелкой" } else { "значки" }, Act::SCycle("tray_mode"));
     opt_btn(ui, cell(&mut y), "температура", if s.temp_style == "compact" { "коротко" } else { "как цп" }, Act::SCycle("temp_style"));
-    // #13: visualización del ecualizador y contenido de la ventana emergente de música.
-    let eq = if s.media_viz == "off" { "выкл" } else { crate::widgets::name_of(crate::widgets::STYLES, &s.media_viz) };
-    opt_btn(ui, cell(&mut y), "эквалайзер", eq, Act::SCycle("media_viz"));
-    opt_btn(ui, cell(&mut y), "всплывашка музыки", crate::widgets::name_of(crate::config::MEDIA_VIEWS, &s.media_view), Act::SCycle("media_view"));
     let menu_icon = match s.menu_icon.as_str() {
         "distro" => "дистрибутив",
         "aspire" => "aspire",
@@ -310,7 +317,6 @@ fn tab_bar_look(ui: &mut Ui, st: &State, b: R, tw: i32) {
     if i % 2 == 1 {
         y += 32;
     }
-    y += 6;
     // Los interruptores son más compactos y se distribuyen en tres columnas.
     let toggles: [(&str, bool, &'static str); 8] = [
         ("часы с секундами", s.clock_seconds, "clock_seconds"),
@@ -397,6 +403,39 @@ impl App {
         }
         self.dirty(&SKind::Modal);
     }
+}
+
+pub fn tab_music(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let mut y = title(ui, b.x, b.y, b.w, "музыка — эквалайзер, обложки и мини-плеер");
+    let hw = (b.w - 12) / 2;
+    let eq = if s.media_viz == "off" { "выкл" } else { crate::widgets::name_of(crate::widgets::VIZ_STYLES, &s.media_viz) };
+    opt_btn(ui, R::new(b.x, y, hw, 26), "эквалайзер", eq, Act::SCycle("media_viz"));
+    opt_btn(ui, R::new(b.x + hw + 12, y, hw, 26), "всплывашка музыки", crate::widgets::name_of(crate::config::MEDIA_VIEWS, &s.media_view), Act::SCycle("media_view"));
+    y += 34;
+    opt_btn(ui, R::new(b.x, y, hw, 26), "цвет эквалайзера", crate::widgets::name_of(crate::widgets::VIZ_COLORS, &s.media_viz_color), Act::SCycle("media_viz_color"));
+    opt_btn(ui, R::new(b.x + hw + 12, y, hw, 26), "обложка", crate::widgets::name_of(crate::widgets::MEDIA_COVERS, &s.media_cover), Act::SCycle("media_cover"));
+    y += 34;
+    opt_btn(ui, R::new(b.x, y, hw, 26), "размер клетки", &format!("{} px", s.media_viz_cell), Act::SCycle("media_viz_cell"));
+    ui.text_in(PX, R::new(b.x + hw + 12, y, hw, 26), "widgets: media · poster · strip · viz · scene", ui.t.text_faint);
+    y += 38;
+    ui.slider(R::new(b.x, y, hw, 40), "чувствительность", (s.media_viz_sensitivity - 0.2) / 2.8, &format!("{:.1}×", s.media_viz_sensitivity), 20, Act::SSlider("media_viz_sensitivity", 0.2, 3.0, 20));
+    ui.slider(R::new(b.x + hw + 12, y, hw, 40), "сглаживание", s.media_viz_smooth / 0.95, &format!("{:.2}", s.media_viz_smooth), 20, Act::SSlider("media_viz_smooth", 0.0, 0.95, 19));
+    y += 48;
+    ui.toggle(R::new(b.x, y, b.w, 26), "пики", "удерживать маркеры пиков над полосами", s.media_viz_peaks, Act::SBool("media_viz_peaks"));
+    y += 34;
+    ui.toggle(R::new(b.x, y, hw, 26), "отражение", "зеркальная дорожка под полосами", s.media_viz_reflect, Act::SBool("media_viz_reflect"));
+    ui.toggle(R::new(b.x + hw + 12, y, hw, 26), "искры", "короткие вспышки в такт спектру", s.media_viz_sparks, Act::SBool("media_viz_sparks"));
+    y += 34;
+    ui.toggle(R::new(b.x, y, hw, 26), "temporizador rápido", "10m tea… desde el lanzador", s.media_timer, Act::SBool("media_timer"));
+    ui.toggle(R::new(b.x + hw + 12, y, hw, 26), "selector de color", "ecualizador y popups de música", s.media_pick_color, Act::SBool("media_pick_color"));
+    y += 34;
+    let cover_search = match s.media_cover_search.as_str() {
+        "off" => "desactivado",
+        "local" => "carpeta local",
+        _ => "YouTube",
+    };
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "búsqueda de portadas", cover_search, Act::SCycle("media_cover_search"));
 }
 
 #[cfg(test)]

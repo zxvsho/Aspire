@@ -7,7 +7,7 @@ use calloop::channel::Sender;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::OnceLock;
 
@@ -189,8 +189,8 @@ fn refresh(mut a: AudioState, what: u8) -> AudioState {
     }
     let d = a.sinks.iter().find(|s| s.name == a.sink).cloned().unwrap_or_default();
     let m = a.sources.iter().find(|s| s.name == a.source).cloned().unwrap_or_default();
-    // La interfaz maneja 0–100 %, pero el 100 % de PipeWire es ganancia unidad (0 dB), no el
-    // máximo del amplificador: la escala 0–1 del shell se mapea a 0–150 % de PipeWire.
+    // La interfaz maneja 0–100 % gráficamente, pero el 100 % de PipeWire es ganancia unidad (0 dB):
+    // la escala 0–1 del shell se mapea a 0–200 % de PipeWire para bocinas y audífonos.
     (a.volume, a.muted, a.mic, a.mic_muted, a.ready) = ((d.vol / VOLUME_MAX).min(1.0), d.muted, m.vol, m.muted, true);
     a
 }
@@ -238,16 +238,16 @@ fn run_pactl(args: Vec<String>) {
     }
 }
 
-/// Máximo de la escala del shell: 1.0 (la posición del deslizador) = 150 % de PipeWire.
-pub const VOLUME_MAX: f64 = 1.5;
+/// Máximo de la escala del shell: 1.0 (la posición del deslizador 0–100 %) = 200 % de PipeWire.
+pub const VOLUME_MAX: f64 = 2.0;
 
 /// Porcentaje que se muestra: el real de PipeWire, no la posición 0–1 del deslizador.
 pub fn pct(v: f64) -> i32 {
-    (v * 100.0 * VOLUME_MAX).round() as i32
+    (v.clamp(0.0, 1.0) * 100.0 * VOLUME_MAX).round() as i32
 }
 
 pub fn set_volume(v: f64) {
-    run_pactl(vec!["set-sink-volume".into(), "@DEFAULT_SINK@".into(), format!("{}%", (v.clamp(0.0, 1.0) * 100.0 * VOLUME_MAX).round())]);
+    run_pactl(vec!["set-sink-volume".into(), "@DEFAULT_SINK@".into(), format!("{}%", pct(v))]);
 }
 pub fn step_volume(d: i32) {
     // Paso del 5 % real (la rueda, el centro de control y las teclas de Mango mueven lo mismo).
@@ -365,6 +365,8 @@ pub fn spawn(tx: Sender<Msg>) {
 
 // ── Ecualizador ──────────────────────────────────────────────────────────────
 static VIZ_ON: AtomicBool = AtomicBool::new(false);
+static VIZ_SENSITIVITY: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static VIZ_SMOOTH: AtomicU32 = AtomicU32::new(0.6f32.to_bits());
 /// El hilo del ecualizador queda aparcado mientras nadie lo ve, sin despertares cuando no hay música.
 static VIZ_THREAD: OnceLock<std::thread::Thread> = OnceLock::new();
 
@@ -377,9 +379,23 @@ pub fn viz_wanted(on: bool) {
     }
 }
 
+pub fn viz_options(sensitivity: f32, smooth: f32) {
+    let sensitivity = if sensitivity.is_finite() { sensitivity.clamp(0.2, 3.0) } else { 1.0 };
+    let smooth = if smooth.is_finite() { smooth.clamp(0.0, 0.95) } else { 0.6 };
+    VIZ_SENSITIVITY.store(sensitivity.to_bits(), Ordering::Relaxed);
+    VIZ_SMOOTH.store(smooth.to_bits(), Ordering::Relaxed);
+}
+
 pub const BANDS: usize = 24;
 const N: usize = 1024;
 const RATE: f32 = 44100.0;
+
+fn smooth_bands(raw: &[f32], smooth: &mut [f32], sensitivity: f32, release: f32) {
+    for (out, raw) in smooth.iter_mut().zip(raw) {
+        let v = (raw * sensitivity).clamp(0.0, 1.0);
+        *out = if v > *out { v } else { *out * release + v * (1.0 - release) };
+    }
+}
 
 fn fft(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
@@ -468,8 +484,8 @@ fn viz_thread(tx: Sender<Msg>) {
                     for (d, b) in ring[N - CHUNK..].iter_mut().zip(buf.as_chunks::<2>().0) {
                         *d = i16::from_le_bytes(*b) as f32 / 32768.0;
                     }
-                    // Calcula el espectro por fotograma (~30 ms), no por cada bloque, reduciendo el trabajo aproximadamente a un tercio.
-                    if last_send.elapsed().as_millis() < 30 {
+                    // Un fotograma cada 16 ms; los bloques de audio siguen llegando cada ~12 ms.
+                    if last_send.elapsed().as_millis() < 16 {
                         continue;
                     }
                     last_send = std::time::Instant::now();
@@ -489,11 +505,15 @@ fn viz_thread(tx: Sender<Msg>) {
                     }
                     let mx = bands.iter().copied().fold(0.0, f32::max);
                     peak = (peak * 0.987).max(mx).max(1e-3);
-                    for b in 0..BANDS {
-                        let v = (bands[b] / peak).sqrt().min(1.0);
-                        // Respuesta rápida al subir y lenta al bajar, como los medidores analógicos.
-                        smooth[b] = if v > smooth[b] { v } else { smooth[b] * 0.6 + v * 0.4 };
+                    for band in &mut bands {
+                        *band = (*band / peak).sqrt().min(1.0);
                     }
+                    smooth_bands(
+                        &bands,
+                        &mut smooth,
+                        f32::from_bits(VIZ_SENSITIVITY.load(Ordering::Relaxed)),
+                        f32::from_bits(VIZ_SMOOTH.load(Ordering::Relaxed)),
+                    );
                     let _ = tx.send(Msg::Viz(smooth.clone()));
                 }
                 let _ = c.kill();
@@ -516,6 +536,23 @@ fn viz_thread(tx: Sender<Msg>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn volume_slider_maps_to_two_hundred_percent_but_displays_actual_gain() {
+        assert_eq!(super::VOLUME_MAX, 2.0);
+        assert_eq!(super::pct(0.0), 0);
+        assert_eq!(super::pct(0.5), 100);
+        assert_eq!(super::pct(1.0), 200);
+        assert_eq!(super::pct(1.5), 200);
+    }
+
+    #[test]
+    fn visualizer_sensitivity_and_smoothing_are_configurable() {
+        let mut bands = [0.0];
+        super::smooth_bands(&[0.3], &mut bands, 2.0, 0.6);
+        assert!((bands[0] - 0.6).abs() < 0.001);
+        super::smooth_bands(&[0.0], &mut bands, 2.0, 0.6);
+        assert!((bands[0] - 0.36).abs() < 0.001);
+    }
     /// Sin auriculares conectados no hay opción para elegir; conectados, aparecen ambos puertos y el seleccionado siempre permanece visible.
     #[test]
     fn ports_you_can_pick() {

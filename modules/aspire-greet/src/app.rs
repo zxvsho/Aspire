@@ -86,6 +86,7 @@ pub struct App {
     enter_serial: u32,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    keyboard_serial: u32,
     mods: Modifiers,
     surfs: Vec<Out>,
     next_id: u32,
@@ -157,6 +158,7 @@ pub fn run(g: G, fonts: Fonts, t0: Instant) -> i32 {
         cursor_dev: None,
         cursor_now: None,
         enter_serial: 0,
+        keyboard_serial: 0,
         pointer: None,
         keyboard: None,
         mods: Modifiers::default(),
@@ -216,6 +218,21 @@ impl App {
         self.kb_on.filter(|k| self.surfs.iter().any(|s| s.id == *k)).or_else(|| self.surfs.first().map(|s| s.id))
     }
 
+    fn next_monitor(&mut self) {
+        if self.surfs.len() <= 1 {
+            return;
+        }
+        let cur = self.main_id();
+        let next = self
+            .surfs
+            .iter()
+            .position(|s| Some(s.id) == cur)
+            .map(|i| self.surfs[(i + 1) % self.surfs.len()].id)
+            .unwrap_or(self.surfs[0].id);
+        self.kb_on = Some(next);
+        self.dirty_all();
+    }
+
     fn dirty_all(&mut self) {
         for s in self.surfs.iter_mut() {
             s.dirty = true;
@@ -244,6 +261,7 @@ impl App {
         layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         layer.commit();
         self.surfs.push(Out { id, layer, wl: o, w: 0, h: 0, scale: 1.0, frac, vp, pool: None, zones: vec![], configured: false, dirty: true, frame_pending: false, frame_at: None, anim: false });
+        self.g.multi_mon = self.surfs.len() > 1;
     }
 
     fn tick(&mut self) {
@@ -265,6 +283,7 @@ impl App {
         }
         if idle > IDLE_WIPE && !self.g.field.text.is_empty() && matches!(self.g.phase, Phase::Pass | Phase::Name | Phase::Prompt { hidden: true }) {
             self.g.field.wipe();
+            self.g.show_pass = false;
             self.dirty_main();
         }
         let off = self.g.opts.off_min;
@@ -448,6 +467,7 @@ impl App {
         let g = &mut self.g;
         let mut text = std::mem::replace(&mut g.field.text, String::with_capacity(1024));
         g.field.wipe();
+        g.show_pass = false;
         g.status.clear();
         g.bad = false;
         match g.phase {
@@ -488,12 +508,20 @@ impl App {
         let g = &mut self.g;
         let busy = matches!(g.phase, Phase::Busy | Phase::Done);
         match a {
+            Act::TogglePass if matches!(g.phase, Phase::Pass | Phase::Prompt { hidden: true }) => {
+                g.show_pass = !g.show_pass;
+            }
+            Act::NextMonitor => {
+                self.next_monitor();
+                return;
+            }
             // по кругу: пользователи, потом «другой» (имя вводят)
             Act::UserPrev | Act::UserNext if !busy && g.can_pick() && matches!(g.phase, Phase::Pass | Phase::Name) => {
                 let n = g.users.len() + 1;
                 g.user = if (a == Act::UserPrev) != back { (g.user + n - 1) % n } else { (g.user + 1) % n };
                 g.typed.clear();
                 g.field.wipe();
+                g.show_pass = false;
                 g.fails = 0;
                 g.status.clear();
                 g.phase = g.first_phase();
@@ -548,6 +576,10 @@ impl App {
         let ctrl = self.mods.ctrl;
         match e.keysym {
             Keysym::Return | Keysym::KP_Enter => self.submit(),
+            Keysym::Tab if self.surfs.len() > 1 => {
+                self.next_monitor();
+                return;
+            }
             Keysym::Escape => {
                 if matches!(g.phase, Phase::Prompt { .. }) {
                     let _ = self.ask.send(Ask::Cancel);
@@ -610,10 +642,6 @@ impl App {
                 self.enter_serial = serial;
                 self.cursor_now = None;
                 self.ptr = Some((id, x, y));
-                if self.kb_on != Some(id) {
-                    self.kb_on = Some(id);
-                    self.dirty_all();
-                }
                 self.set_cursor(Shape::Default);
             }
             PointerEventKind::Leave { .. } => {
@@ -697,6 +725,7 @@ impl OutputHandler for App {
             }
             s.wl != o
         });
+        self.g.multi_mon = self.surfs.len() > 1;
         self.dirty_all();
     }
 }
@@ -756,18 +785,23 @@ impl SeatHandler for App {
 }
 
 impl KeyboardHandler for App {
-    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, s: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, s: &wl_surface::WlSurface, serial: u32, _: &[u32], _: &[Keysym]) {
         if let Some(id) = self.surf_id(s) {
             self.kb_on = Some(id);
+            self.keyboard_serial = serial;
             self.dirty_all();
         }
     }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {}
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
-        self.key(&e);
+        if self.kb_on.is_some() {
+            self.key(&e);
+        }
     }
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
-        self.key(&e);
+        if self.kb_on.is_some() {
+            self.key(&e);
+        }
     }
     fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
     fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, m: Modifiers, _: RawModifiers, layout: u32) {

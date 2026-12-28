@@ -27,6 +27,8 @@ pub struct Look {
     pub icon_pixel: bool,
     /// Colorea los iconos pixelados con los tonos de la paleta en vez de sus colores originales.
     pub icon_tint: bool,
+    /// Ajustes visuales compartidos para iconos pixelados.
+    pub icon_style: crate::icons::PixelStyle,
     /// Fuentes de la shell, el gestor de archivos y el visor ("" usa la fuente de la shell).
     pub font_shell: String,
     pub font_files: String,
@@ -45,7 +47,11 @@ fn mtime(p: &std::path::Path) -> Option<SystemTime> {
 }
 
 fn stamp(app: &str) -> [Option<SystemTime>; 3] {
-    [mtime(&crate::paths::style_file()), mtime(&crate::paths::style_app_file(app)), mtime(&crate::paths::shell_settings())]
+    [
+        mtime(&crate::paths::style_file()),
+        mtime(&crate::paths::style_app_file(app)),
+        mtime(&crate::paths::shell_settings()),
+    ]
 }
 
 fn read_json(p: &std::path::Path) -> Option<Value> {
@@ -56,9 +62,13 @@ fn read_json(p: &std::path::Path) -> Option<Value> {
 fn system_light() -> bool {
     let cfg = crate::paths::config_dir();
     for v in ["gtk-4.0", "gtk-3.0"] {
-        let Ok(t) = std::fs::read_to_string(cfg.join(v).join("settings.ini")) else { continue };
+        let Ok(t) = std::fs::read_to_string(cfg.join(v).join("settings.ini")) else {
+            continue;
+        };
         for l in t.lines() {
-            let Some((k, val)) = l.split_once('=') else { continue };
+            let Some((k, val)) = l.split_once('=') else {
+                continue;
+            };
             let val = val.trim().to_lowercase();
             match k.trim() {
                 "gtk-application-prefer-dark-theme" => return val == "0" || val == "false",
@@ -67,7 +77,10 @@ fn system_light() -> bool {
             }
         }
     }
-    let out = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).stderr(std::process::Stdio::null()).output();
+    let out = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .stderr(std::process::Stdio::null())
+        .output();
     out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("prefer-light"))
 }
 
@@ -109,14 +122,27 @@ impl Look {
     /// Crea la apariencia desde JSON: style.json, los ajustes de la shell (sin clave preset significa aspecto Aspire) o una copia
     /// que la shell prepara para la pantalla de inicio de sesión.
     pub fn from_json(v: &Value, light: Option<bool>) -> Look {
-        let f = |k: &str, d: f32| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32).unwrap_or(d);
+        let f = |k: &str, d: f32| {
+            v.get(k)
+                .and_then(|x| x.as_f64())
+                .map(|x| x as f32)
+                .unwrap_or(d)
+        };
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
         let b = |k: &str, d: bool| v.get(k).and_then(|x| x.as_bool()).unwrap_or(d);
         let plain = s("preset") == "plain";
         let base = if plain { Style::PLAIN } else { Style::PIXEL };
         let corners = Corners::from_id(&s("corners")).unwrap_or(base.corners);
         // «redondeadas» sin radio explícito: el píxel base tiene radio 0 y no redondearía nada
-        let radius = v.get("radius").and_then(|x| x.as_i64()).map(|x| x.clamp(0, 64) as u8).unwrap_or(if corners == Corners::Round && base.radius == 0 { Style::PLAIN.radius } else { base.radius });
+        let radius = v
+            .get("radius")
+            .and_then(|x| x.as_i64())
+            .map(|x| x.clamp(0, 64) as u8)
+            .unwrap_or(if corners == Corners::Round && base.radius == 0 {
+                Style::PLAIN.radius
+            } else {
+                base.radius
+            });
         let style = Style {
             corners,
             radius,
@@ -127,23 +153,43 @@ impl Look {
         };
         style::set(style);
         let reveal = s("reveal");
-        let reveal = if reveal.is_empty() && plain { "fade" } else { &reveal };
-        crate::gfx::set_reveal(crate::gfx::Reveal::from_id(reveal), v.get("revealGrain").and_then(|x| x.as_i64()).unwrap_or(1) as i32);
+        let reveal = if reveal.is_empty() && plain {
+            "fade"
+        } else {
+            &reveal
+        };
+        crate::gfx::set_reveal(
+            crate::gfx::Reveal::from_id(reveal),
+            v.get("revealGrain").and_then(|x| x.as_i64()).unwrap_or(1) as i32,
+        );
         let palette = s("palette");
-        let accent = parse_hex(&s("accent")).unwrap_or_else(|| match PRESETS.iter().find(|p| p.id == palette) {
-            Some(p) => p.accent,
-            None if plain => PLAIN_ACCENT,
-            None => PRESETS[0].accent,
+        let accent = parse_hex(&s("accent")).unwrap_or_else(|| {
+            match PRESETS.iter().find(|p| p.id == palette) {
+                Some(p) => p.accent,
+                None if plain => PLAIN_ACCENT,
+                None => PRESETS[0].accent,
+            }
         });
-        let is_light = light.or_else(|| v.get("light").and_then(|x| x.as_bool())).unwrap_or_else(|| plain && system_light());
-        let mut theme = Theme::new(accent, f("tint", if plain { 0.6 } else { 1.0 }), f("glass", if plain { 1.0 } else { 0.55 }), f("lift", if plain { 0.25 } else { 0.0 }), f("inner", 1.0), is_light);
+        let is_light = light
+            .or_else(|| v.get("light").and_then(|x| x.as_bool()))
+            .unwrap_or_else(|| plain && system_light());
+        let mut theme = Theme::new(
+            accent,
+            f("tint", if plain { 0.6 } else { 1.0 }),
+            f("glass", if plain { 1.0 } else { 0.55 }),
+            f("lift", if plain { 0.25 } else { 0.0 }),
+            f("inner", 1.0),
+            is_light,
+        );
         if let Some(c) = v.get("colors").and_then(|x| x.as_object()) {
             theme.override_colors(c);
         }
+        theme = theme.apply();
+        let icon_style = crate::icons::PixelStyle::from_json(v, &theme);
         let lite = b("lite", false);
         let font = s("font");
         Look {
-            theme: theme.apply(),
+            theme,
             style,
             lang: s("lang"),
             // El modo ligero de la shell (para equipos lentos o máquinas virtuales) también desactiva las animaciones aquí.
@@ -153,7 +199,12 @@ impl Look {
             blur: b("blur", b("blurShell", !plain)) && !lite,
             icon_pixel: b("iconPixel", !plain),
             icon_tint: b("iconTint", false),
-            font_shell: if font.is_empty() { s("fontShell") } else { font },
+            icon_style,
+            font_shell: if font.is_empty() {
+                s("fontShell")
+            } else {
+                font
+            },
             font_files: s("fontFiles"),
             font_view: s("fontView"),
             wallpaper_cmd: s("wallpaperCmd"),
@@ -206,19 +257,51 @@ pub fn set_wallpaper(p: &std::path::Path, cmd: &str) -> bool {
         if p.is_absolute() {
             p.to_path_buf()
         } else {
-            std::env::current_dir().map(|d| d.join(p)).unwrap_or_else(|_| p.to_path_buf())
+            std::env::current_dir()
+                .map(|d| d.join(p))
+                .unwrap_or_else(|_| p.to_path_buf())
         }
     });
     let path = crate::paths::shell_settings();
-    if let Some(mut v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-        let Some(o) = v.as_object_mut() else { return false };
-        o.insert("wallpaper".into(), Value::String(abs.to_string_lossy().to_string()));
-        return crate::paths::write_atomic(&path, &(serde_json::to_string_pretty(&v).unwrap_or_default() + "\n")).is_ok();
+    if let Some(mut v) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    {
+        let Some(o) = v.as_object_mut() else {
+            return false;
+        };
+        o.insert(
+            "wallpaper".into(),
+            Value::String(abs.to_string_lossy().to_string()),
+        );
+        return crate::paths::write_atomic(
+            &path,
+            &(serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"),
+        )
+        .is_ok();
     }
     let mut args = cmd.split_whitespace();
-    let Some(prog) = args.next() else { return false };
-    let a: Vec<std::ffi::OsString> = args.map(|x| if x == "{}" { abs.clone().into_os_string() } else { x.into() }).collect();
-    let Ok(mut ch) = std::process::Command::new(prog).args(a).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() else { return false };
+    let Some(prog) = args.next() else {
+        return false;
+    };
+    let a: Vec<std::ffi::OsString> = args
+        .map(|x| {
+            if x == "{}" {
+                abs.clone().into_os_string()
+            } else {
+                x.into()
+            }
+        })
+        .collect();
+    let Ok(mut ch) = std::process::Command::new(prog)
+        .args(a)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
     std::thread::spawn(move || {
         let _ = ch.wait();
     });
@@ -244,8 +327,14 @@ mod tests {
         assert_eq!(l.style, Style::PLAIN);
         assert_eq!(l.font("files"), "sans");
         assert!(!l.icon_pixel);
-        let l = Look::from_json(&json!({ "preset": "plain", "corners": "square", "shadow": "none", "radius": 99, "font": "Inter" }), Some(false));
-        assert_eq!((l.style.corners, l.style.shadow, l.style.radius), (Corners::Square, Shadow::Off, 64));
+        let l = Look::from_json(
+            &json!({ "preset": "plain", "corners": "square", "shadow": "none", "radius": 99, "font": "Inter" }),
+            Some(false),
+        );
+        assert_eq!(
+            (l.style.corners, l.style.shadow, l.style.radius),
+            (Corners::Square, Shadow::Off, 64)
+        );
         assert_eq!(l.font("view"), "Inter");
     }
 
@@ -278,7 +367,10 @@ mod tests {
         {
             let mut cv = crate::gfx::Canvas::new(&mut buf, 40, 30);
             cv.style = l.style;
-            cv.pxbox(crate::gfx::R::new(2, 2, 36, 26), &crate::gfx::BoxStyle::new(crate::gfx::C(0xffffffff), crate::gfx::C(0xffffffff)));
+            cv.pxbox(
+                crate::gfx::R::new(2, 2, 36, 26),
+                &crate::gfx::BoxStyle::new(crate::gfx::C(0xffffffff), crate::gfx::C(0xffffffff)),
+            );
         }
         assert_eq!(buf[2 * 40 + 2], 0, "corner must stay unpainted");
         assert_ne!(buf[15 * 40 + 20], 0, "center painted");
@@ -286,8 +378,14 @@ mod tests {
 
     #[test]
     fn own_colours_win_and_merge_key_by_key() {
-        let mut base = json!({ "colors": { "bg": "#101010", "text": "#eeeeee" }, "radius": 4 }).as_object().unwrap().clone();
-        let own = json!({ "colors": { "bg": "#202020" }, "radius": 12 }).as_object().unwrap().clone();
+        let mut base = json!({ "colors": { "bg": "#101010", "text": "#eeeeee" }, "radius": 4 })
+            .as_object()
+            .unwrap()
+            .clone();
+        let own = json!({ "colors": { "bg": "#202020" }, "radius": 12 })
+            .as_object()
+            .unwrap()
+            .clone();
         merge(&mut base, own);
         let l = Look::from_json(&Value::Object(base), Some(false));
         assert_eq!(l.style.radius, 12);

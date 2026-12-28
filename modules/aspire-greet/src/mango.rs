@@ -8,23 +8,23 @@ fn xkb_value(value: &Value, key: &str, allowed: &str, max: usize) -> Option<Stri
 }
 
 pub fn config(look: &Value) -> String {
-    let mut out = String::from("# Aspire Greeter compositor; never loads the user's Mango config.\nanimations=0\nlayer_animations=0\n");
+    let mut out = String::from("# Aspire Greeter compositor; never loads the user's Mango config.\nanimations = 0\nlayer_animations = 0\n");
     if look.get("greetNumlock").and_then(Value::as_bool).unwrap_or(true) {
-        out.push_str("numlock_on=1\n");
+        out.push_str("numlock_on = 1\n");
     }
     if let Some(layout) = xkb_value(look, "kbLayout", ",_-()", 120) {
-        out.push_str(&format!("xkb_rules_layout={layout:?}\n"));
+        out.push_str(&format!("xkb_rules_layout = {layout:?}\n"));
     }
     if let Some(variant) = xkb_value(look, "kbVariant", ",_-", 120) {
-        out.push_str(&format!("xkb_rules_variant={variant:?}\n"));
+        out.push_str(&format!("xkb_rules_variant = {variant:?}\n"));
     }
     if let Some(options) = xkb_value(look, "kbSwitch", ",_:-()", 200) {
-        out.push_str(&format!("xkb_rules_options={options:?}\n"));
+        out.push_str(&format!("xkb_rules_options = {options:?}\n"));
+    }
+    if std::path::Path::new("/usr/share/icons/aspire-cursor/cursors").is_dir() {
+        out.push_str("cursor_theme = \"aspire-cursor\"\ncursor_size = 24\n");
     }
     out.push_str(&monitor_rules(look));
-    if std::path::Path::new("/usr/share/icons/aspire-cursor/cursors").is_dir() {
-        out.push_str("cursor_theme=aspire-cursor\ncursor_size=24\n");
-    }
     out
 }
 
@@ -131,10 +131,10 @@ mod tests {
             "kbVariant": ",",
             "kbSwitch": "grp:alt_shift_toggle"
         }));
-        assert!(config.contains("xkb_rules_layout=\"us,latam\"\n"));
-        assert!(config.contains("xkb_rules_options=\"grp:alt_shift_toggle\"\n"));
-        assert!(config.contains("xkb_rules_variant=\",\"\n"));
-        assert!(config.contains("numlock_on=1\n"));
+        assert!(config.contains("xkb_rules_layout = \"us,latam\"\n"));
+        assert!(config.contains("xkb_rules_options = \"grp:alt_shift_toggle\"\n"));
+        assert!(config.contains("xkb_rules_variant = \",\"\n"));
+        assert!(config.contains("numlock_on = 1\n"));
         assert!(!config.contains("source=") && !config.contains("exec_once"));
     }
 

@@ -76,7 +76,7 @@ pub fn for_items(fm: &mut Fm) -> Vec<MItem> {
         }
         sub.push(MItem::new("другая программа…", "search", "", Cmd::OpenWithOther));
         m.push(MItem::sub("открыть с помощью", "dots", sub));
-        if one && first.exec() {
+        if one && (first.exec() || mime::is_appimage(first.mime, &first.name)) {
             m.push(MItem::new("запустить", "play", "", Cmd::Run));
         }
     }

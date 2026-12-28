@@ -3,7 +3,7 @@ import { FlatButton, PrimaryButton, StateChip, ThumbnailCard, LoomTokens, Galler
 export component WallhavenView inherits Rectangle {
     in property <[string]> items;
     in property <[image]> images;
-    in property <string> query;
+    in-out property <string> query;
     in property <string> error;
     in property <bool> busy;
     in property <bool> opening;
@@ -17,8 +17,9 @@ export component WallhavenView inherits Rectangle {
     in property <bool> anime;
     in property <bool> people;
     private property <int> size-index: 1;
-    out property <length> content-height: max(220px, 202px + grid.height);
+    out property <length> content-height: max(220px, (root.width < 620px ? 280px : 244px) + grid.height);
     callback action(int);
+    callback query-changed(string);
     background: LoomTokens.window-bg;
     VerticalLayout {
         padding: 12px;
@@ -32,6 +33,39 @@ export component WallhavenView inherits Rectangle {
         HorizontalLayout {
             height: 28px;
             spacing: 4px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 28px;
+                background: LoomTokens.panel;
+                border-width: 1px;
+                border-color: LoomTokens.border;
+                Text {
+                    visible: search.text == "" && !search.has-focus;
+                    x: 8px;
+                    height: parent.height;
+                    text: "Search..";
+                    color: LoomTokens.muted;
+                    font-family: LoomTokens.font-family;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                search := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    text <=> root.query;
+                    color: LoomTokens.foreground;
+                    font-family: LoomTokens.font-family;
+                    font-size: 11px;
+                    edited => { root.query-changed(self.text); }
+                    accepted => { root.action(300); }
+                }
+            }
+            PrimaryButton { width: 76px; label: "Buscar"; loading: root.busy; clicked => { root.action(300); } }
+        }
+        if root.width >= 620px: HorizontalLayout {
+            height: 28px;
+            spacing: 4px;
             StateChip { width: 66px; label: "General"; selected: root.general; clicked => { root.action(306); } }
             StateChip { width: 52px; label: "Anime"; selected: root.anime; clicked => { root.action(307); } }
             StateChip { width: 62px; label: "Personas"; selected: root.people; clicked => { root.action(308); } }
@@ -39,7 +73,24 @@ export component WallhavenView inherits Rectangle {
             FlatButton { width: 92px; label: ["Recientes","Relevancia","Toplist","Aleatorio","Vistas","Favoritos"][root.sort]; clicked => { root.action(303); } }
             FlatButton { width: 32px; label: root.ascending ? "↑" : "↓"; clicked => { root.action(304); } }
             FlatButton { width: 108px; label: ["Resolución","1080p+","1440p+","4K+"][root.resolution]; clicked => { root.action(305); } }
-            PrimaryButton { width: 76px; label: "Buscar"; loading: root.busy; clicked => { root.action(300); } }
+        }
+        if root.width < 620px: VerticalLayout {
+            height: 60px;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                StateChip { horizontal-stretch: 1; label: "General"; selected: root.general; clicked => { root.action(306); } }
+                StateChip { horizontal-stretch: 1; label: "Anime"; selected: root.anime; clicked => { root.action(307); } }
+                StateChip { horizontal-stretch: 1; label: "Personas"; selected: root.people; clicked => { root.action(308); } }
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                FlatButton { horizontal-stretch: 1; label: ["Recientes","Relevancia","Toplist","Aleatorio","Vistas","Favoritos"][root.sort]; clicked => { root.action(303); } }
+                FlatButton { width: 32px; label: root.ascending ? "↑" : "↓"; clicked => { root.action(304); } }
+                FlatButton { horizontal-stretch: 1; label: ["Resolución","1080p+","1440p+","4K+"][root.resolution]; clicked => { root.action(305); } }
+            }
         }
         HorizontalLayout {
             height: 28px;

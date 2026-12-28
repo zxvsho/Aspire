@@ -1,6 +1,5 @@
 //! Resumen del estado de Loom para `loom status`.
 
-use crate::apply::{self, Overrides};
 use crate::lookup;
 use crate::store::{Config, Store};
 use crate::tinty::Tinty;
@@ -23,7 +22,6 @@ pub struct Status {
     pub favorites: usize,
     pub history: usize,
     pub config: Config,
-    pub overrides: Overrides,
     pub warnings: Vec<String>,
 }
 
@@ -68,14 +66,6 @@ pub fn collect(store: &Store, tinty: &Tinty) -> Status {
     if let Some(warning) = loaded.warning {
         warnings.push(warning);
     }
-    let overrides = match apply::color_overrides() {
-        Ok(overrides) => overrides,
-        Err(error) => {
-            warnings.push(format!("overrides: {error}"));
-            Overrides::default()
-        }
-    };
-
     Status {
         current,
         tinty_available,
@@ -85,7 +75,6 @@ pub fn collect(store: &Store, tinty: &Tinty) -> Status {
         favorites: favorites.schemes.len() + favorites.wallpapers.len(),
         history: store.history().len(),
         config: loaded.config,
-        overrides,
         warnings,
     }
 }

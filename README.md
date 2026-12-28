@@ -11,7 +11,7 @@ A pixel-art desktop shell for Wayland, built for MangoWM.
 </div>
 
 
-> **Version 1.2.0:** the release ships signed, ready-to-use binaries — the installer and the updater download them from GitHub Releases and verify the signature instead of compiling.
+> **Version 2.0.0:** the release ships signed, ready-to-use binaries — the installer and the updater download them from GitHub Releases and verify the signature instead of compiling.
 
 ### ▚ What it is
 
@@ -19,9 +19,12 @@ Aspire Shell is an independent project built by adapting the existing Yami Shell
 
 - **MangoWM only.** The shell talks to Mango through its `mmsg` IPC and maps monitors, tags, windows and actions into its Wayland widgets.
 - **One native binary.** No Electron, no WebView, no JavaScript runtime: everything is drawn by Aspire's own pixel graphics library (`aspire-px`) into shared-memory Wayland buffers.
-- **One coherent palette.** The shell and selected apps share colours through supported integrations; htop and Yazi use the terminal's own ANSI palette, while Fastfetch keeps your config and runs through `aspire-fastfetch` with `sea.gif`.
+- **One coherent palette.** The shell and selected apps share colours through supported integrations; htop and Yazi use the terminal's own ANSI palette.
+- **A bar in three plates.** `pila` separates left, centre and right module groups without requiring a floating bar.
 - **Bundled YAML schemes.** Base16/Base24 themes are installed with the shell and can be imported from Settings → Color → Themes; importing a scheme does not change the wallpaper.
-- **iwd networking.** Wi-Fi controls use iwd; NetworkManager is not the Wi-Fi backend.
+- **Two Wi-Fi backends.** Aspire detects iwd or NetworkManager, keeps a Wi-Fi switch available while the radio is off, and can scan and connect from Settings. The installer recommends iwd and also offers NetworkManager.
+- **AppImages and archives.** The launcher and Aspire Files can run AppImages and extract archives into a new folder.
+- **Palette-aware prompts.** Oh My Posh and Cava follow the active Aspire palette, including a deeper Cava gradient and restrained wallpaper highlights.
 
 ### ▚ Built for MangoWM
 

@@ -10,6 +10,10 @@ use crate::ui::{Act, Ui};
 /// `app-id` predeterminados para juegos (Steam/Proton, gamescope).
 pub(crate) const GAME_IDS: &[&str] = &["^steam_app_", "^gamescope$"];
 
+fn should_restore_profile(enabled: bool, game: bool, active: &str, has_previous: bool) -> bool {
+    (!enabled || !game) && has_previous && active == "performance"
+}
+
 /// `app-id` personalizados de los ajustes, separados por comas o espacios; `osu!` es exacto y `minecraft*` indica un prefijo.
 fn user_ids(s: &str) -> Vec<String> {
     s.split([',', ' ']).map(|x| x.trim()).filter(|x| !x.is_empty()).map(String::from).collect()
@@ -50,6 +54,8 @@ pub struct GameMode {
     pub fullscreen: bool,
     /// Perfil de energía anterior al juego, para restaurarlo después.
     pub prof_before: Option<String>,
+    /// Si ya se tomó una decisión automática de perfil para el juego enfocado.
+    pub profile_attempted: bool,
     /// Juego enfocado registrado en GameMode (`gameboost.rs`).
     pub boost: crate::gameboost::Boost,
 }
@@ -73,27 +79,47 @@ impl App {
             // Al salir de pantalla completa, dibuja lo que se haya acumulado mientras estaba activa.
             self.flush();
         }
-        let gm = &mut self.st.game;
-        if game == gm.game {
-            return;
+        let changed = self.st.game.game != game;
+        self.st.game.game = game;
+        if changed && game {
+            self.st.game.profile_attempted = false;
         }
-        gm.game = game;
-        if !self.st.set.game_profile || !self.st.prof.present {
-            return;
-        }
-        if game {
-            if self.st.prof.active != "performance" && self.st.prof.list.iter().any(|p| p == "performance") {
+        if game && self.st.set.game_profile && self.st.prof.present && !self.st.game.profile_attempted && self.st.prof.list.iter().any(|p| p == "performance") {
+            self.st.game.profile_attempted = true;
+            if self.st.prof.active != "performance" {
                 self.st.game.prof_before = Some(self.st.prof.active.clone());
                 self.prof_set("performance".into());
             }
-        } else if let Some(p) = self.st.game.prof_before.take() {
-            self.prof_set(p);
+        }
+        if !self.st.set.game_profile || !game {
+            self.st.game.profile_attempted = false;
+        }
+        if (!self.st.set.game_profile || !game) && self.st.game.prof_before.is_some() {
+            let previous = self.st.game.prof_before.take().unwrap_or_default();
+            // No pisar un perfil elegido manualmente mientras se juega.
+            if should_restore_profile(self.st.set.game_profile, game, &self.st.prof.active, true) {
+                self.prof_set(previous);
+            }
         }
     }
 
     /// Indica si las notificaciones deben ir solo al historial: «No molestar» o un juego a pantalla completa.
     pub fn quiet(&self) -> bool {
         self.st.set.dnd || (self.st.set.game_dnd && (self.st.game.game || self.st.game.fullscreen))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_restore_profile;
+
+    #[test]
+    fn game_profile_restores_only_if_automatic_performance_is_still_active() {
+        assert!(should_restore_profile(false, true, "performance", true));
+        assert!(should_restore_profile(true, false, "performance", true));
+        assert!(!should_restore_profile(false, true, "balanced", true));
+        assert!(!should_restore_profile(true, true, "performance", true));
+        assert!(!should_restore_profile(false, true, "performance", false));
     }
 }
 

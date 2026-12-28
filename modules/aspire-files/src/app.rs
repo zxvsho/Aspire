@@ -178,7 +178,7 @@ pub fn run(fm_init: impl FnOnce(Option<calloop::channel::Sender<Msg>>) -> Fm) ->
     let fx_mgr: Option<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
     let (w, h) = if pick { (980, 620) } else { (fm.cfg.width.max(480), fm.cfg.height.max(320)) };
     let mut icons = Icons::new(&fm.look.icon_theme);
-    icons.set_style(fm.look.theme.icon_ramp(), fm.look.icon_pixel, fm.look.icon_tint);
+    icons.set_style(fm.look.icon_style, fm.look.icon_pixel);
     crate::picons::reset_system(&fm.look.icon_theme);
     let hidpi = {
         let fm: Option<frac_mgr::WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
@@ -313,7 +313,7 @@ impl App {
                 self.icons = Icons::new(&self.fm.look.icon_theme);
             }
             crate::picons::reset_system(&self.fm.look.icon_theme);
-            self.icons.set_style(self.fm.look.theme.icon_ramp(), self.fm.look.icon_pixel, self.fm.look.icon_tint);
+            self.icons.set_style(self.fm.look.icon_style, self.fm.look.icon_pixel);
             self.dirty = true;
         }
         // мигание курсора в полях

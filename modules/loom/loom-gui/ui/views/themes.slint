@@ -3,6 +3,7 @@ import { FlatButton, SchemeCardData, SectionHeader, ThemeCard, LoomTokens, Galle
 export component ThemesView inherits Rectangle {
     in property <[SchemeCardData]> cards;
     in property <bool> loading: false;
+    in property <bool> saving: false;
     in property <bool> favorite-pending;
     in property <string> query: "";
     in property <int> filter: 0;
@@ -13,7 +14,7 @@ export component ThemesView inherits Rectangle {
     callback action(int);
     callback select-scheme(int);
     callback favorite(int);
-    out property <length> content-height: 240px + ceil(root.cards.length / 2.0) * 76px;
+    out property <length> content-height: 276px + ceil(root.cards.length / 2.0) * 76px;
     background: LoomTokens.window-bg;
     VerticalLayout {
         padding: 12px;
@@ -23,12 +24,11 @@ export component ThemesView inherits Rectangle {
             Text { text: "TEMAS"; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 13px; font-weight: 600; }
             Rectangle { horizontal-stretch: 1; }
             FlatButton { width: 92px; label: "Actualizar"; enabled: !root.loading; clicked => { root.action(800); } }
-            FlatButton { width: 110px; label: "Importar YAML"; enabled: !root.loading; clicked => { root.action(505); } }
         }
         HorizontalLayout {
             height: 30px;
             spacing: 4px;
-            for name[index] in ["Todos", "Tinty", "Mis temas"]: FlatButton {
+            for name[index] in ["Todos", "Locales", "Mis temas"]: FlatButton {
                 width: 82px; label: name; active: root.source == index; clicked => { root.action(506+index); }
             }
             Rectangle { horizontal-stretch: 1; }
@@ -68,6 +68,13 @@ export component ThemesView inherits Rectangle {
                         clicked => { root.select-scheme(parent.index); }
                     }
                     FlatButton {
+                        visible: root.cards[parent.index].deletable;
+                        width: self.visible ? 28px : 0px;
+                        label: "×";
+                        enabled: !root.loading && !root.saving;
+                        clicked => { root.action(510 + parent.index); }
+                    }
+                    FlatButton {
                         width: 32px;
                         label: root.cards[parent.index].favorite ? "★" : "☆";
                         enabled: !root.favorite-pending;
@@ -85,5 +92,10 @@ export component ThemesView inherits Rectangle {
         }
         Rectangle { vertical-stretch: 1; }
         Text { text: "Selecciona un esquema para editar una copia."; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 10px; }
+        HorizontalLayout {
+            height: 30px;
+            Rectangle { horizontal-stretch: 1; }
+            FlatButton { width: 110px; label: "Importar YAML"; enabled: !root.loading; clicked => { root.action(505); } }
+        }
     }
 }

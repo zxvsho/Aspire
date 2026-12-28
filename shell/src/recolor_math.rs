@@ -189,6 +189,28 @@ pub fn derive(accent: &str, tint: f64, light: bool) -> P {
         ("textFaint", mix("#5c5252", accent, 0.1)),
         ("onAccent", if lig > 0.6 { "#0b0909" } else { "#ffffff" }.to_string()),
         ("textHi", "#ffffff".to_string()),
+        ("red", hue_of(accent, 0.0)),
+        ("green", hue_of(accent, 120.0)),
+        ("yellow", hue_of(accent, 45.0)),
+        ("blue", hue_of(accent, 210.0)),
+        ("magenta", hue_of(accent, 285.0)),
+        ("cyan", hue_of(accent, 185.0)),
+        ("ansi0", bg.clone()),
+        ("ansi1", hue_of(accent, 0.0)),
+        ("ansi2", hue_of(accent, 120.0)),
+        ("ansi3", hue_of(accent, 45.0)),
+        ("ansi4", hue_of(accent, 210.0)),
+        ("ansi5", hue_of(accent, 285.0)),
+        ("ansi6", hue_of(accent, 185.0)),
+        ("ansi7", mix("#ebe5e4", accent, 0.05)),
+        ("ansi8", mix("#5c5252", accent, 0.1)),
+        ("ansi9", at_least_v(&mix(&hue_of(accent, 0.0), "#ffffff", 0.22), 0.72)),
+        ("ansi10", at_least_v(&mix(&hue_of(accent, 120.0), "#ffffff", 0.22), 0.72)),
+        ("ansi11", at_least_v(&mix(&hue_of(accent, 45.0), "#ffffff", 0.22), 0.72)),
+        ("ansi12", at_least_v(&mix(&hue_of(accent, 210.0), "#ffffff", 0.22), 0.72)),
+        ("ansi13", at_least_v(&mix(&hue_of(accent, 285.0), "#ffffff", 0.22), 0.72)),
+        ("ansi14", at_least_v(&mix(&hue_of(accent, 185.0), "#ffffff", 0.22), 0.72)),
+        ("ansi15", mix("#ebe5e4", accent, 0.05)),
         ("ok", "#78c878".to_string()),
         ("warn", "#ffaa28".to_string()),
         ("mode", "dark".to_string()),
@@ -227,6 +249,28 @@ fn derive_light(accent: &str, tint: f64) -> P {
         ("textFaint", mix("#958c89", &a, 0.08)),
         ("onAccent", if lig(&a) > 0.6 { "#0b0909" } else { "#ffffff" }.to_string()),
         ("textHi", "#000000".to_string()),
+        ("red", hue_of(&a, 0.0)),
+        ("green", hue_of(&a, 120.0)),
+        ("yellow", hue_of(&a, 45.0)),
+        ("blue", hue_of(&a, 210.0)),
+        ("magenta", hue_of(&a, 285.0)),
+        ("cyan", hue_of(&a, 185.0)),
+        ("ansi0", bg.clone()),
+        ("ansi1", hue_of(&a, 0.0)),
+        ("ansi2", hue_of(&a, 120.0)),
+        ("ansi3", hue_of(&a, 45.0)),
+        ("ansi4", hue_of(&a, 210.0)),
+        ("ansi5", hue_of(&a, 285.0)),
+        ("ansi6", hue_of(&a, 185.0)),
+        ("ansi7", mix("#1c1717", &a, 0.06)),
+        ("ansi8", mix("#958c89", &a, 0.08)),
+        ("ansi9", at_least_v(&mix(&hue_of(&a, 0.0), "#000000", 0.22), 0.55)),
+        ("ansi10", at_least_v(&mix(&hue_of(&a, 120.0), "#000000", 0.22), 0.55)),
+        ("ansi11", at_least_v(&mix(&hue_of(&a, 45.0), "#000000", 0.22), 0.55)),
+        ("ansi12", at_least_v(&mix(&hue_of(&a, 210.0), "#000000", 0.22), 0.55)),
+        ("ansi13", at_least_v(&mix(&hue_of(&a, 285.0), "#000000", 0.22), 0.55)),
+        ("ansi14", at_least_v(&mix(&hue_of(&a, 185.0), "#000000", 0.22), 0.55)),
+        ("ansi15", mix("#1c1717", &a, 0.06)),
         ("ok", "#2e8b3a".to_string()),
         ("warn", "#b86a00".to_string()),
         ("mode", "light".to_string()),
@@ -243,8 +287,8 @@ const BAYER: [f64; 16] = [0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15
 pub fn wallpaper_img(p: &P, w: u32, h: u32) -> RgbImage {
     let (bg, ac, dot) = (rgb(p.g("bg")), rgb(p.g("accent")), rgb(p.g("border")));
     let (bg, ac, dot) = ([bg.0 as f64, bg.1 as f64, bg.2 as f64], [ac.0 as f64, ac.1 as f64, ac.2 as f64], [dot.0 as f64, dot.1 as f64, dot.2 as f64]);
-    // en papel el brillo del acento es más débil — más
-    let (levels, peak) = (7.0_f64, if p.light() { 0.3 } else { 0.2 });
+    // los reflejos se limitan para que ninguna zona del fondo se vuelva demasiado brillante
+    let (levels, peak) = (7.0_f64, if p.light() { 0.18 } else { 0.12 });
     let (fw, fh) = (w as f64, h as f64);
     let d = (fw * fw + fh * fh).powf(0.5);
     let (r1, r2) = (d * 0.75, d * 0.45);
@@ -258,7 +302,7 @@ pub fn wallpaper_img(p: &P, w: u32, h: u32) -> RgbImage {
             let q = (g * levels + BAYER[((y & 3) * 4 + (x & 3)) as usize] / 16.0).trunc() / levels * peak;
             let mut c = [bg[0] + (ac[0] - bg[0]) * q, bg[1] + (ac[1] - bg[1]) * q, bg[2] + (ac[2] - bg[2]) * q];
             if x % 10 == 5 && y % 10 == 5 {
-                c = [c[0] + (dot[0] - c[0]) * 0.6, c[1] + (dot[1] - c[1]) * 0.6, c[2] + (dot[2] - c[2]) * 0.6];
+                c = [c[0] + (dot[0] - c[0]) * 0.35, c[1] + (dot[1] - c[1]) * 0.35, c[2] + (dot[2] - c[2]) * 0.35];
             }
             img.put_pixel(x, y, Rgb([round_even(c[0]) as u8, round_even(c[1]) as u8, round_even(c[2]) as u8]));
         }
@@ -279,5 +323,18 @@ mod tests {
         assert!(!p.0.contains_key("accent"));
         let d = derive("#00ff00\"\nspawn \"evil\"", 1.0, false);
         assert_eq!(d.g("accent"), "#c4161c");
+    }
+
+    #[test]
+    fn wallpaper_highlights_stay_below_the_brightness_cap() {
+        let p = derive("#ffffff", 1.0, false);
+        let bg = rgb(p.g("bg"));
+        let bg = [bg.0, bg.1, bg.2];
+        let image = wallpaper_img(&p, 32, 32);
+        for pixel in image.pixels() {
+            for (channel, base) in pixel.0.iter().zip(bg) {
+                assert!(*channel as i64 <= base + 50);
+            }
+        }
     }
 }

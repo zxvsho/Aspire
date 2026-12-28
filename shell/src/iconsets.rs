@@ -102,11 +102,11 @@ const SAMPLES: &[&[&str]] = &[
 ];
 
 /// превью всех наборов (в нити): значки — в виде из настроек, курсоры — стрелка ≤ 32 px
-pub fn build(ramp: [u32; 5], pixel: bool, tint: bool) -> Sets {
+pub fn build(style: aspire_px::icons::PixelStyle, pixel: bool) -> Sets {
     let all = installed();
     let preview = |theme: &str| {
         let mut ic = crate::icons::Icons::new(theme);
-        ic.set_style(ramp, pixel, tint);
+        ic.set_style(style, pixel);
         SAMPLES.iter().filter_map(|alts| alts.iter().find(|a| ic.find(a, 24).is_some()).and_then(|a| ic.app(a, 24)).map(|i| (*i).clone())).collect::<Vec<Img>>()
     };
     let sys = crate::icons::system_theme();
@@ -393,6 +393,31 @@ pub fn draw_icons(ui: &mut Ui, st: &State, b: R, mut y: i32) -> i32 {
     ui.toggle(R::new(b.x, y, half, 40), "пиксельные", "чистая сетка, свои цвета", s.icon_pixel, Act::SBool("icon_pixel"));
     if s.icon_pixel {
         ui.toggle(R::new(b.x + half + 20, y, half, 40), "в тонах палитры", "четыре тона акцента", s.icon_tint, Act::SBool("icon_tint"));
+        y += 46;
+        let tone = match s.icon_tone.as_str() {
+            "duo" => crate::tf!("дуо", "duo", "dúo"),
+            "mono" => crate::tf!("моно", "mono", "mono"),
+            "" => crate::tf!("акцент", "accent", "acento"),
+            _ => s.icon_tone.clone(),
+        };
+        let edge = match s.icon_edge.as_str() {
+            "dark" => crate::tf!("тёмный", "dark", "oscuro"),
+            "none" => crate::tf!("нет", "none", "ninguno"),
+            _ => crate::tf!("мягкий", "soft", "suave"),
+        };
+        crate::settings::opt_btn(ui, R::new(b.x, y, half, 26), &crate::tf!("тон", "tone", "tono"), &tone, Act::SCycle("icon_tone"));
+        crate::settings::opt_btn(ui, R::new(b.x + half + 20, y, half, 26), &crate::tf!("контур", "outline", "contorno"), &edge, Act::SCycle("icon_edge"));
+        y += 34;
+        let cell = if s.icon_cell == 0 { crate::tf!("авто", "auto", "auto") } else { format!("{} px", s.icon_cell) };
+        crate::settings::opt_btn(ui, R::new(b.x, y, half, 26), &crate::tf!("размер клетки", "cell size", "tamaño de celda"), &cell, Act::SCycle("icon_cell"));
+        ui.slider(R::new(b.x + half + 20, y, half, 40), &crate::tf!("насыщенность", "vividness", "intensidad"), s.icon_vivid / 2.0, &format!("{:.1}×", s.icon_vivid), 20, Act::SSlider("icon_vivid", 0.0, 2.0, 20));
+        y += 44;
+        if s.icon_tint {
+            ui.slider(R::new(b.x, y, b.w, 40), &crate::tf!("смешение с палитрой", "palette mix", "mezcla con paleta"), s.icon_mix, &format!("{}%", (s.icon_mix * 100.0).round() as i32), 20, Act::SSlider("icon_mix", 0.0, 1.0, 20));
+            y += 42;
+        }
+        ui.toggle(R::new(b.x, y, b.w, 26), &crate::tf!("объёмный свет", "shading", "sombreado"), &crate::tf!("свет сверху, тень снизу", "light from above, shadow below", "luz arriba, sombra abajo"), s.icon_shade, Act::SBool("icon_shade"));
+        y += 34;
     }
     y += 50;
     match &st.sets {
@@ -434,10 +459,11 @@ impl App {
             return;
         }
         self.st.sets_busy = true;
-        let (ramp, pixel, tint) = (self.st.t.icon_ramp(), self.st.set.icon_pixel, self.st.set.icon_tint);
+        let style = aspire_px::icons::PixelStyle::from_json(&self.st.set.style_value(), &self.st.t);
+        let pixel = self.st.set.icon_pixel;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Sets(Box::new(build(ramp, pixel, tint))));
+            let _ = tx.send(Msg::Sets(Box::new(build(style, pixel))));
         });
     }
 

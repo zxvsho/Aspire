@@ -55,6 +55,9 @@ aspire msg <command>                        # raw shell command (aspire help msg
 aspire msg launcher TEXT                    # the launcher with the text typed in: ?setting, /file, >command (for a key)
 aspire msg bright up|down|+N|-N|N           # brightness: the laptop screen, else the monitor in focus over DDC/CI (the brightness keys)
 aspire msg control                          # the control center (Mod+A)
+aspire-shell msg timer 10m tea               # persistent timer; also accepts 1h30m and 1:30, timer off cancels all
+aspire-shell msg pick-color                  # select a screen pixel and copy its hex colour (grim + slurp)
+aspire-shell outside [list | off]            # list Aspire-managed app/cursor/portal edits; off backs up and reverts only those edits
 aspire-shell config list                    # every key = value; * marks what differs from the default
 aspire-shell config get dockPins
 aspire-shell config set dockSide '"left"'   # VALUE is JSON; a bare word is taken as a string
@@ -136,6 +139,11 @@ file for one run. The files are reread when they change.
 | `wallEngine` | `true` | Aspire's wallpaper layer; turn it off to let an external app draw animated wallpapers and release Aspire's decoded image and layer buffers. The selected `wallpaper` path is kept for when you turn it back on |
 | `wallpaper` | `~/.local/share/aspire-shell/wallpapers/aspire-retro.png` | bundled Aspire Retro wallpaper; an empty legacy value migrates here. Choose another image in settings, or disable `wallEngine` for an external animated wallpaper |
 | `wallDir` | `""` | the folder the wallpaper picker shows as a grid (settings → wallpaper → pick, `aspire open walls`; set by settings → wallpaper → folder, by a folder typed into the path field or by the picker's «folder…» button); empty: `~/Pictures/Wallpapers` (or `wallpapers`), else the folder of the current wallpaper, else `~/Pictures`. Thumbnails share aspire-files' cache `~/.cache/aspire-shell/thumbs` |
+| `wallPickerCarousel` | `false` | reopen the wallpaper picker in its last grid or carousel mode |
+| `wallPickerSelection` | `""` | selected wallpaper path to restore in the picker; `@generated` selects the palette-generated wallpaper |
+| `wallPickerGridTop` | `0` | first visible row to restore when the picker opens in grid mode |
+| `lastSettingsTab` | `"color"` | the last settings tab to reopen |
+| `lastSettingsColorPage` | `0` | color subpage to reopen: `0` palette, `1` themes, `2` apps |
 | `wallFit` | `"fill"` | `fill`: cover the screen, crop the rest; `fit`: the whole image, margins in the background colour |
 | `wallPixel` | `1` | pixel cells of your image: 1 as is, 2…8 → cells of 2, 3, 4, 6, 8, 12, 16 px |
 | `wallTone` | `""` | colouring of your image: `""` as is, `tint` the accent's shades, `palette` palette tones with Bayer dithering |
@@ -150,16 +158,20 @@ file for one run. The files are reread when they change.
 | `iconPixel` | `true` | app icons as clean pixel art: the icon is drawn large, averaged down to a grid of 16–30 cells (2 px cells in the dock), in 5–10 of its own colours with a dark outline, no dithering |
 | `iconTint` | `false` | pixel icons in four tones of the palette instead of their own colours |
 | `lang` | `""` | `ru`, `en`, `pt-BR`, `es`, `de`, `fr`, `uk`, `pl`, or empty to follow `LC_ALL`, `LC_MESSAGES`, then `$LANG`; locale names such as `pt_BR.UTF-8`, `pt` or `de_AT` are also accepted; a line not translated yet shows in English |
-| `themeApps` | all of them | the other programs `aspire recolor` recolours (settings → color → apps, the installer's `--restyle`): `gtk` (gtk.css, settings.ini, gsettings), `qt` (qt6ct, the KDE colour scheme, kdeglobals), `kitty` (its colours and font; if an existing `aspire.conf` is user-owned, its palette is imported separately without overwriting it; off removes Aspire's managed imports), `btop`, `firefox` (menus), `mangohud` (only a config aspire wrote), `foot` (`foot/aspire-colors.ini` and an `include=~/…` line at the end of `foot.ini` under its own `[main]`, so it wins over colours set above; new windows), `cava` (an eight-step gradient in `[color]`, open cava reloads at once), `starship` (a `[palettes.aspire]` table and `palette = "aspire"` unless you chose another palette), `vscode` (a local theme extension for Code, VSCodium, Cursor, and Windsurf; settings are left unchanged), `favnyr` (generates both light and dark variants and selects the active one in Favnyr's config). A program left out is not touched. Up to 2.6 it was `appThemes` (foot, cava and starship only), read once and carried over |
+| `themeApps` | all of them | the other programs `aspire recolor` recolours (settings → color → apps, the installer's `--restyle`): `gtk`, `qt`, `kitty`, `zed` (generates and selects the Zed theme), `vscode` (generates and selects a local theme for Code, VSCodium, Cursor, and Windsurf), plus `btop`, Firefox menus, MangoHud, foot, cava, starship, Oh My Posh, Yazi, and htop. Zed and Code remember the previous theme setting and restore it when their integration is turned off; changing the editor theme manually while enabled is preserved. A program left out is not touched. Up to 2.6 it was `appThemes` (foot, cava and starship only), read once and carried over |
+| `themeAppsVersion` | managed by Aspire | one-time migration marker for the `themeApps` integrations |
 | `defaultTerminal` | `""` | the terminal the shell opens (launcher terminal entries, installs, updates): `""` uses `$TERMINAL` from the compositor or the first one installed (settings → system → defaults) |
-| `defaultBrowser` | `""` | the browser made the system default when you pick one there; `""` leaves the system one |
-| `defaultFiles` | `"aspire-files"` | what opens folders: `aspire-files`, `favnyr` or `system` (xdg-open) |
+| `defaultBrowser` | `""` | browser selected in settings; Super+B launches that app directly, while `""` uses the system default |
+| `defaultEditor` | `""` | the editor made the default for `text/plain` when selected; `""` leaves the system association |
+| `defaultFiles` | `"aspire-files"` | what opens folders: `aspire-files` or `system` (xdg-open) |
+| `networkBackend` | `"iwd"` | Wi-Fi preference: `iwd`, `networkmanager` or `auto`; Aspire falls back to the available backend if the preferred one is unavailable |
+| `launcherStyle` | `"classic"` | the committed launcher layout; choose a preview in Settings → Desktop → Launcher, then apply it to commit |
 
 ### Apps in the palette colours
 
-MangoWM's window borders, the login screen and your templates always follow the palette; GTK, Qt and KDE,
-kitty, btop, Firefox-family menus, MangoHud, foot, cava, starship and Favnyr do when they are
-in `themeApps` (all of them unless you untick some). For any other
+MangoWM's window borders and the login screen always follow the palette; GTK, Qt and KDE, Zed, Code,
+kitty, btop, Firefox-family menus, MangoHud, foot, cava, starship and Oh My Posh do when they are
+in `themeApps` (all of them unless you untick some). Your templates remain managed separately. For any other
 app write a template: a file in `~/.config/aspire-shell/templates` that is the app's colour config with
 `{{accent}}`, `{{bg}}`, `{{text}}`, `{{color0}}`…`{{color15}}` and the other palette names
 (`.strip` drops the `#`, `.rgb` gives `r, g, b`), plus a line saying where it goes and, if the app
@@ -173,15 +185,14 @@ Ready templates come with the shell for Ghostty, Alacritty, WezTerm, Helix, Zed,
 zathura, tmux, fuzzel, Vesktop and Equibop (settings → color → apps → «ready templates»): «add»
 puts a copy among your templates, and the app needs one line of its own config that the list shows
 (`theme = aspire`, `include aspire`…). Each writes only its own file next to the app's config.
-The Zed theme follows the shell's light/dark palette and includes the same 16 ANSI colours; after
-reloading Zed, choose `Aspire Shell` in its theme selector or set `"theme": "Aspire Shell"` in
-`settings.json`. Code, VSCodium, Cursor and Windsurf get a generated theme extension with matching
-UI, syntax and terminal ANSI colours; choose `Aspire Shell` in the editor's color-theme selector.
+When `zed` or `vscode` is enabled in `themeApps`, the generated theme follows the shell palette and
+is selected automatically, including Zed's 16 ANSI colours and Code's UI, syntax, and terminal
+colours. Aspire restores the editor's prior selection when that integration is disabled.
 
 Yazi and htop have no Aspire theme templates: they use the terminal's own colours. htop's default
 `color_scheme=0` uses the terminal ANSI palette; Aspire does not replace htop or Yazi configuration.
 Nautilus follows the GTK 4 palette when both `gtk` and `themeGtk4` are enabled.
-Cava's eight-step gradient is generated from the active shell palette and reloaded when it is
+Cava's twelve-stop gradient is generated from the active shell palette and reloaded when it is
 running.
 
 Settings → color → apps lists what came out of each template: written, changed by hand (an
@@ -215,11 +226,8 @@ Settings → look → «pixel look» moves these keys, `iconPixel` and `cursor` 
 
 ### Terminal
 
-Settings → terminal offers Kitty profiles that preserve your font, opacity and tab layout. The
-`aspire-fastfetch` command uses your `~/.config/fastfetch/config.jsonc` and applies `sea.gif` as a
-logo option at launch; it does not rewrite Fastfetch configuration. If that logo is absent, it uses
-the bundled copy under `~/.config/aspire-shell/fastfetch/`.
-The installer installs Oh My Posh, places the Aspire theme at
+Settings → terminal uses the same palette toggle for Kitty, Foot, Alacritty and Ghostty; Kitty also
+has a separate Aspire pixel-font switch. The installer installs Oh My Posh, places the Aspire theme at
 `~/.config/ohmyposh/aspire-dinamico.omp.json`, and adds initialization to the detected Bash or Zsh
 startup file; `--zsh-login` selects Zsh.
 
@@ -236,9 +244,11 @@ startup file; `--zsh-login` selects Zsh.
 | `tempStyle` | `"full"` | the `temp` module: `full` like `cpu` and `ram` (label and `cpuStyle`), `compact` a small thermometer column and the number |
 | `trayMode` | `"icons"` | `icons`: every tray icon on the bar; `arrow`: one arrow that opens them as a list (clicks work as on the bar; a dot when an app asks for attention). A network applet (`nm-applet` and the like) is left out while the bar has `net` |
 | `menuIcon` | `"dots"` | the launcher button on the bar (settings → bar → look → menu icon): `dots` (four squares, as before), `distro` (the distribution's logo) or `aspire` (the Aspire A) |
+| `barPila` | `false` | draw the left, centre and right module groups as three separate plates; works with normal floating and width settings |
+| `launcherStyle` | `"classic"` | launcher layout; the style preview is pending until you press Apply |
 | `trayPixel` | `false` | tray icons (on the bar and in the arrow's list) redrawn in pixel cells like the dock and the launcher with `iconPixel`: own colours, or palette tones with `iconTint` (#19) |
 | `batHideFull` | `false` | the `bat` module hides while the laptop is on power and not charging: full, or held at a charge limit (#21) |
-| `controlTiles` | `["wifi", "bt", "dnd", "night", "mic", "theme"]` | the tiles of the control center (`Mod+A`, the `control` bar module, a right click on an empty spot of the bar, `aspire msg control`), in order, up to 6: `wifi` `bt` `dnd` `night` `mic` `mute` `theme` `curtain` `settings` `lock` `power`. The arrow in the corner of `wifi`, `bt`, `mic` and `mute`, and the bottom of the two sliders, open the network, Bluetooth, sound and brightness popups in its place (an arrow or `Esc` goes back). It also has the clock on the wallpaper (click: the wallpaper picker), upright volume and brightness sliders, what is playing (with back, play and next) and a bar row: the screen edge in one click and «bar settings» |
+| `controlTiles` | `["wifi", "bt", "dnd", "night", "mic", "theme"]` | the tiles of the control center (`Mod+A`, the `control` bar module, a right click on an empty spot of the bar, `aspire msg control`), in order, up to 6: `wifi` `bt` `dnd` `night` `mic` `mute` `theme` `settings` `lock` `power`. The arrow in the corner of `wifi`, `bt`, `mic` and `mute`, and the bottom of the two sliders, open the network, Bluetooth, sound and brightness popups in its place (an arrow or `Esc` goes back). It also has the clock on the wallpaper (click: the wallpaper picker), upright volume and brightness sliders, what is playing (with back, play and next) and a bar row: the screen edge in one click and «bar settings» |
 | `workspaces` | `{}` | MangoWM tags shown by the bar (settings → bar → workspaces): `show` (`busy`: active, occupied and named tags; `all`: every known tag; `fixed`: always `count` cubes, 1–20), `label` (`number` `name` `roman` `kanji` `custom` with `labels` by number, `none`), `icons` (the icons of a tag's windows), `style` (`box` cubes, `flat` blocks without a border, `badge` just the number, the active one in the accent colour, `dot` numbers with the active one drawn as a dot, `line` an underline), active `color` (`accent` `ember` `dark`), `size` (14–32), `gap` (0–16), `outputs` (`own`: this monitor's tags, `all`: all monitors), `scroll` (wheel switches tags), `clickActive` (`none`, `back` to the previous tag, `overview`), `rmbMove` (right click moves the focused window there), `blink` (urgent tags blink). Missing keys keep their defaults |
 | `privacyMic`, `privacyCam`, `privacyScreen` | `true` | what the `privacy` module watches: the microphone (PulseAudio/PipeWire recordings that are not of a sound output), the camera (who holds `/dev/video*`), MangoWM screen sharing (the shell's own screenshots do not count); watched only while the module is on the bar |
 | `mediaViz` | `"bars"` | the equalizer of the `media` module and the music popup: `bars` `line` `blocks` `wave` `dots`, or `off` (no equalizer, and no audio capture for it) |
@@ -271,6 +281,8 @@ MangoWM's layout bindings (for example `SUPER+n`) to change the current tag.
 | `focusFollowsMouse` | `true` | the window under the pointer gets the keyboard (settings → windows): MangoWM `sloppy_focus` |
 | `touchpadTap` | `true` | a light touch on the touchpad clicks (settings → windows): MangoWM `tap_to_click` |
 | `touchpadNatural` | `true` | natural scrolling on the touchpad: MangoWM `trackpad_natural_scrolling` |
+| `mangoMouseSpeed` | `0.0` | MangoWM pointer speed, -1.0…1.0 |
+| `mangoAxisScrollFactor` | `1.0` | mouse-wheel displacement factor in MangoWM, 0.1…10.0 |
 | `floatMedia`, `floatPip` | `true` | photo/video viewers and picture-in-picture open floating through MangoWM window rules |
 | `floatApps` | `""` | more app-ids to open floating, comma separated |
 | `castHide` | `""` | app-ids hidden from MangoWM screen-share streams; screenshots still show them. Settings → windows, or `aspire msg cast-hide` and a click on the window |
@@ -287,8 +299,6 @@ MangoWM's layout bindings (for example `SUPER+n`) to change the current tag.
 | `dockSize`, `dockAnim` | `40`, `"grow"` | icon size; hover: `grow` `wave` `lift` `none` |
 | `dockBounce`, `dockLabels`, `dockRunning`, `dockLauncher`, `dockTrash` | `true` | |
 | `dockPins` | | app ids (desktop file names) pinned to the dock |
-| `curtainStyle` | `"blur"` | what stream viewers see while the screen is hidden (Mod+Shift+H), no labels: `blur` the frozen screen blurred, `pixels` in big pixels, `wall` the wallpaper |
-| `curtainCell` | `24` | pixel size of `pixels` |
 | `lockAfter`, `screenOffAfter` | `10`, `15` | idle minutes; 0: never |
 | `lockSleep` | `true` | lock the screen before any sleep: the lid, `systemctl suspend`, the system's own timer; the shell holds a logind delay lock until MangoWM confirms the session is locked (at most 3 s) |
 | `sessionRestore` | `false` | at login, start the programs that were open last time and put their first window back on its monitor and workspace (snapshot in `~/.local/state/aspire-shell/session.json`; games stay out) |
@@ -462,6 +472,9 @@ A phone shows in the sidebar as soon as file transfer is on (aspire-agents mount
 itself). An encrypted drive (LUKS, BitLocker) asks for its password on a click (`aspire-files
 --unlock /dev/…` opens that window); udisks opens it, and «eject» locks it again before the
 drive is powered off. A right click on a place or a drive opens it in a new tab or the other pane.
+The shell launcher runs `.AppImage` files (making the owner-execute bit available when needed) and
+hands supported archives to Aspire Files for extraction into a new sibling folder. Aspire Files does
+the same on activation; its “move to” dialog displays both folders and files in the destination.
 
 Its shortcuts are the usual ones (Ctrl+C/X/V, F2, Delete, Ctrl+T, Ctrl+L, Ctrl+H …) and match by
 key position, so they work in any keyboard layout.

@@ -114,4 +114,10 @@ TR=(
   ["palette «{}»: the shell, wallpaper and the chosen programs"]="palette « {} » : le shell, le fond d'écran et les programmes choisis"
   ["module {} is unavailable on the server: untick it or check the network"]="le module {} est indisponible sur le serveur : décoche-le ou vérifie le réseau"
   ["a module repository is unavailable: untick that module or check the network"]="un dépôt de module est indisponible : décoche ce module ou vérifie le réseau"
+  ["Wi-Fi service: choose one"]="Choisis un service Wi-Fi"
+  ["current option, recommended"]="option actuelle, recommandée"
+  ["most common option"]="option la plus répandue"
+  ["choice [1]: "]="choix [1] : "
+  ["unknown choice — keeping iwd"]="choix inconnu : iwd est conservé"
+  ["services: bluetooth, power profiles, {} Wi-Fi"]="services : Bluetooth, profils d’énergie, Wi-Fi {}"
 )

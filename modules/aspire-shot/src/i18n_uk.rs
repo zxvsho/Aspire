@@ -2,6 +2,7 @@
 #[rustfmt::skip]
 const UK: &[(&str, &str)] = &[
     ("QR code", "QR-код"),
+    ("Wi-Fi credentials hidden", "облікові дані Wi-Fi приховано"),
     ("QR code to clipboard", "QR-код у буфер"),
     ("area", "область"),
     ("arrow", "стрілка"),

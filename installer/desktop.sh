@@ -1,11 +1,11 @@
 # The steps that put the desktop into the home folder: the fonts, compositor config, the palette and what is
 # made from it (only the programs chosen to restyle, restyle.sh), the app theme, then the install
 # record, the counter and the shell restarted in place. One root step: the system services the
-# desktop needs (bluetooth, power profiles and iwd when no conflicting Wi-Fi manager runs).
+# desktop needs (bluetooth, power profiles and the selected Wi-Fi service when no conflict is active).
 # shellcheck shell=bash
 
 plan_services() {
-  on core && ((SUDO)) && add "$(t "службы: bluetooth, профили питания, Wi-Fi iwd" "services: bluetooth, power profiles, iwd Wi-Fi" "serviços: bluetooth, perfis de energia e Wi-Fi iwd")" do_services
+  on core && ((SUDO)) && add "$(t "службы: bluetooth, профили питания, Wi-Fi {}" "services: bluetooth, power profiles, {} Wi-Fi" "serviços: bluetooth, perfis de energia e Wi-Fi {}" "$NETWORK_SERVICE")" do_services
   return 0
 }
 # the home folder: a first install writes the settings it was given, an update only regenerates
@@ -107,7 +107,7 @@ do_dotfiles() {
   ((LOOK_SET)) && lk="${LOOK_GLASS[$look]} ${LOOK_LIFT[$look]} ${LOOK_INNER[$look]} ${LOOK_DIM[$look]}"
   local th=""
   ((THEME_SET)) && th="${THEME_ID[$theme]}"
-  "$BIN/aspire-shell" config seed palette="${PAL_ID[$pal]}" accent= lang="$L" \
+  "$BIN/aspire-shell" config seed palette="${PAL_ID[$pal]}" accent= lang="$L" networkBackend="$NETWORK_SERVICE" \
     fontUi="$([[ ${FONT_ID[$font]} == pixel ]] || echo sans)" \
     ${th:+light="$([[ $th == light ]] && echo true || echo false)"} ${lk:+look="$lk"} || return 1
   # what to restyle (themeApps, the cursor): recolor below and every later run keep to it
@@ -168,21 +168,35 @@ do_stamp() {
   ((UPDATE || APPLY || FULL || REPAIR)) || : >"$STATE/first-run"
 }
 
-# services the desktop needs; iwd only when a conflicting Wi-Fi manager is not running
+# enable only the Wi-Fi service selected by the installer, without stopping an existing manager
 do_services() {
-  ((SYSTEMD)) || return 99
-  local u
-  for u in bluetooth power-profiles-daemon; do
-    systemctl list-unit-files "$u.service" >/dev/null 2>&1 && $SU systemctl enable --now "$u.service" 2>/dev/null
-  done
-  if systemctl list-unit-files iwd.service >/dev/null 2>&1; then
-    if systemctl is-active -q NetworkManager || systemctl is-active -q connman || systemctl is-active -q netctl 2>/dev/null; then
-      echo "another Wi-Fi manager is active: iwd left disabled"
-    else
-      $SU systemctl enable --now iwd.service
+  if ((SYSTEMD)); then
+    local u
+    for u in bluetooth power-profiles-daemon; do
+      systemctl list-unit-files "$u.service" >/dev/null 2>&1 && $SU systemctl enable --now "$u.service" 2>/dev/null
+    done
+    local unit=NetworkManager.service conflict=iwd
+    [[ $NETWORK_SERVICE == iwd ]] && { unit=iwd.service; conflict=NetworkManager; }
+    if systemctl list-unit-files "$unit" >/dev/null 2>&1; then
+      if systemctl is-active -q "$conflict" || systemctl is-active -q connman || systemctl is-active -q netctl 2>/dev/null; then
+        echo "another Wi-Fi manager is active: $unit left unchanged"
+      else
+        $SU systemctl enable --now "$unit"
+      fi
     fi
+    return 0
   fi
-  return 0
+  if [[ $FAM == alpine ]] && command -v rc-update >/dev/null 2>&1 && command -v rc-service >/dev/null 2>&1; then
+    local service=$NETWORK_SERVICE conflict=networkmanager
+    [[ $NETWORK_SERVICE == networkmanager ]] && conflict=iwd
+    if rc-service "$conflict" status >/dev/null 2>&1 || rc-service connman status >/dev/null 2>&1; then
+      echo "another Wi-Fi manager is active: $service left unchanged"
+    else
+      $SU rc-update add "$service" default && $SU rc-service "$service" start
+    fi
+    return 0
+  fi
+  return 99
 }
 
 # compositor selected for this session

@@ -57,7 +57,6 @@ impl Paths {
 pub struct Config {
     pub wallhaven_api_key: Option<String>,
     pub wallpaper_folder: Option<PathBuf>,
-    pub targets: Vec<String>,
     pub live: bool,
 }
 
@@ -219,11 +218,7 @@ impl Store {
                 document.as_table_mut().remove("wallpaper_folder");
             }
         }
-        let mut targets = toml_edit::Array::new();
-        for target in &config.targets {
-            targets.push(target.as_str());
-        }
-        document["targets"] = toml_edit::value(targets);
+        document.as_table_mut().remove("targets");
         document["live"] = toml_edit::value(config.live);
 
         atomic_write(&path, document.to_string().as_bytes())
@@ -583,7 +578,7 @@ mod tests {
         fs::create_dir_all(&store.paths().config).expect("config dir");
         fs::write(
             store.config_path(),
-            "clave_desconocida = 42\nlive = false\n",
+            "clave_desconocida = 42\ntargets = [\"kitty\"]\nlive = false\n",
         )
         .expect("config inicial");
 
@@ -594,7 +589,6 @@ mod tests {
         let config = Config {
             wallhaven_api_key: Some("secreta".to_string()),
             wallpaper_folder: Some(PathBuf::from("/tmp/fondos")),
-            targets: vec!["kitty".to_string(), "waybar".to_string()],
             live: true,
         };
         store.save_config(&config).expect("guardar config");
@@ -602,6 +596,7 @@ mod tests {
         let text = fs::read_to_string(store.config_path()).expect("leer config");
         assert!(text.contains("clave_desconocida = 42"));
         assert!(text.contains("wallhaven_api_key = \"secreta\""));
+        assert!(!text.contains("targets"));
         assert_eq!(store.load_config().config, config);
         drop(directory);
     }

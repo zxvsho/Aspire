@@ -14,7 +14,7 @@ plan_build() {
   ((APPLY)) || add "$(t "шелл: сборка из исходников" "shell: build from source" "shell: compilar do código-fonte")" do_build_shell
   # Cada módulo tiene su propia línea para mostrar cuál se está compilando.
   local id
-  for id in files view play shot login; do
+  for id in files view play shot loom login; do
     on "$id" && add "$(t "сборка:" "build:" "compilar:") $(m_repo "$id")" do_build_module "$id"
   done
   add "$(t "ставлю собранное" "installing what was built" "instalando o que foi compilado")" do_install_bins
@@ -115,24 +115,32 @@ do_build_module() {
   repo="$(m_repo "$1")" || return 1
   rm -f "$CACHE/built-$repo"
   src="$(m_src "$repo")" || return 1
+  if [[ $repo == loom ]]; then
+    src_installed loom "$src" && src_installed loom-gui "$src" && return 99
+  fi
   src_installed "$repo" "$src" && return 99
   need_rust || return 1
   cargo_build "$src/Cargo.toml" || return 1
-  built_mark "$repo" "$src"
+  if [[ $repo == loom ]]; then
+    built_mark loom "$src"
+    built_mark loom-gui "$src"
+  else
+    built_mark "$repo" "$src"
+  fi
 }
 # every build has passed: all at once. A record per binary says which source it came from
 do_install_bins() {
   local b rev any=0
-  for b in aspire-shell aspire-files aspire-view aspire-play aspire-shot aspire-agents; do
+  for b in aspire-shell aspire-files aspire-view aspire-play aspire-shot loom loom-gui aspire-agents; do
     [[ -f $CACHE/built-$b ]] || continue
     put_bin "$b" || return 1
     any=1
   done
   ((any)) || return 99
-  ((PREBUILT)) && for b in aspire-shell aspire-files aspire-view aspire-play aspire-shot aspire-agents; do rm -f "$CACHE/target/release/$b"; done
+  ((PREBUILT)) && for b in aspire-shell aspire-files aspire-view aspire-play aspire-shot loom loom-gui aspire-agents; do rm -f "$CACHE/target/release/$b"; done
   [[ -x $BIN/aspire-shell ]] && ln -sfn aspire-shell "$BIN/aspire"
   mkdir -p "$STATE/built"
-  for b in aspire-shell aspire-files aspire-view aspire-play aspire-shot aspire-agents; do
+  for b in aspire-shell aspire-files aspire-view aspire-play aspire-shot loom loom-gui aspire-agents; do
     [[ -f $CACHE/built-$b ]] || continue
     rev="$(cat "$CACHE/built-$b")"
     if [[ $rev == - ]]; then rm -f "$STATE/built/$b"; else printf '%s\n' "$rev" >"$STATE/built/$b"; fi

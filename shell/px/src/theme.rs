@@ -1,6 +1,6 @@
 // La paleta deriva todos sus tonos de un único color de acento.
 // Se guarda en ~/.local/state/aspire-shell/palette.json; tools/theme.py la usa para recolorear
-// Qt, KDE, GTK, Kitty, Fastfetch, los bordes del compositor y los fondos de pantalla.
+// Qt, KDE, GTK, Kitty, los bordes del compositor y los fondos de pantalla.
 
 use crate::gfx::C;
 
@@ -11,13 +11,51 @@ pub struct Preset {
 }
 
 pub const PRESETS: &[Preset] = &[
-    Preset { id: "blood", name: "кровь", accent: 0xc4161c },
-    Preset { id: "ash", name: "пепел", accent: 0xa8a29c },
-    Preset { id: "sakura", name: "сакура", accent: 0xd9577c },
-    Preset { id: "amber", name: "янтарь", accent: 0xd98e1f },
-    Preset { id: "venom", name: "яд", accent: 0x5fae34 },
-    Preset { id: "ice", name: "лёд", accent: 0x3a9fd0 },
-    Preset { id: "dusk", name: "сумрак", accent: 0x8a5cf0 },
+    Preset {
+        id: "blood",
+        name: "кровь",
+        accent: 0xc4161c,
+    },
+    Preset {
+        id: "ash",
+        name: "пепел",
+        accent: 0xa8a29c,
+    },
+    Preset {
+        id: "sakura",
+        name: "сакура",
+        accent: 0xd9577c,
+    },
+    Preset {
+        id: "amber",
+        name: "янтарь",
+        accent: 0xd98e1f,
+    },
+    Preset {
+        id: "venom",
+        name: "яд",
+        accent: 0x5fae34,
+    },
+    Preset {
+        id: "ice",
+        name: "лёд",
+        accent: 0x3a9fd0,
+    },
+    Preset {
+        id: "dusk",
+        name: "сумрак",
+        accent: 0x8a5cf0,
+    },
+    Preset {
+        id: "pine",
+        name: "хвоя",
+        accent: 0x2f9e62,
+    },
+    Preset {
+        id: "frost",
+        name: "иней",
+        accent: 0x8fc7dd,
+    },
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -44,9 +82,13 @@ pub struct Theme {
     pub shade: C,
     pub ok: C,
     pub warn: C,
+    pub ansi: [Option<C>; 16],
+    pub semantic: [Option<C>; 6],
     pub glass: f32,
     pub light: bool,
 }
+
+const SEMANTIC_COLORS: [&str; 6] = ["red", "green", "yellow", "blue", "magenta", "cyan"];
 
 pub const WHITE: C = C(0xffffffff);
 pub const CLEAR: C = C(0);
@@ -103,7 +145,13 @@ pub fn lightness(c: C) -> f32 {
 }
 
 fn luminance(c: C) -> f32 {
-    let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
     let (r, g, b) = c.rgbf();
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
@@ -172,15 +220,21 @@ impl Theme {
             blood: scale_v(a, 1.0 / 1.6),
             glow: scale_v(a, 1.0 / 1.15),
             ember: scale_v(a, 1.3),
-            selection: bg.lerp(a, 0.55),
+            selection: bg.lerp(a, 0.72),
             text: mix(0xebe5e4, 0.05),
             text_dim: mix(0x8c8282, 0.12),
             text_faint: mix(0x5c5252, 0.1),
-            on_accent: if lightness(a) > 0.6 { C::hex(0x0b0909) } else { WHITE },
+            on_accent: if lightness(a) > 0.6 {
+                C::hex(0x0b0909)
+            } else {
+                WHITE
+            },
             text_hi: WHITE,
             shade: C(0xff000000),
             ok: C::hex(0x78c878),
             warn: C::hex(0xffaa28),
+            ansi: [None; 16],
+            semantic: [None; 6],
             glass,
             light: false,
         }
@@ -221,11 +275,17 @@ impl Theme {
             text,
             text_dim: C::hex(0x5e5555).lerp(a, 0.1),
             text_faint: C::hex(0x958c89).lerp(a, 0.08),
-            on_accent: if lightness(a) > 0.6 { C::hex(0x0b0909) } else { WHITE },
+            on_accent: if lightness(a) > 0.6 {
+                C::hex(0x0b0909)
+            } else {
+                WHITE
+            },
             text_hi: C::hex(0x000000),
             shade: C(0xff000000),
             ok: C::hex(0x2e8b3a),
             warn: C::hex(0xb86a00),
+            ansi: [None; 16],
+            semantic: [None; 6],
             glass,
             light: true,
         }
@@ -234,8 +294,18 @@ impl Theme {
     /// Aplica encima de los tonos derivados del acento los colores de style.json; las claves coinciden con palette_json.
     pub fn override_colors(&mut self, colors: &serde_json::Map<String, serde_json::Value>) {
         for (k, v) in colors {
-            let Some(c) = v.as_str().and_then(parse_hex) else { continue };
+            let Some(c) = v.as_str().and_then(parse_hex) else {
+                continue;
+            };
             let c = C::hex(c);
+            if let Some(index) = k.strip_prefix("ansi").or_else(|| k.strip_prefix("color")).and_then(|i| i.parse::<usize>().ok()).filter(|i| *i < self.ansi.len()) {
+                self.ansi[index] = Some(c);
+                continue;
+            }
+            if let Some(index) = SEMANTIC_COLORS.iter().position(|name| *name == k) {
+                self.semantic[index] = Some(c);
+                continue;
+            }
             let slot = match k.as_str() {
                 "bg" => &mut self.bg,
                 "panel" => &mut self.panel,
@@ -284,27 +354,49 @@ impl Theme {
         if contrast(self.red, background) >= 3.0 {
             return self.red;
         }
-        [self.ember, self.glow, self.text, self.text_hi, self.on_accent, self.bg]
-            .into_iter()
-            .max_by(|a, b| contrast(*a, background).total_cmp(&contrast(*b, background)))
-            .unwrap_or(self.red)
+        [
+            self.ember,
+            self.glow,
+            self.text,
+            self.text_hi,
+            self.on_accent,
+            self.bg,
+        ]
+        .into_iter()
+        .max_by(|a, b| contrast(*a, background).total_cmp(&contrast(*b, background)))
+        .unwrap_or(self.red)
     }
 
     /// Color de icono o texto con contraste sobre un fondo activo.
     pub fn active_foreground(&self, background: C) -> C {
-        [self.on_accent, self.text_hi, self.text, self.code_bg, self.bg]
-            .into_iter()
-            .max_by(|a, b| contrast(*a, background).total_cmp(&contrast(*b, background)))
-            .unwrap_or(self.text_hi)
+        [
+            self.on_accent,
+            self.text_hi,
+            self.text,
+            self.code_bg,
+            self.bg,
+        ]
+        .into_iter()
+        .max_by(|a, b| contrast(*a, background).total_cmp(&contrast(*b, background)))
+        .unwrap_or(self.text_hi)
     }
 
-
-    /// Fondo para una fila seleccionada: respeta selección/acento y garantiza contraste suficiente.
+    /// Fondo para una fila seleccionada: elige el relleno más vívido (mayor saturación)
+    /// entre los que respetan el contraste, para que launcher, portapapeles y tarjetas
+    /// se vean tan vivos como las áreas de trabajo y el módulo de ventanas de la barra.
     pub fn selected_fill_on(&self, background: C) -> C {
-        for fill in [self.selection, self.red, self.glow] {
+        let mut best: Option<C> = None;
+        for fill in [self.red, self.selection, self.glow] {
             if contrast(fill, background) >= 3.0 && hsv(fill).1 >= 0.45 {
-                return fill;
+                match best {
+                    None => best = Some(fill),
+                    Some(cur) if hsv(fill).1 > hsv(cur).1 => best = Some(fill),
+                    _ => {}
+                }
             }
+        }
+        if let Some(fill) = best {
+            return fill;
         }
         let target = [WHITE, C::hex(0x000000)]
             .into_iter()
@@ -322,10 +414,16 @@ impl Theme {
 
     /// Color del texto de una tarjeta seleccionada, elegido para contrastar con el tema.
     pub fn selected_foreground(&self, background: C) -> C {
-        [self.text_hi, self.text, self.on_accent, WHITE, C::hex(0x000000)]
-            .into_iter()
-            .max_by(|a, b| contrast(*a, background).total_cmp(&contrast(*b, background)))
-            .unwrap_or(self.text_hi)
+        [
+            self.text_hi,
+            self.text,
+            self.on_accent,
+            WHITE,
+            C::hex(0x000000),
+        ]
+        .into_iter()
+        .max_by(|a, b| contrast(*a, background).total_cmp(&contrast(*b, background)))
+        .unwrap_or(self.text_hi)
     }
 
     /// Indicador para un interruptor pequeño sobre code_bg.
@@ -337,9 +435,21 @@ impl Theme {
     pub fn icon_ramp(&self) -> [u32; 5] {
         // Los iconos son iguales en ambos temas: contorno oscuro y reflejo claro.
         if self.light {
-            [self.text.0 | 0xff000000, self.blood.0, self.red.0, scale_v(self.red, 1.3).0, self.code_bg.0 | 0xff000000]
+            [
+                self.text.0 | 0xff000000,
+                self.blood.0,
+                self.red.0,
+                scale_v(self.red, 1.3).0,
+                self.code_bg.0 | 0xff000000,
+            ]
         } else {
-            [self.code_bg.0, self.blood.0, self.red.0, self.ember.0, self.text.0]
+            [
+                self.code_bg.0,
+                self.blood.0,
+                self.red.0,
+                self.ember.0,
+                self.text.0,
+            ]
         }
     }
 
@@ -365,15 +475,31 @@ impl Theme {
             ("ok", self.ok),
             ("warn", self.warn),
         ];
-        let mut body: Vec<String> = pairs.iter().map(|(k, c)| format!("  \"{k}\": \"{}\"", c.hex_str())).collect();
-        body.push(format!("  \"mode\": \"{}\"", if self.light { "light" } else { "dark" }));
+        let mut body: Vec<String> = pairs
+            .iter()
+            .map(|(k, c)| format!("  \"{k}\": \"{}\"", c.hex_str()))
+            .collect();
+        body.push(format!(
+            "  \"mode\": \"{}\"",
+            if self.light { "light" } else { "dark" }
+        ));
+        for (i, color) in self.ansi.iter().enumerate() {
+            if let Some(color) = color {
+                body.push(format!("  \"ansi{i}\": \"{}\"", color.hex_str()));
+            }
+        }
+        for (name, color) in SEMANTIC_COLORS.iter().zip(self.semantic) {
+            if let Some(color) = color {
+                body.push(format!("  \"{name}\": \"{}\"", color.hex_str()));
+            }
+        }
         format!("{{\n{}\n}}\n", body.join(",\n"))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{contrast, luminance, C, Theme};
+    use super::{contrast, luminance, Theme, C};
 
     #[test]
     fn shell_shadows_are_opaque_black_in_both_themes() {
@@ -433,6 +559,18 @@ mod tests {
     }
 
     #[test]
+    fn selected_rows_prefer_the_vivid_accent_over_a_muted_selection_color() {
+        let mut theme = Theme::new(0xc4161c, 1.0, 0.55, 0.0, 1.0, false);
+        theme.surface = C::hex(0x050505);
+        theme.red = C::hex(0xc4161c);
+        theme.selection = C::hex(0xa14b88);
+
+        assert!(contrast(theme.selection, theme.surface) >= 3.0);
+        assert!(super::hsv(theme.selection).1 >= 0.45);
+        assert_eq!(theme.selected_fill_on(theme.surface), theme.red);
+    }
+
+    #[test]
     fn selected_rows_do_not_choose_the_base24_bright_red_role() {
         let mut theme = Theme::new(0x337bb4, 1.0, 0.55, 0.0, 1.0, false);
         theme.surface = C::hex(0x101010);
@@ -445,6 +583,29 @@ mod tests {
 
         assert_ne!(fill, theme.ember);
         assert!(contrast(fill, theme.surface) >= 3.0);
+    }
+
+    #[test]
+    fn terminal_and_semantic_color_overrides_are_published() {
+        let mut theme = Theme::new(0x337bb4, 1.0, 0.55, 0.0, 1.0, false);
+        let colors = serde_json::from_value::<serde_json::Value>(serde_json::json!({
+            "ansi0": "#010203",
+            "ansi15": "#fefdfc",
+            "red": "#ea6962",
+            "green": "#a9b665"
+        }))
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .clone();
+
+        theme.override_colors(&colors);
+
+        let palette: serde_json::Value = serde_json::from_str(&theme.palette_json()).unwrap();
+        assert_eq!(palette["ansi0"], "#010203");
+        assert_eq!(palette["ansi15"], "#fefdfc");
+        assert_eq!(palette["red"], "#ea6962");
+        assert_eq!(palette["green"], "#a9b665");
     }
 
     #[test]

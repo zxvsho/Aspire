@@ -57,7 +57,8 @@ pub fn own_dir(d: &Path) -> bool {
 
 /// Comprueba que sea un directorio real del usuario actual, sin permisos para grupo ni otros (0700).
 fn private_own_dir(d: &Path) -> bool {
-    std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() && m.uid() == uid() && (m.mode() & 0o077 == 0))
+    std::fs::symlink_metadata(d)
+        .is_ok_and(|m| m.is_dir() && m.uid() == uid() && (m.mode() & 0o077 == 0))
 }
 
 /// Comprueba que la papelera de un disco externo sea real: .Trash-<uid> y su subdirectorio files deben ser directorios propios,
@@ -65,7 +66,9 @@ fn private_own_dir(d: &Path) -> bool {
 /// «archivos en la papelera» y «vaciar papelera» los eliminaría de verdad. glib realiza una comprobación equivalente.
 pub fn real_trash(t: &Path) -> bool {
     let info = t.join("info");
-    own_dir(t) && own_dir(&t.join("files")) && (std::fs::symlink_metadata(&info).is_err() || own_dir(&info))
+    own_dir(t)
+        && own_dir(&t.join("files"))
+        && (std::fs::symlink_metadata(&info).is_err() || own_dir(&info))
 }
 
 /// Crea un subdirectorio de la papelera sin seguir enlaces simbólicos existentes.
@@ -85,11 +88,18 @@ fn trash_for(p: &Path, ht: &Path, data: &Path) -> Option<(PathBuf, Option<PathBu
     if std::fs::symlink_metadata(&ht).is_err() {
         let _ = std::fs::DirBuilder::new().mode(0o700).create(&ht);
     }
-    let hdev = std::fs::metadata(&ht).or_else(|_| std::fs::metadata(data)).ok()?.dev();
+    let hdev = std::fs::metadata(&ht)
+        .or_else(|_| std::fs::metadata(data))
+        .ok()?
+        .dev();
     let pdev = std::fs::symlink_metadata(p).ok()?.dev();
     if hdev == pdev {
         // Si la cuenta todavía no tiene papelera, crea aquí files e info con permisos 0700 y sin seguir enlaces.
-        if ensure_sub(&ht) && ensure_sub(&ht.join("files")) && ensure_sub(&ht.join("info")) && real_trash(&ht) {
+        if ensure_sub(&ht)
+            && ensure_sub(&ht.join("files"))
+            && ensure_sub(&ht.join("info"))
+            && real_trash(&ht)
+        {
             return Some((ht, None));
         }
         return None;
@@ -136,7 +146,10 @@ pub fn enc(s: &str) -> String {
 
 fn stamp() -> String {
     let t = crate::time::local_now();
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", t.year, t.mon, t.day, t.hour, t.min, t.sec)
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        t.year, t.mon, t.day, t.hour, t.min, t.sec
+    )
 }
 
 pub enum PutErr {
@@ -157,7 +170,11 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
     let (t, top) = trash_for(&abs, ht, data).ok_or(PutErr::NoTrash)?;
     let files = t.join("files");
     let info = t.join("info");
-    let name_os = abs.file_name().filter(|n| !n.is_empty()).ok_or(PutErr::NoTrash)?.to_os_string();
+    let name_os = abs
+        .file_name()
+        .filter(|n| !n.is_empty())
+        .ok_or(PutErr::NoTrash)?
+        .to_os_string();
     let name_bytes = name_os.as_bytes();
     // Crea primero .trashinfo de forma atómica (O_EXCL): no sigue un enlace simbólico existente y otro proceso con el mismo nombre
     // probará con el siguiente.
@@ -167,7 +184,11 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
         let mut tn = target.file_name().unwrap_or_default().to_os_string();
         tn.push(".trashinfo");
         let ip = info.join(&tn);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&ip) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&ip)
+        {
             // Ya existe un archivo con ese nombre en files pero no tiene ficha; no lo sobrescribe y prueba el siguiente nombre.
             Ok(_) if std::fs::symlink_metadata(&target).is_ok() => {
                 let _ = std::fs::remove_file(&ip);
@@ -178,7 +199,12 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
                     Some(top) => abs.strip_prefix(top).unwrap_or(&abs).as_os_str().as_bytes(),
                     None => abs.as_os_str().as_bytes(),
                 };
-                if let Err(e) = write!(f, "[Trash Info]\nPath={}\nDeletionDate={}\n", enc_bytes(shown), stamp()) {
+                if let Err(e) = write!(
+                    f,
+                    "[Trash Info]\nPath={}\nDeletionDate={}\n",
+                    enc_bytes(shown),
+                    stamp()
+                ) {
                     drop(f);
                     let _ = std::fs::remove_file(&ip);
                     return Err(PutErr::Io(e));
@@ -190,9 +216,14 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
         }
         n += 1;
         if n > 10_000 {
-            return Err(PutErr::Io(std::io::Error::from(std::io::ErrorKind::AlreadyExists)));
+            return Err(PutErr::Io(std::io::Error::from(
+                std::io::ErrorKind::AlreadyExists,
+            )));
         }
-        let dot = name_bytes.iter().rposition(|&b| b == b'.').filter(|&i| i > 0);
+        let dot = name_bytes
+            .iter()
+            .rposition(|&b| b == b'.')
+            .filter(|&i| i > 0);
         let mut next = Vec::with_capacity(name_bytes.len() + 16);
         match dot {
             Some(i) => {
@@ -228,14 +259,25 @@ mod tests {
         let ht = data.join("Trash");
         let a = d.join("note.txt");
         std::fs::write(&a, b"one").unwrap();
-        let got = put_in(&a, &ht, &data).ok().expect("into a trash that did not exist");
+        let got = put_in(&a, &ht, &data)
+            .ok()
+            .expect("into a trash that did not exist");
         assert_eq!(got, ht.join("files/note.txt"));
         assert!(!a.exists() && std::fs::read(&got).unwrap() == b"one");
         let info = std::fs::read_to_string(ht.join("info/note.txt.trashinfo")).unwrap();
-        assert!(info.starts_with("[Trash Info]\nPath=") && info.contains("DeletionDate="), "{info}");
+        assert!(
+            info.starts_with("[Trash Info]\nPath=") && info.contains("DeletionDate="),
+            "{info}"
+        );
         std::fs::write(&a, b"two").unwrap();
-        assert_eq!(put_in(&a, &ht, &data).ok(), Some(ht.join("files/note (2).txt")));
-        assert!(ht.join("info/note (2).txt.trashinfo").is_file() && std::fs::read(&got).unwrap() == b"one");
+        assert_eq!(
+            put_in(&a, &ht, &data).ok(),
+            Some(ht.join("files/note (2).txt"))
+        );
+        assert!(
+            ht.join("info/note (2).txt.trashinfo").is_file()
+                && std::fs::read(&got).unwrap() == b"one"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -264,7 +306,10 @@ mod tests {
         let bait = mk("bait");
         std::fs::create_dir_all(bait.join("info")).unwrap();
         std::os::unix::fs::symlink(&home, bait.join("files")).unwrap();
-        assert!(bait.join("files/alice").is_dir(), "the link does lead to the home folders");
+        assert!(
+            bait.join("files/alice").is_dir(),
+            "the link does lead to the home folders"
+        );
         assert!(!real_trash(&bait));
         // El propio directorio .Trash-<uid> es un enlace.
         std::fs::create_dir_all(d.join("linked")).unwrap();

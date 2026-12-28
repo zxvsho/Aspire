@@ -17,9 +17,9 @@
 #   ./install.sh --apply "files view …"   install exactly these modules (what the first-run setup runs)
 #
 # Choices: --lang en|ru|pt-BR|es|de|fr|uk|pl  --palette blood|ash|sakura|amber|venom|ice|dusk  --theme dark|light
-#   --look matte|glass|light|solid  --font sans|pixel
+#   --look matte|glass|light|solid  --font sans|pixel  --network-service iwd|networkmanager
 #   --restyle LIST (all, none, or: gtk qt cursor kitty foot alacritty ghostty btop firefox mangohud cava starship)
-# Modules (with --full or --apply): files view play shot login games extras look
+# Modules (with --full or --apply): files view play shot loom login games extras look
 #   --count is opt-in and requires ASPIRE_COUNT_URL to be set
 #   --zsh / --no-zsh  install or skip Aspire's Zsh configuration (.zshrc)
 #   --zsh-login also makes Zsh the login shell (chsh; the previous shell is restored on uninstall)
@@ -106,7 +106,7 @@ MONOCRAFT_SHA256="67f88ff9e7c6560f6cf60fb062fd353a72f62dc2654462950c65b63ed53d97
 
 # ── flags ───────────────────────────────────────────────────────────────────
 need_arg() { (($2 >= 2)) || { echo "$1: missing value (see --help)" >&2; exit 2; }; }
-FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=0 KEEP_BUILD=0 MONO="" PRINT_PKGS=0 FORCE=0 ZSH_CONFIG=auto ZSH_LOGIN=0
+FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" NETWORK_SERVICE_OPT="" NETWORK_SERVICE="iwd" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=0 KEEP_BUILD=0 MONO="" PRINT_PKGS=0 FORCE=0 ZSH_CONFIG=auto ZSH_LOGIN=0
 while (($#)); do
   case "$1" in
     -y | --yes) YES=1 ;;
@@ -117,6 +117,7 @@ while (($#)); do
     --restyle) need_arg "$1" $#; RESTYLE="$2"; shift ;;
     --no-restyle) RESTYLE=none ;;
     --font) need_arg "$1" $#; FONT_OPT="$2"; shift ;;
+    --network-service) need_arg "$1" $#; NETWORK_SERVICE_OPT="$2"; shift ;;
     --palette) need_arg "$1" $#; PALETTE="$2"; shift ;;
     --look) need_arg "$1" $#; LOOK_OPT="$2"; shift ;;
     --theme) need_arg "$1" $#; THEME_OPT="$2"; shift ;;
@@ -146,6 +147,12 @@ while (($#)); do
   esac
   shift
 done
+if [[ -n $NETWORK_SERVICE_OPT ]]; then
+  case $NETWORK_SERVICE_OPT in
+    iwd | networkmanager) NETWORK_SERVICE="$NETWORK_SERVICE_OPT" ;;
+    *) echo "--network-service: choose iwd or networkmanager" >&2; exit 2 ;;
+  esac
+fi
 [[ -t 0 && -t 1 ]] || { YES=1; ANIM=0; }
 # the first install is the base alone; the rest comes from the first-run setup. Run again over an
 # installed Aspire it is a repair: the same choice, nothing is dropped and no first-run setup
@@ -217,6 +224,8 @@ detect_machine
 detect_login
 packages_for_family
 choices_init
+network_service_prompt
+packages_for_family
 paint
 ui_traps
 components_init

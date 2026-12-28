@@ -1,22 +1,14 @@
-//! Cliente de la API pública de Wallhaven. No requiere cuenta ni API key.
+//! Submódulo local de fondos. LOOM ya no depende de Wallhaven ni de HTTP.
 
 use crate::store::Store;
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::Read;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-const API: &str = "https://wallhaven.cc/api/v1/search";
 pub const PAGE_SIZE: u32 = 24;
-const LIMIT_IMAGE: u64 = 40 * 1024 * 1024;
-const LIMIT_THUMB: u64 = 2 * 1024 * 1024;
-const SEARCH_TTL: Duration = Duration::from_secs(300);
-const SEARCH_CACHE_LIMIT: usize = 24;
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Search {
@@ -27,104 +19,101 @@ pub struct Search {
     pub resolution: usize,
 }
 
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Deserialize, Debug, Default)]
 pub struct Wallpaper {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub resolution: String,
+    #[serde(default)]
     pub file_size: u64,
+    #[serde(default)]
     pub path: String,
+    #[serde(default)]
     pub thumbs: Thumbnails,
 }
 
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Deserialize, Debug, Default)]
 pub struct Thumbnails {
     #[serde(default)]
     pub small: String,
+    #[serde(default)]
     pub large: String,
 }
 
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Deserialize, Debug, Default)]
 pub struct Page {
+    #[serde(default)]
     pub data: Vec<Wallpaper>,
+    #[serde(default)]
     pub meta: Meta,
 }
 
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Deserialize, Debug, Default)]
 pub struct Meta {
+    #[serde(default)]
     pub current_page: u32,
+    #[serde(default)]
     pub last_page: u32,
+    #[serde(default)]
     pub total: u32,
+    #[serde(default)]
     pub seed: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Client {
-    agent: ureq::Agent,
-    searches: Arc<Mutex<HashMap<String, (Instant, Page)>>>,
-}
-
-impl Default for Client {
-    fn default() -> Self {
-        Self::with_timeout(12)
-    }
+    agent: Option<ureq::Agent>,
+    cache: Arc<Mutex<std::collections::HashMap<String, (Instant, Page)>>>,
 }
 
 impl Client {
     pub fn with_timeout(seconds: u64) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(seconds)))
+            .max_redirects(0)
+            .build()
+            .new_agent();
         Self {
-            agent: ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(seconds)))
-                .max_redirects(0)
-                .build()
-                .new_agent(),
-            searches: Arc::new(Mutex::new(HashMap::new())),
+            agent: Some(agent),
+            cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
-    pub fn search(&self, filters: &Search, page: u32, seed: Option<&str>) -> Result<Page, String> {
+
+    pub fn search(
+        &self,
+        filters: &Search,
+        page: u32,
+        seed: Option<&str>,
+    ) -> Result<Page, String> {
+        let agent = self.agent.as_ref().ok_or_else(|| "Wallhaven no está disponible".to_string())?;
+        let categories = [1, 2, 4]
+            .map(|bit| if filters.categories & bit != 0 { '1' } else { '0' })
+            .into_iter()
+            .collect::<String>();
+        let sorting = ["date_added", "relevance", "toplist", "random", "views", "favorites"]
+            .get(filters.sorting)
+            .copied()
+            .unwrap_or("date_added");
         let key = format!(
-            "{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}",
+            "{}|{}|{}|{}|{}|{}|{}",
             filters.query.trim(),
-            filters.sorting,
+            sorting,
             filters.ascending,
-            filters.categories,
+            categories,
             filters.resolution,
             page,
             seed.unwrap_or("")
         );
-        if let Some(cached) = self
-            .searches
-            .lock()
-            .ok()
-            .and_then(|cache| cache.get(&key).cloned())
-        {
-            if cached.0.elapsed() < SEARCH_TTL {
-                return Ok(cached.1);
+        if let Ok(cache) = self.cache.lock() {
+            if let Some((at, page)) = cache.get(&key) {
+                if at.elapsed() < Duration::from_secs(300) {
+                    return Ok(page.clone());
+                }
             }
         }
-        let categories: String = [1, 2, 4]
-            .map(|bit| {
-                if filters.categories & bit != 0 {
-                    '1'
-                } else {
-                    '0'
-                }
-            })
-            .into_iter()
-            .collect();
-        let sorting = [
-            "date_added",
-            "relevance",
-            "toplist",
-            "random",
-            "views",
-            "favorites",
-        ]
-        .get(filters.sorting)
-        .copied()
-        .unwrap_or("date_added");
-        let mut request = self
-            .agent
-            .get(API)
+        let mut request = agent
+            .get("https://wallhaven.cc/api/v1/search")
             .query("q", filters.query.trim())
             .query("page", page.to_string())
             .query("purity", "100")
@@ -141,146 +130,54 @@ impl Client {
                 request = request.query("seed", seed);
             }
         }
-        let response = request.call().map_err(network_error)?;
-        let bytes = read_body(response, 256 * 1024)?;
+        let mut response = request.call().map_err(|error| format!("Wallhaven no disponible: {error}"))?;
+        let mut bytes = Vec::new();
+        response.body_mut().as_reader().read_to_end(&mut bytes)
+            .map_err(|error| format!("No se pudo leer Wallhaven: {error}"))?;
         let mut result: Page = serde_json::from_slice(&bytes)
             .map_err(|error| format!("Respuesta de Wallhaven no válida: {error}"))?;
         if result.meta.seed.is_none() {
             result.meta.seed = seed.map(str::to_owned);
         }
-        if let Ok(mut cache) = self.searches.lock() {
-            if cache.len() >= SEARCH_CACHE_LIMIT {
-                cache.retain(|_, (at, _)| at.elapsed() < SEARCH_TTL);
-                if cache.len() >= SEARCH_CACHE_LIMIT {
-                    cache.clear();
-                }
+        if let Ok(mut cache) = self.cache.lock() {
+            if cache.len() >= 24 {
+                cache.clear();
             }
             cache.insert(key, (Instant::now(), result.clone()));
         }
         Ok(result)
     }
 
-    pub fn image(&self, item: &Wallpaper, full: bool, store: &Store) -> Result<PathBuf, String> {
-        let thumbnail = if item.thumbs.small.is_empty() {
-            &item.thumbs.large
-        } else {
-            &item.thumbs.small
+    pub fn image(
+        &self,
+        item: &Wallpaper,
+        full: bool,
+        store: &Store,
+    ) -> Result<PathBuf, String> {
+        let agent = self.agent.as_ref().ok_or_else(|| "Wallhaven no está disponible".to_string())?;
+        let url = if full { &item.path } else {
+            if item.thumbs.small.is_empty() { &item.thumbs.large } else { &item.thumbs.small }
         };
-        let (url, prefix, folder, limit) = if full {
-            (
-                &item.path,
-                "https://w.wallhaven.cc/",
-                "downloads",
-                LIMIT_IMAGE,
-            )
-        } else {
-            (
-                thumbnail,
-                "https://th.wallhaven.cc/",
-                "thumbnails-small",
-                LIMIT_THUMB,
-            )
-        };
-        if item.id.len() != 6 || !item.id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            return Err("Identificador de Wallhaven no válido".into());
+        if url.is_empty() {
+            return Err("Wallhaven no devolvió una URL de imagen".into());
         }
-        let extension = url
-            .rsplit_once('.')
-            .map(|(_, ext)| ext)
-            .filter(|ext| matches!(*ext, "jpg" | "png" | "webp"))
-            .ok_or("Formato de imagen de Wallhaven no compatible")?;
-        if !url.starts_with(prefix) || !url.ends_with(&format!("{}.{extension}", item.id)) {
-            return Err("URL de imagen de Wallhaven no válida".into());
+        let mut response = agent.get(url).call()
+            .map_err(|error| format!("No se pudo descargar la imagen: {error}"))?;
+        let mut bytes = Vec::new();
+        response.body_mut().as_reader().read_to_end(&mut bytes)
+            .map_err(|error| format!("No se pudo leer la imagen: {error}"))?;
+        if bytes.len() > if full { 40 * 1024 * 1024 } else { 2 * 1024 * 1024 } {
+            return Err("La imagen de Wallhaven supera el límite seguro".into());
         }
-        if full && item.file_size > limit {
-            return Err("La imagen supera el límite de descarga de 40 MiB".into());
-        }
+        let folder = if full { "downloads" } else { "thumbnails-small" };
         let directory = store.paths().cache.join("wallhaven").join(folder);
-        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-        let path = directory.join(format!("wallhaven-{}.{extension}", item.id));
-        if !path.is_file() {
-            let bytes = read_body(self.agent.get(url).call().map_err(network_error)?, limit)?;
-            image::guess_format(&bytes)
-                .map_err(|error| format!("Imagen de Wallhaven no válida: {error}"))?;
-            let temporary = path.with_extension(format!(
-                "{}.{}.tmp",
-                std::process::id(),
-                NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
-            ));
-            let result = (|| -> io::Result<()> {
-                let mut file = fs::OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .open(&temporary)?;
-                file.write_all(&bytes)?;
-                fs::rename(&temporary, &path)
-            })();
-            if let Err(error) = result {
-                let _ = fs::remove_file(&temporary);
-                return Err(error.to_string());
-            }
-            if !full {
-                trim_thumbnails(&directory, &path);
-            }
-        }
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let extension = if bytes.starts_with(&[0xff, 0xd8, 0xff]) { "jpg" }
+            else if bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47]) { "png" }
+            else if bytes.len() >= 12 && &bytes[8..12] == b"WEBP" { "webp" }
+            else { "img" };
+        let path = directory.join(format!("{}.{}", item.id, extension));
+        fs::write(&path, bytes).map_err(|error| error.to_string())?;
         Ok(path)
-    }
-}
-
-fn network_error(error: ureq::Error) -> String {
-    match error {
-        ureq::Error::StatusCode(429) => {
-            "Wallhaven limitó las solicitudes (429). Reintenta en un minuto.".into()
-        }
-        ureq::Error::StatusCode(code) => format!("Wallhaven respondió HTTP {code}"),
-        other => format!("No se pudo conectar con Wallhaven: {other}"),
-    }
-}
-
-fn read_body(response: ureq::http::Response<ureq::Body>, limit: u64) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    response
-        .into_body()
-        .into_reader()
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("No se pudo completar la descarga: {error}"))?;
-    if bytes.len() as u64 > limit {
-        return Err("Respuesta de Wallhaven demasiado grande".into());
-    }
-    Ok(bytes)
-}
-
-fn trim_thumbnails(directory: &std::path::Path, keep: &std::path::Path) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    let mut files: Vec<_> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if !matches!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("jpg" | "png" | "webp")
-            ) {
-                return None;
-            }
-            let meta = entry.metadata().ok()?;
-            Some((
-                meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                meta.len(),
-                path,
-            ))
-        })
-        .collect();
-    files.sort_unstable();
-    let mut size = files.iter().map(|(_, len, _)| len).sum::<u64>();
-    for (_, len, path) in files {
-        if size <= 50 * 1024 * 1024 {
-            break;
-        }
-        if path != keep && fs::remove_file(path).is_ok() {
-            size -= len;
-        }
     }
 }

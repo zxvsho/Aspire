@@ -120,7 +120,8 @@ impl App {
                 if let Some(z) = z {
                     // тащим от того места, где поверхность реально стоит
                     let start = (sx, sy);
-                    self.press = Some(Press { sid, act: z.act.clone(), button, x, y, zone: z.r, ax: x + sx as f64, ay: y + sy as f64, moved: false, start, origin: (sx, sy) });
+                    let (ax, ay) = (x + sx as f64, y + sy as f64);
+                    self.press = Some(Press { sid, act: z.act.clone(), button, x, y, zone: z.r, ax, ay, moved: false, start, origin: (sx, sy) });
                     if z.act.is_drag() && button == 0x110 {
                         self.on_drag(x, y);
                         self.set_cursor(Cur::Grab);
@@ -142,6 +143,7 @@ impl App {
                 self.mark(sid);
             }
             PointerEventKind::Release { button, .. } => {
+                self.ptr = Some((sid, x, y));
                 let p = self.press.take();
                 self.mark(sid);
                 if let Some(p) = p {
@@ -286,6 +288,13 @@ impl App {
     }
 
     pub(crate) fn on_drag_end(&mut self, p: &Press) {
+        if let Act::DockDrag(from) = &p.act {
+            if p.moved {
+                if let Some((sid, x, y)) = self.ptr {
+                    self.dock_reorder_drop(*from, sid, x, y);
+                }
+            }
+        }
         if let Act::MDrag = p.act {
             self.mdrag = None;
         }
@@ -308,9 +317,13 @@ impl App {
             }
             self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_)));
         }
-        if let Act::SSlider(..) = p.act {
-            // ползунок отпустили: теперь пересчитать обои (если это был их ползунок)
-            self.sync_wall();
+        if let Act::SSlider(key, ..) = p.act {
+            if matches!(key, "mango_mouse_speed" | "mango_trackpad_speed" | "mango_axis_scroll_factor") {
+                self.apply_mango_input_settings();
+            } else {
+                // ползунок отпустили: теперь пересчитать обои (если это был их ползунок)
+                self.sync_wall();
+            }
         }
         if let Act::WDrag(_) = p.act {
             // виджет переставили: обои под ним другие; крест гаснет

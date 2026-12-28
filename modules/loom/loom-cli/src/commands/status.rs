@@ -1,4 +1,4 @@
-//! `loom status`: resumen de tema, fondo, targets e historial.
+//! `loom status`: resumen de tema, fondo e historial.
 
 use crate::output::Out;
 use loom_core::error::Result;
@@ -14,10 +14,6 @@ pub(crate) fn status_command(out: &Out, store: &Store, tinty: &Tinty) -> Result<
     }
 
     if out.json {
-        let overrides = json!({
-            "semantic": &status.overrides.semantic,
-            "ansi": &status.overrides.ansi,
-        });
         return out.json(&json!({
             "current": &status.current,
             "tinty": {
@@ -28,10 +24,8 @@ pub(crate) fn status_command(out: &Out, store: &Store, tinty: &Tinty) -> Result<
             "own_themes": status.own_themes,
             "favorites": status.favorites,
             "history": status.history,
-            "targets": &status.config.targets,
             "live": status.config.live,
             "wallpaper_folder": &status.config.wallpaper_folder,
-            "overrides": overrides,
         }));
     }
 
@@ -53,19 +47,9 @@ pub(crate) fn status_command(out: &Out, store: &Store, tinty: &Tinty) -> Result<
     out.data(format!("propios:   {}", status.own_themes));
     out.data(format!("favoritos: {}", status.favorites));
     out.data(format!("historial: {}", status.history));
-    if status.config.targets.is_empty() {
-        out.data("targets:   (ninguno)");
-    } else {
-        out.data(format!("targets:   {}", status.config.targets.join(", ")));
-    }
     out.data(format!(
         "live:      {}",
         if status.config.live { "sí" } else { "no" }
-    ));
-    out.data(format!(
-        "overrides: {} semánticos, {} ANSI",
-        status.overrides.semantic.len(),
-        status.overrides.ansi.len()
     ));
     Ok(())
 }

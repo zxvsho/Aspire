@@ -8,6 +8,7 @@ m_repo() {
     view) echo aspire-view ;;
     play) echo aspire-play ;;
     shot) echo aspire-shot ;;
+    loom) echo loom ;;
     login) echo aspire-greet ;;
     *) return 1 ;;
   esac

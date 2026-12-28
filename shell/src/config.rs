@@ -46,7 +46,7 @@ pub const ANIM_SPEEDS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 #[serde(default, rename_all = "camelCase")]
 pub struct Widget {
     pub id: u32,
-    /// clock | graph | net | media | cal | note
+    /// clock | graph | net | media | viz | scene | cal | note
     pub kind: String,
     pub on: bool,
     pub x: i32,
@@ -67,6 +67,10 @@ pub struct Widget {
     /// reloj: segundos, fecha; nota: texto
     pub seconds: bool,
     pub date: bool,
+    /// estilo suave: líneas en vez de píxeles
+    pub soft: bool,
+    /// patrón de aparición: circle | doors | rain | diamonds | spiral
+    pub appear: String,
     pub text: String,
 }
 
@@ -87,6 +91,8 @@ impl Default for Widget {
             label: true,
             seconds: true,
             date: true,
+            soft: false,
+            appear: "none".into(),
             text: String::new(),
         }
     }
@@ -97,9 +103,15 @@ impl Widget {
         let mut w = Widget { id, kind: kind.into(), ..Default::default() };
         if kind == "clock" {
             w.frame = false;
+        } else if kind == "scene" {
+            w.style = "stage".into();
         }
         w
     }
+}
+
+fn old_theme_apps_version() -> u8 {
+    0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -107,6 +119,12 @@ impl Widget {
 pub struct Settings {
     /// idioma de la interfaz: "" — por idioma del sistema, o código de aspire_px::i18n::LANGS ("ru", "en", "pt-BR", "de"…)
     pub lang: String,
+    /// última pestaña abierta en Ajustes; se conserva entre sesiones.
+    pub last_settings_tab: String,
+    /// subpestaña de color para volver a Ajustes donde se dejó.
+    pub last_settings_color_page: u8,
+    /// último desplazamiento (scroll) dentro de la pestaña de Ajustes; se conserva entre sesiones.
+    pub last_settings_scroll: i32,
     // color: preset o acento propio (#rrggbb, vacío — preset)
     pub palette: String,
     pub accent: String,
@@ -139,6 +157,10 @@ pub struct Settings {
     pub blur_shell: bool,
     pub blur_term: bool,
     pub animations: bool,
+    /// conservar el fotograma anterior y erosionarlo al cambiar la paleta o el fondo
+    pub theme_wave: bool,
+    /// trazar los bordes del fondo nuevo antes de revelarlo
+    pub wall_outline: bool,
     /// multiplicador de duración de animaciones: 0.5 — más rápido, 2 — más lento
     pub anim_speed: f32,
     /// patrón de revelado: dither | scan | noise | wipe | blocks (aspire-px gfx::Reveal)
@@ -160,16 +182,36 @@ pub struct Settings {
     pub touchpad_tap: bool,
     pub touchpad_natural: bool,
     pub icon_theme: String,
+    /// Iconos personalizados por ID del archivo .desktop.
+    pub app_icons: std::collections::BTreeMap<String, String>,
     /// íconos de programas pixelados: rejilla limpia 16–30 celdas (aspire-px pixelate)
     pub icon_pixel: bool,
     /// íconos pixelados — en 4 tonos de paleta, no en sus propios colores
     pub icon_tint: bool,
+    /// coloración de los iconos pixelados: vacío/acento, duo, mono o #rrggbb
+    pub icon_tone: String,
+    /// intensidad de la coloración de paleta (0…1)
+    pub icon_mix: f32,
+    /// saturación del color propio de los iconos (0…2)
+    pub icon_vivid: f32,
+    /// contorno de iconos pixelados: soft | dark | none
+    pub icon_edge: String,
+    /// tamaño de celda de iconos pixelados: 0 — automático, 1…6 — fijo
+    pub icon_cell: i32,
+    /// iluminar la parte superior y sombrear la inferior de los iconos
+    pub icon_shade: bool,
     /// sus propios wallpapers (ruta); vacío — wallpapers pixelados de paleta
     pub wallpaper: String,
+    /// Overrides de fondo por nombre de salida; valor vacío usa los píxeles de la paleta.
+    pub wallpapers_by_output: std::collections::BTreeMap<String, String>,
     /// dibujar fondo yo mismo; desactivar deja capa de fondo a app de wallpaper animado externo
     pub wall_engine: bool,
     /// carpeta de selección de wallpapers (walls.rs); vacío — ~/Pictures/Wallpapers, carpeta de wallpapers actuales o ~/Pictures
     pub wall_dir: String,
+    /// estado del selector de fondos entre aperturas (modo, selección y desplazamiento).
+    pub wall_picker_carousel: bool,
+    pub wall_picker_selection: String,
+    pub wall_picker_grid_top: usize,
     /// pixelización de sus propios wallpapers: 1 — tal cual, después celdas más grandes (wall::cell)
     pub wall_pixel: i32,
     /// "fill" — llenar pantalla (recortar sobrante), "fit" — ajustar completo, campos de color de fondo
@@ -214,12 +256,19 @@ pub struct Settings {
     /// programas ajenos que recolor colorea por paleta (THEME_APPS; ajustes → color → programas,
     /// instalador); aspire desactivado no se toca. Hasta 2.7 — appThemes: foot, cava, starship además de los demás
     pub theme_apps: Vec<String>,
+    /// Versión de migración de las integraciones de aplicaciones.
+    #[serde(default = "old_theme_apps_version")]
+    pub(crate) theme_apps_version: u8,
     /// terminal para lo que abre la shell: vacío — $TERMINAL o la primera instalada
     pub default_terminal: String,
     /// navegador predeterminado (.desktop): vacío — el del sistema
     pub default_browser: String,
-    /// gestor de archivos para carpetas: aspire-files | favnyr | system
+    /// editor predeterminado (.desktop): vacío — el del sistema
+    pub default_editor: String,
+    /// gestor de archivos para carpetas: aspire-files | system
     pub default_files: String,
+    /// Wi-Fi backend preference: auto | iwd | networkmanager
+    pub network_backend: String,
     pub clock_seconds: bool,
     pub clock_date: bool,
     pub task_width: i32,
@@ -245,6 +294,13 @@ pub struct Settings {
     pub bar_float: bool,
     /// Borde de la barra con el color de acento del tema.
     pub bar_border: bool,
+    /// modo «pila»: tres placas separadas (izquierda, centro y derecha) en lugar de una barra continua
+    #[serde(alias = "barIsland")]
+    pub bar_pila: bool,
+    /// estilo del lanzador: classic | card | style5 | power3 | power5 | bottom
+    pub launcher_style: String,
+    /// carpeta de imágenes para el estilo 5 del lanzador (vacío = carpeta de fondos)
+    pub launcher_img_dir: String,
     /// Longitud de la barra como porcentaje de cada pantalla (altura para las barras laterales).
     pub bar_width_pc: i32,
     /// margen de barra flotante desde bordes de pantalla, px
@@ -295,9 +351,6 @@ pub struct Settings {
     /// margen OSD desde borde de pantalla (arriba — desde bajo de barra), px; por centro no se necesita (#8)
     pub osd_offset: i32,
 
-    /// cortina para transmisiones (curtain.rs): "blur", "pixels", "wall"; celda de píxeles en px
-    pub curtain_style: String,
-    pub curtain_cell: i32,
 
     // ventanas flotantes
     pub float_media: bool,
@@ -326,6 +379,11 @@ pub struct Settings {
     pub mango_blur: bool,
     pub mango_blur_layer: bool,
     pub mango_shadows: bool,
+    pub mango_shadow_only_floating: bool,
+    pub mango_shadow_size: i32,
+    pub mango_shadow_blur: i32,
+    pub mango_shadow_color: String,
+    pub mango_shadow_alpha: i32,
     pub mango_no_border_single: bool,
     pub mango_no_radius_single: bool,
     pub mango_smart_gaps: bool,
@@ -341,6 +399,19 @@ pub struct Settings {
     pub mango_numlock: bool,
     pub mango_trackpad_dwt: bool,
     pub mango_mouse_natural: bool,
+    /// MangoWM input: mouse pointer speed (-1.0 to 1.0).
+    pub mango_mouse_speed: f32,
+    /// MangoWM input: trackpad pointer speed (-1.0 to 1.0).
+    pub mango_trackpad_speed: f32,
+    /// MangoWM input: mouse and trackpad scroll displacement factor (0.1 to 10.0).
+    pub mango_axis_scroll_factor: f32,
+    /// Vista general y hotarea (MangoWM 0.19+).
+    pub mango_hotarea: bool,
+    pub mango_hotarea_size: i32,
+    pub mango_hotarea_corner: i32,
+    pub mango_hotarea_no_fs: bool,
+    pub mango_ov_gappi: i32,
+    pub mango_ov_gappo: i32,
     /// Asigna programas a espacios: «app_id=tag» separado por comas (se escribe como tags en aspire-rule.toml).
     pub app_tags: String,
 
@@ -350,6 +421,8 @@ pub struct Settings {
     pub dock_side: String,
     /// never | smart | always
     pub dock_hide: String,
+    /// pixel keeps Aspire's original dock; floating uses the rounded surface style
+    pub dock_style: String,
     pub dock_size: i32,
     /// animación de iconos al pasar el ratón: grow | wave | lift | none
     pub dock_anim: String,
@@ -360,6 +433,16 @@ pub struct Settings {
     pub dock_launcher: bool,
     pub dock_trash: bool,
     pub dock_pins: Vec<String>,
+    /// onda bajo el puntero: los iconos vecinos crecen al pasar el ratón
+    pub dock_wave: bool,
+    /// intensidad de la onda (0.0 a 1.0)
+    pub dock_wave_intensity: f32,
+    /// cuentas no leídas: badge sobre iconos con notificaciones pendientes
+    pub dock_badge: bool,
+    /// barra de progreso sobre el icono (descargas, copias…)
+    pub dock_progress: bool,
+    /// acciones secundarias al mantener pulsado / clic derecho
+    pub dock_actions: bool,
 
     // cursor: aspire (pixelado en paleta) | system
     pub cursor: String,
@@ -369,6 +452,8 @@ pub struct Settings {
     // fuentes (pestaña «fuentes»): familias fontconfig, "" — por defecto
     /// shell: "" — Tiny5 (pixelado)
     pub font_shell: String,
+    /// pantalla de bloqueo: "" — la fuente del shell
+    pub font_lock: String,
     /// aspire-files y aspire-view: "" — como shell
     pub font_files: String,
     pub font_view: String,
@@ -376,8 +461,8 @@ pub struct Settings {
     pub font_ui: String,
     /// terminal: "" — Monocraft / Terminess, de lo contrario familia
     pub font_mono: String,
-    /// kitty: con paleta también aplicamos perfil pixelado y fuente
-    pub kitty_pixel: bool,
+    /// tamaño de la fuente monoespaciada en pt: 0 — automático
+    pub font_mono_pt: i32,
     /// tamaño para fuentes no pixeladas de programas, pt: 0 — 11
     pub font_pt: i32,
     /// navegadores de familia Firefox: menús clic derecho, listas y sugerencias en paleta
@@ -447,12 +532,36 @@ pub struct Settings {
     pub backup_keep: u32,
     /// ecualizador de ventana emergente de música y módulo `media`: estilo de widget (bars, line…) o "off" (#13)
     pub media_viz: String,
+    /// paleta del ecualizador: theme | cover | hue | mono
+    pub media_viz_color: String,
+    /// tamaño de celda de los visualizadores de música, px (1–4)
+    pub media_viz_cell: i32,
+    /// ganancia previa al dibujo del espectro (0.2–3)
+    pub media_viz_sensitivity: f32,
+    /// persistencia al bajar el nivel, 0 — inmediata; 0.95 — suave
+    pub media_viz_smooth: f32,
+    /// mantener un indicador de pico por banda
+    pub media_viz_peaks: bool,
+    /// reflejar los estilos de suelo bajo su línea base
+    pub media_viz_reflect: bool,
+    /// destellos aleatorios ligados al nivel del espectro
+    pub media_viz_sparks: bool,
+    /// apariencia de las portadas: sharp | cubes | circle
+    pub media_cover: String,
     /// qué muestra ventana emergente de música: cover | lyrics | both | minimal (#13)
     pub media_view: String,
+    /// temporizador rápido desde el lanzador ("10m tea"…)
+    pub media_timer: bool,
+    /// selector de color para ecualizador y popups de música
+    pub media_pick_color: bool,
+    /// búsqueda de portadas: off | local | youtube
+    pub media_cover_search: String,
     /// sus propios nombres de dispositivos de audio: nombre PipeWire (`pactl list sinks`) → cómo mostrar
     pub audio_names: std::collections::BTreeMap<String, String>,
     /// portal: diálogo de archivos aspire-files (si no — GTK)
     pub portal_files: bool,
+    /// Aspire administra mango-portals.conf en xdg-desktop-portal.
+    pub manage_portals: bool,
 
     // actualizaciones (update.rs)
     /// comprobar sola cada update_every horas (0 — solo por botón)
@@ -471,7 +580,7 @@ pub struct Settings {
 fn group(m: &str) -> i32 {
     match m {
         "launcher" => 0,
-        "workspaces" => 1,
+        "workspaces" | "layout" => 1,
         "tray" => 3,
         "net" | "netspeed" | "bt" | "kb" | "cpu" | "ram" | "temp" | "bat" | "profile" | "night" | "privacy" => 4,
         "vol" | "media" => 5,
@@ -483,6 +592,7 @@ fn group(m: &str) -> i32 {
 pub const ALL_MODULES: &[(&str, &str)] = &[
     ("launcher", "меню программ"),
     ("workspaces", "столы"),
+    ("layout", "layout"),
     ("tasks", "окна"),
     ("media", "музыка"),
     ("tray", "трей"),
@@ -510,7 +620,9 @@ pub const ALL_MODULES: &[(&str, &str)] = &[
     ("sep", "разделитель"),
 ];
 
-/// Tipos de popup de música (#13): portada con ecualizador, portada y letra, letra o modo compacto.
+/// Integraciones compatibles con el interruptor de paleta de terminales.
+pub const THEME_TERMINALS: &[&str] = &["kitty", "foot", "alacritty", "ghostty", "starship", "omp"];
+
 /// Aplicaciones externas que usan la paleta (themeApps): id, nombre y configuración que se escribe. La shell, la pantalla de inicio,
 /// los bordes del compositor y las plantillas propias siempre se incluyen; el cursor usa una clave independiente.
 pub const THEME_APPS: &[(&str, &str, &str)] = &[
@@ -518,6 +630,7 @@ pub const THEME_APPS: &[(&str, &str, &str)] = &[
     ("qt", "Qt и KDE", "qt6ct, kdeglobals"),
     ("kitty", "kitty", "строка include в kitty.conf"),
     ("vscode", "VS Code", "theme extension for Code, VSCodium, Cursor and Windsurf"),
+    ("zed", "Zed", "generated theme selected automatically"),
     ("btop", "btop", "тема aspire"),
     ("firefox", "Firefox", "меню: userChrome.css"),
     ("mangohud", "MangoHud", "только наш конфиг"),
@@ -526,16 +639,25 @@ pub const THEME_APPS: &[(&str, &str, &str)] = &[
     ("ghostty", "Ghostty", "themes/aspire-shell"),
     ("cava", "cava", "градиент полос"),
     ("starship", "starship", "палитра приглашения"),
-    ("favnyr", "Favnyr", "tema aspire-core.toml"),
+    ("omp", "Oh My Posh", "динамическая палитра приглашения"),
+    ("yazi", "Yazi", "tema theme.toml"),
+    ("htop", "htop", "esquema ANSI Aspire"),
 ];
 /// claves de versiones anteriores: las lee la migración (load), `config check` no las llama desconocidas
-const RETIRED: &[&str] = &["appThemes", "shotDir", "shotCopy", "shotSave", "shotLoupe", "shotNotify", "shotDelay", "shotConfirm", "agentPolkit", "automount", "automountOpen", "portalCast", "stacking", "titlebars", "phoneButtons", "phoneWidget", "phoneCustom", "backupDaily", "nightForce", "nightGeo", "nightOnH", "nightOffH"];
+const RETIRED: &[&str] = &["appThemes", "shotDir", "shotCopy", "shotSave", "shotLoupe", "shotNotify", "shotDelay", "shotConfirm", "agentPolkit", "automount", "automountOpen", "portalCast", "stacking", "titlebars", "phoneButtons", "phoneWidget", "phoneCustom", "backupDaily", "nightForce", "nightGeo", "nightOnH", "nightOffH", "curtainStyle", "curtainCell", "automationRules"];
 
+/// Tipos de popup de música (#13): portada con ecualizador, portada y letra, letra o modo compacto.
 pub const MEDIA_VIEWS: &[(&str, &str)] = &[("cover", "обложка"), ("both", "обложка и текст"), ("lyrics", "текст"), ("minimal", "коротко")];
 
 /// Valores en píxeles ajustables con las flechas de Ajustes: clave, mínimo, máximo e incremento.
 pub const NUMS: &[(&str, i32, i32, i32)] = &[
     ("win_gap", 0, 64, 2),
+    ("mango_shadow_size", 2, 48, 2),
+    ("mango_shadow_blur", 0, 64, 2),
+    ("mango_shadow_alpha", 10, 100, 5),
+    ("mango_hotarea_size", 4, 64, 2),
+    ("mango_ov_gappi", 0, 64, 2),
+    ("mango_ov_gappo", 0, 128, 4),
     ("win_left", 0, 128, 2),
     ("win_right", 0, 128, 2),
     ("win_top", 0, 128, 2),
@@ -563,6 +685,9 @@ impl Default for Settings {
         let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         Settings {
             lang: String::new(),
+            last_settings_tab: "color".into(),
+            last_settings_color_page: 0,
+            last_settings_scroll: 0,
             palette: "blood".into(),
             accent: String::new(),
             tint: 1.0,
@@ -574,6 +699,8 @@ impl Default for Settings {
             blur_shell: true,
             blur_term: true,
             animations: true,
+            theme_wave: false,
+            wall_outline: false,
             anim_speed: 1.0,
             reveal: "fade".into(),
             reveal_grain: 1,
@@ -592,11 +719,22 @@ impl Default for Settings {
             touchpad_tap: true,
             touchpad_natural: true,
             icon_theme: String::new(),
+            app_icons: Default::default(),
             icon_pixel: true,
             icon_tint: false,
+            icon_tone: String::new(),
+            icon_mix: 1.0,
+            icon_vivid: 1.1,
+            icon_edge: "soft".into(),
+            icon_cell: 0,
+            icon_shade: true,
             wallpaper: crate::wall::default_wallpaper_path().to_string_lossy().into_owned(),
+            wallpapers_by_output: Default::default(),
             wall_engine: true,
             wall_dir: String::new(),
+            wall_picker_carousel: false,
+            wall_picker_selection: String::new(),
+            wall_picker_grid_top: 0,
             wall_pixel: 1,
             wall_fit: "fill".into(),
             wall_tone: String::new(),
@@ -620,9 +758,12 @@ impl Default for Settings {
             privacy_cam: true,
             privacy_screen: true,
             theme_apps: THEME_APPS.iter().map(|a| a.0.to_string()).collect(),
+            theme_apps_version: 1,
             default_terminal: String::new(),
             default_browser: String::new(),
+            default_editor: String::new(),
             default_files: "aspire-files".into(),
+            network_backend: "iwd".into(),
             clock_seconds: false,
             clock_date: true,
             task_width: 190,
@@ -637,6 +778,9 @@ impl Default for Settings {
             bar_v: 1,
             bar_float: false,
             bar_border: true,
+            bar_pila: false,
+            launcher_style: "classic".into(),
+            launcher_img_dir: String::new(),
             bar_width_pc: 100,
             bar_outputs: vec![],
             bar_margin: 6,
@@ -663,8 +807,6 @@ impl Default for Settings {
             osd_pos: "bottom".into(),
             notif_offset: 10,
             osd_offset: 64,
-            curtain_style: "blur".into(),
-            curtain_cell: 24,
             float_media: true,
             float_pip: true,
             float_apps: String::new(),
@@ -685,6 +827,11 @@ impl Default for Settings {
             mango_blur: true,
             mango_blur_layer: true,
             mango_shadows: false,
+            mango_shadow_only_floating: false,
+            mango_shadow_size: 10,
+            mango_shadow_blur: 15,
+            mango_shadow_color: "black".into(),
+            mango_shadow_alpha: 60,
             mango_no_border_single: false,
             mango_no_radius_single: false,
             mango_smart_gaps: false,
@@ -700,10 +847,20 @@ impl Default for Settings {
             mango_numlock: true,
             mango_trackpad_dwt: true,
             mango_mouse_natural: false,
+            mango_mouse_speed: 0.0,
+            mango_trackpad_speed: 0.5,
+            mango_axis_scroll_factor: 1.0,
+            mango_hotarea: true,
+            mango_hotarea_size: 10,
+            mango_hotarea_corner: 2,
+            mango_hotarea_no_fs: true,
+            mango_ov_gappi: 5,
+            mango_ov_gappo: 30,
             app_tags: String::new(),
             dock: true,
             dock_side: "bottom".into(),
             dock_hide: "smart".into(),
+            dock_style: "pixel".into(),
             dock_size: 40,
             dock_anim: "grow".into(),
             dock_bounce: true,
@@ -711,15 +868,21 @@ impl Default for Settings {
             dock_running: true,
             dock_launcher: true,
             dock_trash: true,
+            dock_wave: true,
+            dock_wave_intensity: 0.6,
+            dock_badge: true,
+            dock_progress: true,
+            dock_actions: true,
             cursor: "aspire".into(),
             cursor_size: 24,
             font_size: 0,
             font_shell: String::new(),
+            font_lock: String::new(),
             font_files: String::new(),
             font_view: String::new(),
             font_ui: String::new(),
             font_mono: String::new(),
-            kitty_pixel: true,
+            font_mono_pt: 0,
             font_pt: 0,
             browser_menus: true,
             browser_font: false,
@@ -730,7 +893,7 @@ impl Default for Settings {
             custom_binds: vec![],
             kb_layout: String::new(),
             kb_switch: "grp:alt_shift_toggle".into(),
-            game_fullscreen: false,
+            game_fullscreen: true,
             game_vrr: true,
             game_tearing: false,
             game_cache: true,
@@ -756,9 +919,21 @@ impl Default for Settings {
             backup_schedule: "monthly".into(),
             backup_keep: 7,
             media_viz: "bars".into(),
+            media_viz_color: "cover".into(),
+            media_viz_cell: 1,
+            media_viz_sensitivity: 1.0,
+            media_viz_smooth: 0.6,
+            media_viz_peaks: true,
+            media_viz_reflect: true,
+            media_viz_sparks: true,
+            media_cover: "sharp".into(),
             media_view: "cover".into(),
+            media_timer: true,
+            media_pick_color: true,
+            media_cover_search: "local".into(),
             audio_names: Default::default(),
             portal_files: true,
+            manage_portals: true,
             update_check: true,
             update_every: 6,
             update_channel: "release".into(),
@@ -771,6 +946,10 @@ impl Default for Settings {
 impl Settings {
     pub fn theme_enabled(&self, app: &str) -> bool {
         self.theme_apps.iter().any(|a| a == app)
+    }
+
+    pub fn all_terminal_themes_enabled(&self) -> bool {
+        THEME_TERMINALS.iter().all(|id| self.theme_enabled(id))
     }
 
     pub fn set_theme_app(&mut self, app: &str, enabled: bool) {
@@ -840,10 +1019,42 @@ impl Settings {
                 *s = s.chars().take(64).collect();
             }
         };
-        for f in [&mut self.font_shell, &mut self.font_files, &mut self.font_view, &mut self.font_ui, &mut self.font_mono, &mut self.icon_theme, &mut self.cursor] {
+        let font_name = |s: &mut String| {
+            let raw = s.trim();
+            let (family, style) = raw.split_once(":style=").unwrap_or((raw, ""));
+            let clean = |part: &str| part.chars().filter(|c| !c.is_control() && "\"\\'`$;,{}<>|&#=:".find(*c).is_none()).collect::<String>().trim().to_string();
+            let family = clean(family);
+            let style = clean(style);
+            *s = if style.is_empty() { family } else { format!("{family}:style={style}") };
+            if s.chars().count() > 64 {
+                *s = s.chars().take(64).collect();
+            }
+        };
+        for f in [&mut self.font_shell, &mut self.font_lock, &mut self.font_files, &mut self.font_view, &mut self.font_ui, &mut self.font_mono] {
+            font_name(f);
+        }
+        for f in [&mut self.icon_theme, &mut self.cursor] {
             name(f);
         }
         self.lang = aspire_px::i18n::normalize(&self.lang).into();
+        if crate::settings::find(&self.last_settings_tab).is_none() {
+            self.last_settings_tab = "color".into();
+        }
+        self.last_settings_color_page = self.last_settings_color_page.min(2);
+        self.wall_picker_grid_top = self.wall_picker_grid_top.min(100_000);
+        if self.wall_picker_selection.len() > 4096 || self.wall_picker_selection.chars().any(char::is_control) {
+            self.wall_picker_selection.clear();
+        }
+        self.app_icons.retain(|id, icon| {
+            !id.is_empty()
+                && id.len() <= 256
+                && !id.chars().any(char::is_control)
+                && !icon.is_empty()
+                && icon.len() <= 4096
+                && !icon.chars().any(char::is_control)
+                && !icon.contains("..")
+                && (!icon.contains('/') || icon.starts_with('/'))
+        });
         // Baldosas del centro de control: solo conocidas, sin duplicados y limitadas a una fila.
         let mut seen = std::collections::HashSet::new();
         self.control_tiles.retain(|k| crate::control::TILES.iter().any(|t| t.0 == k) && seen.insert(k.clone()));
@@ -884,7 +1095,20 @@ impl Settings {
         self.bar_outputs.dedup();
         self.bar_outputs.truncate(16);
         self.cursor_size = self.cursor_size.clamp(16, 96);
+        if !matches!(self.icon_tone.as_str(), "" | "duo" | "mono") && crate::theme::parse_hex(&self.icon_tone).is_none() {
+            self.icon_tone.clear();
+        }
+        if !matches!(self.icon_edge.as_str(), "soft" | "dark" | "none") {
+            self.icon_edge = "soft".into();
+        }
+        self.icon_cell = self.icon_cell.clamp(0, 6);
+        self.icon_mix = if self.icon_mix.is_finite() { self.icon_mix.clamp(0.0, 1.0) } else { 1.0 };
+        self.icon_vivid = if self.icon_vivid.is_finite() { self.icon_vivid.clamp(0.0, 2.0) } else { 1.1 };
         self.dock_size = self.dock_size.clamp(24, 96);
+        self.dock_wave_intensity = if self.dock_wave_intensity.is_finite() { self.dock_wave_intensity.clamp(0.0, 1.0) } else { 0.6 };
+        if !matches!(self.dock_style.as_str(), "pixel" | "floating") {
+            self.dock_style = "pixel".into();
+        }
         self.bar_height = self.bar_height.clamp(24, 48);
         self.lock_after = self.lock_after.min(1440);
         self.screen_off_after = self.screen_off_after.min(1440);
@@ -896,7 +1120,6 @@ impl Settings {
             self.backup_schedule = "monthly".into();
         }
         self.update_every = self.update_every.clamp(1, 168);
-        self.curtain_cell = self.curtain_cell.clamp(4, 128);
         self.wall_pixel = self.wall_pixel.clamp(1, 64);
         let fin = |v: f32, d: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
         // Igual que el control deslizante: por debajo de 0.15 los paneles casi no se ven y sus sombras y desenfoque parecen bordes rotos (#8).
@@ -909,6 +1132,7 @@ impl Settings {
         self.float_w = fin(self.float_w, 0.65, 0.2, 0.98);
         self.float_h = fin(self.float_h, 0.75, 0.2, 0.98);
         self.wall_dim = fin(self.wall_dim, 0.0, 0.0, 0.9);
+        self.font_mono_pt = self.font_mono_pt.clamp(0, 48);
         self.font_pt = self.font_pt.clamp(0, 48);
         self.binds.retain(|id, k| id != "stacking" && (k.is_empty() || crate::keys::key_ok(k)));
         self.custom_binds.retain(|c| c.key.is_empty() || crate::keys::key_ok(&c.key));
@@ -929,22 +1153,44 @@ impl Settings {
         self.theme_apps.sort_by_key(|a| THEME_APPS.iter().position(|t| t.0 == a));
         self.theme_apps.dedup();
         // programas predeterminados: solo valores conocidos o nombres seguros
-        if !matches!(self.default_files.as_str(), "aspire-files" | "favnyr" | "system") {
+        if !matches!(self.default_files.as_str(), "aspire-files" | "system") {
             self.default_files = "aspire-files".into();
         }
         self.default_terminal.retain(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
         self.default_browser.retain(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        self.default_editor.retain(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        if !matches!(self.network_backend.as_str(), "auto" | "iwd" | "networkmanager") {
+            self.network_backend = "auto".into();
+        }
+        if !matches!(self.launcher_style.as_str(), "classic" | "card" | "style5" | "power3" | "power5" | "bottom") {
+            self.launcher_style = "classic".into();
+        }
+        self.mango_mouse_speed = if self.mango_mouse_speed.is_finite() { self.mango_mouse_speed.clamp(-1.0, 1.0) } else { 0.0 };
+        self.mango_trackpad_speed = if self.mango_trackpad_speed.is_finite() { self.mango_trackpad_speed.clamp(-1.0, 1.0) } else { 0.5 };
+        self.mango_axis_scroll_factor = if self.mango_axis_scroll_factor.is_finite() { self.mango_axis_scroll_factor.clamp(0.1, 10.0) } else { 1.0 };
         if self.tray_mode != "arrow" {
             self.tray_mode = "icons".into();
         }
         if !matches!(self.menu_icon.as_str(), "dots" | "distro" | "aspire") {
             self.menu_icon = "dots".into();
         }
-        if self.media_viz != "off" && !crate::widgets::STYLES.iter().any(|(k, _)| *k == self.media_viz) {
+        if self.media_viz != "off" && !crate::widgets::VIZ_STYLES.iter().any(|(k, _)| *k == self.media_viz) {
             self.media_viz = "bars".into();
+        }
+        if !crate::widgets::VIZ_COLORS.iter().any(|(k, _)| *k == self.media_viz_color) {
+            self.media_viz_color = "theme".into();
+        }
+        self.media_viz_cell = self.media_viz_cell.clamp(1, 4);
+        self.media_viz_sensitivity = if self.media_viz_sensitivity.is_finite() { self.media_viz_sensitivity.clamp(0.2, 3.0) } else { 1.0 };
+        self.media_viz_smooth = if self.media_viz_smooth.is_finite() { self.media_viz_smooth.clamp(0.0, 0.95) } else { 0.6 };
+        if !crate::widgets::MEDIA_COVERS.iter().any(|(id, _)| *id == self.media_cover) {
+            self.media_cover = "sharp".into();
         }
         if !MEDIA_VIEWS.iter().any(|(k, _)| *k == self.media_view) {
             self.media_view = "cover".into();
+        }
+        if !matches!(self.media_cover_search.as_str(), "off" | "local" | "youtube") {
+            self.media_cover_search = "local".into();
         }
         if !crate::notif::POS.iter().any(|(k, _)| *k == self.notif_pos) {
             self.notif_pos = "top-right".into();
@@ -1070,14 +1316,16 @@ impl Settings {
         let known = base.as_object().cloned().unwrap_or_default();
         let (mut bad, mut unknown) = (vec![], vec![]);
         for (k, x) in user {
-            if !known.contains_key(k) {
-                if !RETIRED.contains(&k.as_str()) {
+            // barIsland fue el nombre anterior del modo pila: se acepta al leer, se guarda como barPila
+            let name = if k == "barIsland" { "barPila" } else { k.as_str() };
+            if !known.contains_key(name) {
+                if !RETIRED.contains(&k.as_str()) && k != "barIsland" {
                     unknown.push(k.clone());
                 }
                 continue;
             }
             let mut one = base.clone();
-            one[k] = x.clone();
+            one[name] = x.clone();
             if serde_json::from_value::<Settings>(one).is_err() {
                 bad.push(k.clone());
             }
@@ -1098,6 +1346,12 @@ impl Settings {
             "reveal_grain" => self.reveal_grain,
             "night_temp" => self.night_temp,
             "win_gap" => self.win_gap,
+            "mango_shadow_size" => self.mango_shadow_size,
+            "mango_shadow_blur" => self.mango_shadow_blur,
+            "mango_shadow_alpha" => self.mango_shadow_alpha,
+            "mango_hotarea_size" => self.mango_hotarea_size,
+            "mango_ov_gappi" => self.mango_ov_gappi,
+            "mango_ov_gappo" => self.mango_ov_gappo,
             "win_left" => self.win_left,
             "win_right" => self.win_right,
             "win_top" => self.win_top,
@@ -1129,6 +1383,12 @@ impl Settings {
             "reveal_grain" => self.reveal_grain = v,
             "night_temp" => self.night_temp = v,
             "win_gap" => self.win_gap = v,
+            "mango_shadow_size" => self.mango_shadow_size = v,
+            "mango_shadow_blur" => self.mango_shadow_blur = v,
+            "mango_shadow_alpha" => self.mango_shadow_alpha = v,
+            "mango_hotarea_size" => self.mango_hotarea_size = v,
+            "mango_ov_gappi" => self.mango_ov_gappi = v,
+            "mango_ov_gappo" => self.mango_ov_gappo = v,
             "win_left" => self.win_left = v,
             "win_right" => self.win_right = v,
             "win_top" => self.win_top = v,
@@ -1151,12 +1411,12 @@ impl Settings {
 
     /// Indica si el reproductor está visible sin el popup de sonido: módulo `media` en la barra o widget de música.
     pub fn media_placed(&self) -> bool {
-        self.on_bar("media") || self.widgets.iter().any(|w| w.on && w.kind == "media")
+        self.on_bar("media") || self.widgets.iter().any(|w| w.on && matches!(w.kind.as_str(), "media" | "poster" | "strip" | "scene"))
     }
 
-    /// Indica si el ecualizador se dibuja fuera de los popups: en el módulo `media` (si no está desactivado) o en el widget de música.
+    /// Indica si el ecualizador se dibuja fuera de los popups: en la barra, el widget de música o el espectro independiente.
     pub fn viz_placed(&self) -> bool {
-        (self.on_bar("media") && self.media_viz != "off") || self.widgets.iter().any(|w| w.on && w.kind == "media")
+        (self.on_bar("media") && self.media_viz != "off") || self.widgets.iter().any(|w| w.on && matches!(w.kind.as_str(), "media" | "viz" | "poster" | "strip" | "scene"))
     }
 
     /// Devuelve los módulos de una zona de la barra: 0 izquierda, 1 centro y 2 derecha.
@@ -1196,16 +1456,19 @@ impl Settings {
     fn migrate_theme_apps(&mut self, raw: &str) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else { return };
         if let Some(old) = v.get("themeApps").and_then(|x| x.as_array()) {
-            let had_all_previous = THEME_APPS.iter().filter(|(id, _, _)| !matches!(*id, "favnyr" | "vscode")).all(|(id, _, _)| old.iter().any(|x| x.as_str() == Some(id)));
-            if had_all_previous {
-                for app in ["vscode", "favnyr"] {
-                    if !self.theme_apps.iter().any(|enabled| enabled == app) {
-                        self.theme_apps.push(app.into());
+            if self.theme_apps_version == 0 {
+                let had_all_previous = THEME_APPS.iter().filter(|(id, _, _)| !matches!(*id, "vscode" | "zed" | "yazi" | "htop" | "omp")).all(|(id, _, _)| old.iter().any(|x| x.as_str() == Some(id)));
+                if had_all_previous {
+                    for app in ["vscode", "zed", "yazi", "htop", "omp"] {
+                        if !self.theme_apps.iter().any(|enabled| enabled == app) {
+                            self.theme_apps.push(app.into());
+                        }
                     }
                 }
+                self.theme_apps_version = 1;
             }
             self.theme_apps.retain(|app| app != "rio");
-            self.theme_apps.retain(|app| !matches!(app.as_str(), "nvim" | "fastfetch"));
+            self.theme_apps.retain(|app| app != "nvim");
             return;
         }
         if v.get("themeApps").is_some() {
@@ -1214,6 +1477,7 @@ impl Settings {
         let Some(old) = v.get("appThemes").and_then(|x| x.as_array()) else { return };
         let had = |id: &str| old.iter().any(|x| x.as_str() == Some(id));
         self.theme_apps = THEME_APPS.iter().map(|a| a.0).filter(|id| !matches!(*id, "foot" | "cava" | "starship") || had(id)).map(String::from).collect();
+        self.theme_apps_version = 1;
     }
 
     fn migrate(&mut self, raw: &str) {
@@ -1269,12 +1533,20 @@ impl Settings {
         serde_json::to_string_pretty(self).unwrap_or_default() + "\n"
     }
 
+    pub fn save_preserving_unknown(&self) -> std::io::Result<()> {
+        let current = serde_json::to_value(self).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+        let old = std::fs::read_to_string(settings_path()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let merged = preserve_unknown(current, old);
+        let text = serde_json::to_string_pretty(&merged).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))? + "\n";
+        write_atomic(&settings_path(), &text)
+    }
+
     /// Genera los ajustes de apariencia compartidos por todos los módulos (~/.config/aspire-shell/style.json); aspire_px::look lee las mismas claves.
     /// Solo incluye las opciones definidas; si se omiten, prevalece el preset.
     pub fn style_value(&self) -> serde_json::Value {
-        const KEYS: [&str; 21] = [
+        const KEYS: [&str; 28] = [
             "preset", "palette", "accent", "tint", "glass", "lift", "inner", "light", "lang", "reveal", "revealGrain", "animations", "animSpeed", "lite", "iconTheme", "blurShell", "iconPixel", "iconTint",
-            "fontShell", "fontFiles", "fontView",
+            "iconTone", "iconMix", "iconVivid", "iconEdge", "iconCell", "iconShade", "fontShell", "fontLock", "fontFiles", "fontView",
         ];
         let all = serde_json::to_value(self).unwrap_or_default();
         let mut o = serde_json::Map::new();
@@ -1326,6 +1598,10 @@ impl Settings {
         }
     }
 
+    pub fn lock_font_family(&self) -> String {
+        if self.font_lock.is_empty() { self.font_family() } else { self.font_lock.clone() }
+    }
+
     pub fn accent_rgb(&self) -> u32 {
         if let Some(h) = crate::theme::parse_hex(&self.accent) {
             return h;
@@ -1351,15 +1627,43 @@ impl Settings {
     }
 }
 
+fn preserve_unknown(current: serde_json::Value, old: serde_json::Value) -> serde_json::Value {
+    let mut current = match current {
+        serde_json::Value::Object(current) => current,
+        other => return other,
+    };
+    let old = match old {
+        serde_json::Value::Object(old) => old,
+        _ => return serde_json::Value::Object(current),
+    };
+    for (key, value) in old {
+        let name = if key == "barIsland" { "barPila" } else { key.as_str() };
+        if !current.contains_key(name) && !RETIRED.contains(&key.as_str()) && key != "barIsland" {
+            current.insert(key.clone(), value.clone());
+        }
+    }
+    serde_json::Value::Object(current)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::{Settings, Widget};
 
     fn load(raw: &str) -> Settings {
         let mut s = Settings::lenient(raw);
         s.migrate(raw);
         s.migrate_seps();
         s
+    }
+
+    #[test]
+    fn outside_release_preserves_unknown_settings_and_drops_retired_keys() {
+        let current = serde_json::to_value(Settings::default()).unwrap();
+        let old = serde_json::json!({"userExtension": {"enabled": true}, "backupDaily": true, "barIsland": true});
+        let merged = super::preserve_unknown(current, old);
+        assert_eq!(merged["userExtension"]["enabled"], true);
+        assert!(merged.get("backupDaily").is_none());
+        assert!(merged.get("barIsland").is_none());
     }
 
     #[test]
@@ -1385,6 +1689,101 @@ mod tests {
     }
 
     #[test]
+    fn standalone_spectrum_widget_requests_audio_without_placing_the_player() {
+        let mut settings = Settings::default();
+        settings.bar_left.clear();
+        settings.bar_center.clear();
+        settings.bar_right.clear();
+        settings.media_viz = "off".into();
+        settings.widgets.clear();
+        assert!(!settings.viz_placed());
+
+        settings.widgets.push(Widget::new(1, "viz"));
+        assert!(settings.viz_placed());
+        assert!(!settings.media_placed());
+    }
+
+    #[test]
+    fn terminal_palette_master_is_on_only_when_every_managed_terminal_is_enabled() {
+        let mut settings = Settings::default();
+        assert!(settings.all_terminal_themes_enabled());
+
+        settings.set_theme_app("foot", false);
+        assert!(!settings.all_terminal_themes_enabled());
+
+        settings.theme_apps.clear();
+        assert!(!settings.all_terminal_themes_enabled());
+    }
+
+    #[test]
+    fn terminal_font_size_is_independent_and_bounded() {
+        let settings = Settings::from_text(r#"{"fontPt":15,"fontMonoPt":18}"#);
+        assert_eq!(settings.font_pt, 15);
+        assert_eq!(settings.font_mono_pt, 18);
+        assert_eq!(Settings::from_text(&settings.to_json()).font_mono_pt, 18);
+        assert_eq!(Settings::from_text(r#"{"fontMonoPt":99}"#).font_mono_pt, 48);
+        assert_eq!(Settings::default().font_mono_pt, 0);
+    }
+
+    #[test]
+    fn lock_font_defaults_to_shell_and_is_serialized() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.lock_font_family(), defaults.font_family());
+        let settings = Settings::from_text(r#"{"fontLock":"Inter:style=Medium"}"#);
+        assert_eq!(settings.lock_font_family(), "Inter:style=Medium");
+        assert_eq!(Settings::from_text(&settings.to_json()).font_lock, "Inter:style=Medium");
+    }
+
+    #[test]
+    fn pixel_icon_settings_roundtrip_and_are_bounded() {
+        let settings = Settings::from_text(r##"{"iconTone":"#12abef","iconMix":1.4,"iconVivid":-1,"iconEdge":"dark","iconCell":12,"iconShade":false}"##);
+        assert_eq!(settings.icon_tone, "#12abef");
+        assert_eq!(settings.icon_mix, 1.0);
+        assert_eq!(settings.icon_vivid, 0.0);
+        assert_eq!(settings.icon_edge, "dark");
+        assert_eq!(settings.icon_cell, 6);
+        assert!(!settings.icon_shade);
+        let reloaded = Settings::from_text(&settings.to_json());
+        assert_eq!(reloaded.icon_tone, settings.icon_tone);
+        assert_eq!(reloaded.icon_edge, settings.icon_edge);
+        assert_eq!(reloaded.icon_cell, settings.icon_cell);
+    }
+
+    #[test]
+    fn all_twelve_music_visualizers_are_valid_settings() {
+        assert_eq!(crate::widgets::VIZ_STYLES.len(), 12);
+        assert_eq!(Settings::default().media_viz_color, "cover");
+        for (style, _) in crate::widgets::VIZ_STYLES {
+            let settings = Settings::from_text(&format!(r#"{{"mediaViz":"{style}"}}"#));
+            assert_eq!(settings.media_viz, *style);
+        }
+        let settings = Settings::from_text(r#"{"mediaVizColor":"hue","mediaVizCell":7}"#);
+        assert_eq!(settings.media_viz_color, "hue");
+        assert_eq!(settings.media_viz_cell, 4);
+        let settings = Settings::from_text(r#"{"mediaVizSensitivity":9,"mediaVizSmooth":-1,"mediaVizPeaks":false,"mediaVizReflect":false,"mediaVizSparks":false}"#);
+        assert_eq!(settings.media_viz_sensitivity, 3.0);
+        assert_eq!(settings.media_viz_smooth, 0.0);
+        assert!(!settings.media_viz_peaks);
+        assert!(!settings.media_viz_reflect);
+        assert!(!settings.media_viz_sparks);
+        for cover in ["sharp", "vinyl", "disc", "cubes"] {
+            let settings = Settings::from_text(&format!(r#"{{"mediaCover":"{cover}"}}"#));
+            assert_eq!(settings.media_cover, cover);
+        }
+    }
+
+    #[test]
+    fn music_scene_widget_uses_a_scene_layout_and_enables_audio() {
+        let scene = Widget::new(42, "scene");
+        assert_eq!(scene.style, "stage");
+        let mut settings = Settings::default();
+        settings.widgets.push(scene);
+        assert!(settings.media_placed());
+        assert!(settings.viz_placed());
+        assert_eq!(crate::widgets::SCENES.len(), 4);
+    }
+
+    #[test]
     fn update_signature_checks_are_on_by_default() {
         assert_eq!(Settings::default().update_verify, "auto");
     }
@@ -1395,9 +1794,11 @@ mod tests {
     }
 
     #[test]
-    fn game_fullscreen_is_opt_in_but_can_be_enabled_explicitly() {
-        assert!(!Settings::default().game_fullscreen);
+    fn game_fullscreen_and_performance_are_enabled_by_default_but_remain_configurable() {
+        assert!(Settings::default().game_fullscreen);
+        assert!(Settings::default().game_profile);
         assert!(Settings::from_text(r#"{"gameFullscreen":true}"#).game_fullscreen);
+        assert!(!Settings::from_text(r#"{"gameFullscreen":false}"#).game_fullscreen);
     }
 
     #[test]
@@ -1406,6 +1807,35 @@ mod tests {
         assert_eq!(Settings::from_text(r#"{"menuIcon":"aspire"}"#).menu_icon, "aspire");
         assert_eq!(Settings::from_text(r#"{"menuIcon":"distro"}"#).menu_icon, "distro");
         assert_eq!(Settings::from_text(r#"{"menuIcon":"bogus"}"#).menu_icon, "dots");
+    }
+
+    #[test]
+    fn last_settings_tab_is_saved_and_invalid_tabs_fall_back_to_color() {
+        assert_eq!(Settings::from_text(r#"{"lastSettingsTab":"mango"}"#).last_settings_tab, "mango");
+        assert_eq!(Settings::from_text(r#"{"lastSettingsTab":"not-a-tab"}"#).last_settings_tab, "color");
+    }
+
+    #[test]
+    fn last_settings_color_page_and_wall_picker_state_round_trip() {
+        let settings = Settings::from_text(
+            r#"{"lastSettingsColorPage":2,"wallPickerCarousel":true,"wallPickerSelection":"/walls/a.png","wallPickerGridTop":3}"#,
+        );
+        assert_eq!(settings.last_settings_color_page, 2);
+        assert!(settings.wall_picker_carousel);
+        assert_eq!(settings.wall_picker_selection, "/walls/a.png");
+        assert_eq!(settings.wall_picker_grid_top, 3);
+
+        let invalid = Settings::from_text(r#"{"lastSettingsColorPage":99,"wallPickerGridTop":999999}"#);
+        assert_eq!(invalid.last_settings_color_page, 2);
+        assert_eq!(invalid.wall_picker_grid_top, 100_000);
+    }
+
+    #[test]
+    fn app_icon_overrides_are_persisted_and_invalid_paths_are_removed() {
+        let settings = Settings::from_text(r#"{"appIcons":{"org.example.editor":"/tmp/editor.png","bad":"../secret.png"}}"#);
+        assert_eq!(settings.app_icons.get("org.example.editor").map(String::as_str), Some("/tmp/editor.png"));
+        assert!(!settings.app_icons.contains_key("bad"));
+        assert_eq!(Settings::from_text(&settings.to_json()).app_icons, settings.app_icons);
     }
 
     #[test]
@@ -1502,19 +1932,22 @@ mod tests {
     }
 
     #[test]
-    fn existing_theme_selection_drops_removed_fastfetch_and_neovim_integrations() {
-        let old = r#"{"themeApps":["gtk","qt","kitty","fastfetch","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
+    fn existing_theme_selection_drops_removed_neovim_integration() {
+        let old = r#"{"themeApps":["gtk","qt","kitty","nvim","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
         let migrated = Settings::from_text(old);
-        assert!(!migrated.theme_enabled("fastfetch"));
         assert!(!migrated.theme_enabled("nvim"));
         assert!(migrated.theme_enabled("vscode"));
-        assert!(migrated.theme_enabled("favnyr"));
-        let opted_out = r#"{"themeApps":["qt","kitty","fastfetch","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
+        assert!(migrated.theme_enabled("zed"));
+        let opted_out = r#"{"themeApps":["qt","kitty","nvim","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship"]}"#;
         let opted_out = Settings::from_text(opted_out);
-        assert!(!opted_out.theme_enabled("fastfetch"));
         assert!(!opted_out.theme_enabled("nvim"));
         assert!(!opted_out.theme_enabled("vscode"));
-        assert!(!opted_out.theme_enabled("favnyr"));
+    }
+
+    #[test]
+    fn disabled_zed_integration_stays_disabled_after_migration() {
+        let old = r#"{"themeAppsVersion":1,"themeApps":["gtk","qt","kitty","vscode","btop","firefox","mangohud","foot","alacritty","ghostty","cava","starship","yazi","htop","omp"]}"#;
+        assert!(!Settings::from_text(old).theme_enabled("zed"));
     }
 
 

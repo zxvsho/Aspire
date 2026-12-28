@@ -56,6 +56,14 @@ for m in aspire-files aspire-view aspire-play aspire-shot; do
   licence "$m"
   [[ -f $M/$m/config/$m.desktop ]] && install -Dm644 "$M/$m/config/$m.desktop" "$D/share/applications/$m.desktop"
 done
+if want loom; then
+  install -Dm755 "$HERE/bin/loom" "$D/bin/loom"
+  install -Dm755 "$HERE/bin/loom-gui" "$D/bin/loom-gui"
+  install -Dm644 "$M/loom/assets/loom.desktop" "$D/share/applications/loom.desktop"
+  install -Dm644 "$M/loom/assets/loom.svg" "$D/share/icons/hicolor/scalable/apps/loom.svg"
+  install -Dm644 "$M/loom/assets/loom-symbolic.svg" "$D/share/icons/hicolor/symbolic/apps/loom-symbolic.svg"
+  licence loom
+fi
 if want aspire-greet; then
   install -Dm755 "$HERE/bin/aspire-greet" "$D/bin/aspire-greet"
   licence aspire-greet

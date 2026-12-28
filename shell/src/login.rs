@@ -194,8 +194,10 @@ pub fn wall_other(job: Option<crate::wall::Job>) {
         Some(j) => {
             let key = format!("pixel|{}", j.key());
             if wanted(&key) {
-                if let Ok((Some(img), _)) = crate::wall::prepare(&j) {
-                    wall(&img, &key);
+                if let Ok(prepared) = crate::wall::prepare(&j) {
+                    if let Some(img) = prepared.first() {
+                        wall(&img, &key);
+                    }
                 }
             }
         }
@@ -438,8 +440,10 @@ fn sync() -> i32 {
         "desktop" => {
             let job = crate::wall::Job::new(&set, &t, w, h, crate::wall::own(&set));
             let key = job.key();
-            if let Ok((Some(img), _)) = crate::wall::prepare(&job) {
-                wall(&img, &key);
+            if let Ok(prepared) = crate::wall::prepare(&job) {
+                if let Some(img) = prepared.first() {
+                    wall(&img, &key);
+                }
             }
         }
         "pixel" => wall_other(Some(crate::wall::Job::new(&set, &t, w, h, None))),

@@ -39,7 +39,7 @@ When the bar moves to another edge, Aspire recreates its Wayland surface so Mang
 
 ## Colors, Lite Mode, and Animations
 
-The Aspire palette generates ANSI colors for Kitty and Foot, GTK 3/4 themes, and MangoWM focus colors. Mango fragments are written at the root and under `[global]`, and Aspire asks Mango to reload them. htop and Yazi are not given shell-specific themes; they use the terminal's own ANSI colors. `aspire-fastfetch` runs the user's Fastfetch config and supplies `sea.gif` as a CLI logo override without rewriting that config.
+The Aspire palette generates ANSI colors for Kitty and Foot, GTK 3/4 themes, and MangoWM focus colors. Mango fragments are written at the root and under `[global]`, and Aspire asks Mango to reload them. htop and Yazi are not given shell-specific themes; they use the terminal's own ANSI colors.
 
 Aspire Shell surfaces use their own entrance animation, independent of MangoWM's regular window animations. Lite mode (`lite`) disables blur and animations to save resources, so the new transition is not shown when `lite=true`. Turn lite mode off in Settings → Appearance to try it.
 
@@ -47,7 +47,7 @@ Music cover thumbnails are center-cropped to a square and downscaled with the La
 
 ## Greeter
 
-`shell/src/login.rs` syncs shell settings to `look.json` and `wall.png` for `aspire-greet`, whose source is in `modules/aspire-greet/`. `shell/assets/aspire-logo.lua` is used by the CLI/Fastfetch header, not by the greeter. The shared lock/login code does not draw the old kanji or animate that logo.
+`shell/src/login.rs` syncs shell settings to `look.json` and `wall.png` for `aspire-greet`, whose source is in `modules/aspire-greet/`. `shell/assets/aspire-logo.lua` is a CLI logo asset, not used by the greeter. The shared lock/login code does not draw the old kanji or animate that logo.
 
 ## What VRR Means
 

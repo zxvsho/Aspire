@@ -15,7 +15,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, head_w: i32) {
     let y = crate::settings::title(ui, b.x, b.y, head_w, "свои темы — щелчок применяет");
     let cw = (b.w - (COLS - 1) * 8) / COLS;
     // Deja la zona inferior para importar, con las tarjetas ocupando el espacio restante.
-    let rows = ((b.bottom() - 118 - y) / (CARD_H + 6)).max(1);
+    let rows = ((b.bottom() - 90 - y) / (CARD_H + 6)).max(1);
     let shown = (rows * COLS) as usize;
     if st.themes.is_empty() {
         ui.text_in(PX, R::new(b.x, y, b.w, 22), "sin temas guardados — importa un YAML o crea uno con LOOM", t.text_faint);
@@ -52,18 +52,19 @@ pub fn tab(ui: &mut Ui, st: &State, b: R, head_w: i32) {
     // Importar YAML al fondo para dejar más espacio a las tarjetas.
     let choose = crate::tf!("выбрать", "choose", "escolher");
     let import = crate::tf!("импорт", "import", "importar");
-    let y0 = b.bottom() - 84;
+    let note = if !st.yaml_theme_note.is_empty() { st.yaml_theme_note.as_str() } else { st.theme_note.as_str() };
+    let note_h = if note.is_empty() { 0 } else { 18 };
+    let y0 = b.bottom() - note_h - 56;
     let path_w = b.w - 84;
     let focused = st.field_focus == Some("yaml_theme");
     let name_focused = st.field_focus == Some("yaml_name_theme");
     ui.field(R::new(b.x, y0, path_w, 26), &st.yaml_field, "ruta o importar YAML base16/base24 (.yaml/.yml)", focused, false, Act::SField("yaml_theme"));
     ui.button(R::new(b.x + path_w + 4, y0, 80, 26), &choose, "folder", Tone::Plain, false, true, Act::SCycle("theme_base16_pick"));
     let name_w = b.w - 118;
-    ui.field(R::new(b.x, y0 + 32, name_w, 26), &st.yaml_name_field, "nombre del tema (vacío = el del YAML)", name_focused, false, Act::SField("yaml_name_theme"));
-    ui.button(R::new(b.right() - 110, y0 + 32, 110, 26), &import, "import", Tone::Plain, false, true, Act::SCycle("theme_base16_import"));
-    let note = if !st.yaml_theme_note.is_empty() { &st.yaml_theme_note } else { &st.theme_note };
+    ui.field(R::new(b.x, y0 + 30, name_w, 26), &st.yaml_name_field, "nombre del tema (vacío = el del YAML)", name_focused, false, Act::SField("yaml_name_theme"));
+    ui.button(R::new(b.right() - 110, y0 + 30, 110, 26), &import, "import", Tone::Plain, false, true, Act::SCycle("theme_base16_import"));
     if !note.is_empty() {
-        ui.cv.text_in(ui.f, PX, R::new(b.x, y0 + 62, b.w, 18), note, t.text_dim);
+        ui.cv.text_in(ui.f, PX, R::new(b.x, b.bottom() - note_h, b.w, 18), note, t.text_dim);
     }
 }
 

@@ -2,7 +2,6 @@
 //! la CLI y delega toda la lógica en `loom-core`.
 
 pub(crate) mod apply;
-pub(crate) mod color;
 pub(crate) mod completions;
 pub(crate) mod config;
 pub(crate) mod doctor;

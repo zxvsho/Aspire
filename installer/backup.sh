@@ -12,11 +12,11 @@ SNAP_KEEP=3
 # every file the installer may write outside its own cache, one per line
 snapshot_list() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}" b n src
-  for b in aspire-shell aspire aspire-files aspire-view aspire-play aspire-shot aspire-agents; do printf 'G %s\n' "$BIN/$b"; done
-  printf 'G %s\n' "$CFG/xdg-desktop-portal/mango-portals.conf" "$CFG/xdg-desktop-portal/sway-portals.conf" \
+  for b in aspire-shell aspire aspire-files aspire-view aspire-play aspire-shot loom loom-gui aspire-agents; do printf 'G %s\n' "$BIN/$b"; done
+  printf 'G %s\n' "$CFG/xdg-desktop-portal/mango-portals.conf" "$CFG/xdg-desktop-portal/sway-portals.conf" "$CFG/ohmyposh/aspire-dinamico.omp.json" \
     "$CFG/environment.d/60-aspire-path.conf" "$CFG/fontconfig/conf.d/50-aspire-pixel.conf" "$STATE/install.json" \
     "$HOME/.zshrc" "$CFG/starship.toml" \
-    "$data/applications/aspire-files.desktop" "$data/applications/aspire-view.desktop" "$data/applications/aspire-play.desktop" "$data/applications/aspire-shot.desktop" \
+    "$data/applications/aspire-files.desktop" "$data/applications/aspire-view.desktop" "$data/applications/aspire-play.desktop" "$data/applications/aspire-shot.desktop" "$data/applications/loom.desktop" \
     "$data/xdg-desktop-portal/portals/aspire.portal" "$data/xdg-desktop-portal/portals/aspire-agents.portal" \
     "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.aspire.service" \
     "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.aspireagents.service" \

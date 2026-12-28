@@ -5,6 +5,10 @@ use crate::app::*;
 use crate::{dbus, wm};
 use std::time::Duration;
 
+fn beat_pulse(previous: f32, bass: f32, pulse: f32) -> f32 {
+    if bass > 0.42 && bass - previous > 0.16 { 1.0 } else { pulse * 0.84 }
+}
+
 impl App {
     // ── mensajes de hilos ─────────────────────────────────────────────────────
     pub(crate) fn on_msg(&mut self, m: Msg) {
@@ -41,6 +45,12 @@ impl App {
                 }
             }
             Msg::Ipc(cmd) => self.ipc(&cmd),
+            Msg::Caffeine(active) => {
+                self.st.caffeine = active;
+                if self.st.modal == Some(Modal::Power) {
+                    self.dirty(&SKind::Modal);
+                }
+            }
             Msg::Audio(a) => {
                 let touched = self.st.audio.ready && (a.volume != self.st.audio.volume || a.muted != self.st.audio.muted);
                 self.st.audio = a;
@@ -51,12 +61,28 @@ impl App {
                 self.dirty_where(|k| matches!(k, SKind::Bar | SKind::Popup | SKind::Osd) || (tab && *k == SKind::Modal));
             }
             Msg::Viz(v) => {
-                // ~30 veces por segundo: redibujar solo lo que tiene ecualizador (ventana emergente con reproductor,
+                // ~60 veces por segundo: redibujar solo lo que tiene ecualizador (ventana emergente con reproductor,
                 // widget de música, barra con módulo media), no todos los bares y widgets en todos los monitores
+                if v.is_empty() {
+                    self.st.viz_peaks.clear();
+                    self.st.viz_bass = 0.0;
+                    self.st.viz_beat = 0.0;
+                } else if self.st.viz_peaks.len() != v.len() {
+                    self.st.viz_peaks.clone_from(&v);
+                } else {
+                    for (peak, level) in self.st.viz_peaks.iter_mut().zip(&v) {
+                        *peak = level.max(*peak * 0.985);
+                    }
+                }
+                if !v.is_empty() {
+                    let bass = v.iter().take(4).sum::<f32>() / v.len().min(4).max(1) as f32;
+                    self.st.viz_beat = beat_pulse(self.st.viz_bass, bass, self.st.viz_beat);
+                    self.st.viz_bass = bass;
+                }
                 self.st.viz = v;
                 let (s, pop) = (&self.st.set, crate::popups::shows_viz(&self.st));
                 let bar = s.on_bar("media") && s.media_viz != "off";
-                let ws: Vec<u32> = s.widgets.iter().filter(|w| w.on && w.kind == "media").map(|w| w.id).collect();
+                let ws: Vec<u32> = s.widgets.iter().filter(|w| w.on && matches!(w.kind.as_str(), "media" | "poster" | "strip" | "viz" | "scene")).map(|w| w.id).collect();
                 self.dirty_where(|k| match k {
                     SKind::Popup => pop,
                     SKind::Bar => bar,
@@ -78,8 +104,9 @@ impl App {
                     self.dirty(&SKind::Popup);
                 }
             }
+            Msg::Picked(result) => self.dropped(result),
             Msg::Art(url, img) => {
-                self.st.art.insert(url, img.map(std::rc::Rc::new));
+                self.st.art.insert(url, img.map(aspire_px::photo::Photo::new));
                 self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Widget(_)));
             }
             Msg::Notif(n) => self.on_notif(n),
@@ -128,6 +155,23 @@ impl App {
                 if show && self.st.set.osd_bright && !self.st.popup_is("control") && !self.st.popup_is("bright") {
                     self.show_osd("bright");
                 }
+            }
+            Msg::WifiQr(result) => {
+                self.st.wifi_qr_busy = false;
+                if self.st.modal != Some(Modal::Settings) || self.st.stab != "net" {
+                    return;
+                }
+                match result {
+                    Ok(image) => {
+                        self.st.wifi_qr = Some(std::rc::Rc::new(image));
+                        self.st.wifi_qr_note = crate::tf!("QR para compartir la red conectada", "Scan this QR to share the connected Wi-Fi", "Escanea este QR para compartir el Wi-Fi conectado").to_string();
+                    }
+                    Err(error) => {
+                        self.st.wifi_qr = None;
+                        self.st.wifi_qr_note = error;
+                    }
+                }
+                self.dirty(&SKind::Modal);
             }
             Msg::Ddc(d) => self.ddc_found(d),
             Msg::DdcVal(bus, v) => {
@@ -211,8 +255,9 @@ impl App {
                     self.dirty(&SKind::Modal);
                 }
             }
-            Msg::Wall(n, prepared) => self.wall_ready(n, prepared),
+            Msg::Wall(n, prepared, outputs) => self.wall_ready(n, prepared, outputs),
             Msg::WallFrame(n, frame) => self.wall_frame(n, frame),
+            Msg::ThemeWave(n, images) => self.theme_wave_shot(n, images),
             Msg::WallsListed(gen, dir, files, more) => self.walls_listed(gen, dir, files, more),
             Msg::WallThumb(gen, i, carousel, img) => self.walls_thumb(gen, i, carousel, img),
             Msg::WallsAsked(folder, got, back) => self.walls_asked(folder, got, back),
@@ -221,8 +266,8 @@ impl App {
             Msg::LauncherDir(got) => self.launcher_dir_picked(got),
             Msg::Base16Picked(path) => self.theme_base16_picked(path),
             Msg::AppIconPicked(path) => self.app_icon_picked(path),
-            Msg::Curtain(n, imgs) => self.curtain_ready(n, imgs),
             Msg::Theme => {
+                self.theme_wave_recolored();
                 self.sync_wall();
                 self.res.icons.drop_cache();
                 self.st.restyle = crate::restyle::load();
@@ -242,12 +287,22 @@ impl App {
                 }
             }
             Msg::SetAdded(r) => self.sets_added(r),
+            Msg::FontFiles(result) => self.font_files_done(result),
         }
     }
 
     pub(crate) fn on_new_window(&mut self, id: u64) {
         // Restore the saved position for an application started by session recovery.
         self.session_place(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn beat_pulse_triggers_on_bass_onset_then_fades() {
+        assert_eq!(super::beat_pulse(0.1, 0.5, 0.2), 1.0);
+        assert!((super::beat_pulse(0.5, 0.51, 1.0) - 0.84).abs() < 0.001);
     }
 }
 

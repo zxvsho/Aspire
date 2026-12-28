@@ -394,7 +394,6 @@ impl Palette {
         );
         std::fs::write(wob_dir.join("wob.ini"), wob_cfg).context("no se pudo escribir wob.ini")?;
 
-        crate::favnyr_theme::apply(self)?;
 
         Ok(())
     }
@@ -1977,7 +1976,6 @@ fn apply_palette_transaction(
         config.join("foot/colors-dark.ini"),
         config.join("ghostty/themes/aspire"),
         config.join("mako/config"),
-        config.join("favnyr/config.toml"),
         home_config.join("zed/settings.json"),
         home_config.join("Code/User/settings.json"),
         crate::mango_config::active_path()?,
@@ -1985,7 +1983,6 @@ fn apply_palette_transaction(
         state_dir.join("tinty-theme"),
     ]
     .into_iter()
-    .chain(dirs::data_dir().map(|dir| dir.join("favnyr/themes/aspire-core.toml")))
     {
         if let Ok(target) = std::fs::read_link(&path) {
             let target = path.parent().unwrap_or_else(|| Path::new(".")).join(target);

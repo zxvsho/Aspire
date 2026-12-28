@@ -100,6 +100,7 @@ impl App {
             self.st.prof = p;
             self.dirty(&SKind::Bar);
             self.dirty(&SKind::Popup);
+            self.game_sync();
         }
     }
 

@@ -37,6 +37,9 @@ const TARGETS: &[&str] = &[
     "settings:color",
     "settings:bar",
     "settings:bar-look",
+    "settings:bar-look-end",
+    "settings:music",
+    "settings:music-end",
     "settings:bar-ws",
     "settings:bar-ws-fixed",
     "settings:color-themes",
@@ -50,16 +53,23 @@ const TARGETS: &[&str] = &[
     "settings:look-sets",
     "settings:wall",
     "settings:system",
+    "settings:sysinfo",
     "settings:sound",
     "settings:net",
     "settings:bt",
+    "settings:mango",
+    "settings:mango-input",
+    "settings:mango-end",
     "settings:about",
     "launcher",
+    "launcher:style5",
+    "launcher:power3",
     "launcher:calc",
     "launcher:find",
     "launcher:win",
     "launcher:cmd",
     "launcher:all",
+    "walls:carousel",
     "reply",
     "clipboard",
     "power",
@@ -85,11 +95,33 @@ const TARGETS: &[&str] = &[
     "popup:profile",
     "popup:tray",
     "walls",
+    "walls-carousel",
     "menu:widget",
     "widget:clock",
     "widget:graph",
     "widget:net",
     "widget:media",
+    "widget:poster",
+    "widget:poster-vinyl",
+    "widget:poster-disc",
+    "widget:poster-cubes",
+    "widget:strip",
+    "widget:viz-bars",
+    "widget:viz-blocks",
+    "widget:viz-wave",
+    "widget:viz-line",
+    "widget:viz-dots",
+    "widget:viz-scope",
+    "widget:viz-flame",
+    "widget:viz-fall",
+    "widget:viz-ring",
+    "widget:viz-stars",
+    "widget:viz-city",
+    "widget:viz-rain",
+    "widget:scene",
+    "widget:scene-turntable",
+    "widget:scene-karaoke",
+    "widget:scene-city",
     "widget:cal",
     "widget:weather",
     "widget:weather-s",
@@ -106,9 +138,6 @@ const TARGETS: &[&str] = &[
     "grid",
     "osd",
     "lock",
-    "curtain",
-    "curtain:badge",
-    "osd:curtain",
     "osd:bright",
     "settings:shots",
     "settings:windows",
@@ -206,8 +235,11 @@ pub fn run(args: &[String]) -> i32 {
         set.light = l;
     }
     crate::i18n::set(&set.lang);
-    let mut res = Res { icons: Icons::new(&set.icon_theme), fonts: Fonts::with(&set.font_family()), font: set.font_family(), iset: crate::app::icon_set(&set.icon_theme) };
-    res.icons.set_style(crate::theme::Theme::new(set.accent_rgb(), set.tint, set.glass, set.lift, set.inner, set.light).icon_ramp(), set.icon_pixel, set.icon_tint);
+    let set_font = set.font_family();
+    let lock_font = set.lock_font_family();
+    let mut res = Res { icons: Icons::new(&set.icon_theme), fonts: Fonts::with(&set_font), lock_fonts: Fonts::with(&lock_font), font: set_font, lock_font, iset: crate::app::icon_set(&set.icon_theme) };
+    let look = aspire_px::look::Look::from_json(&set.style_value(), Some(set.light));
+    res.icons.set_style(look.icon_style, set.icon_pixel);
     let mut st = State::new(set, mock_wm());
     st.apps = mock_apps();
     mock_tray(&mut st);
@@ -253,7 +285,7 @@ pub fn run(args: &[String]) -> i32 {
 /// --fit: надписи, которым не хватило места (длинные языки): обрезаны многоточием или по
 /// строкам, вылезли за свою обрезку, легли на другую надпись того же холста
 fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
-    let (kind, arg) = target.split_once(':').unwrap_or((target, ""));
+    let (kind, arg) = if target == "walls-carousel" { ("walls", "carousel") } else { target.split_once(':').unwrap_or((target, "")) };
     // образцы формы бара: свои настройки — только на этот снимок
     if kind == "bar" && !arg.is_empty() {
         let (set, media, wins) = (st.set.clone(), st.media.title.clone(), st.wm.wins.clone());
@@ -319,7 +351,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             st.set.bar_right = v(&["cpu", "ram", "gpu", "temp", "disk", "sep", "weather", "sep", "clock"]);
             mock_weather(st, true);
             let sy = &mut st.sys;
-            (sy.has_gpu, sy.gpu_sleep, sy.gpu_load, sy.gpu_temp, sy.disk) = (true, false, 0.42, 61.0, 0.73);
+            (sy.has_gpu, sy.gpu_sleep, sy.gpu_load_available, sy.gpu_load, sy.gpu_temp, sy.disk) = (true, false, true, 0.42, 61.0, 0.73);
             for i in 0..40 {
                 sy.h_gpu_load.push(((i * 5 % 13) as f32 / 13.0) * 0.9);
             }
@@ -339,11 +371,10 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
     st.popup = None;
     st.menu = None;
     st.osd = None;
-    st.curtain = None;
     st.locked = false;
     if st.wall.is_none() && (matches!(kind, "bar" | "lock") || target == "settings:wall") {
         // обои — как у шелла, только без нити
-        st.wall = crate::wall::prepare(&crate::wall::Job::new(&st.set, &st.t, 1920, 1080, crate::wall::source(st))).ok().and_then(|(img, _)| img).map(std::rc::Rc::new);
+        st.wall = crate::wall::prepare(&crate::wall::Job::new(&st.set, &st.t, 1920, 1080, crate::wall::source(st))).ok().and_then(|p| p.first()).map(std::rc::Rc::new);
     }
     let (w, h) = match kind {
         // бар как на мониторе 1920: с отступом и без тени, если он плашкой
@@ -359,7 +390,8 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         "settings" => {
             st.modal = Some(Modal::Settings);
             // ВКЛАДКА-end — та же вкладка, прокрученная до самого низа (проверка, что низ виден)
-            st.stab = crate::settings::find(arg.trim_end_matches("-end")).map(|t| t.id).unwrap_or("color");
+            let tab = arg.strip_suffix("-end").or_else(|| arg.strip_suffix("-input")).unwrap_or(arg);
+            st.stab = if matches!(tab, "bar-look" | "bar-ws" | "bar-ws-fixed") { "bar" } else { crate::settings::find(tab).map(|t| t.id).unwrap_or("color") };
             if arg == "backups" {
                 crate::backups::mock(st);
             }
@@ -378,7 +410,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.sel_widget = st.set.widgets.first().map(|w| w.id).unwrap_or(0);
             }
             // вкладка «бар», раздел «вид»: форма бара, отступы
-            st.bar_ed.page = match arg {
+            st.bar_ed.page = match tab {
                 "bar-look" => 1,
                 "bar-ws" | "bar-ws-fixed" => 2,
                 _ => 0,
@@ -407,7 +439,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             }
             if st.color_page == 1 {
                 let card = |name: &str, accent: u32, light: bool, wall: bool| crate::bundle::Card { name: name.into(), accent, light, wall, active: false };
-                st.themes = vec![card("ash-dark", 0xa8a29c, false, false), card("sakura evening", 0xd9577c, false, true), card("paper", 0x3a9fd0, true, false), card("amber-light", 0xd98e1f, true, true), card("venom", 0x5fae34, false, false)];
+                st.themes = vec![card("ash-dark", 0xa8a29c, false, false), card("sakura", 0xd9577c, false, true), card("paper", 0x3a9fd0, true, false), card("amber-light", 0xd98e1f, true, true), card("venom", 0x5fae34, false, false)];
                 st.theme_note = crate::tf!("сохранена: {}", "saved: {}", "salvo: {}", "ash-dark");
             }
             // обои с skwd-wall: он стоит и включён, выбрано видео (здесь — его кадр)
@@ -420,7 +452,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.set.wall_skwd = false;
                 st.skwd.pick = None;
             }
-            if matches!(arg, "bar-look" | "bar-ws" | "bar-ws-fixed") {
+            if matches!(tab, "bar-look" | "bar-ws" | "bar-ws-fixed") {
                 st.stab = "bar";
             }
             // «всегда пять», римские, значки окон, плоские: то, что в баре даёт настройка столов
@@ -461,8 +493,8 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             }
             if arg.starts_with("look") {
                 // наборы значков и курсоров этой машины (как их соберёт нить), на образце — с прокруткой к ним
-                let (ramp, pixel, tint) = (st.t.icon_ramp(), st.set.icon_pixel, st.set.icon_tint);
-                st.sets = Some(crate::iconsets::build(ramp, pixel, tint));
+                let style = aspire_px::icons::PixelStyle::from_json(&st.set.style_value(), &st.t);
+                st.sets = Some(crate::iconsets::build(style, st.set.icon_pixel));
                 st.sets_note = crate::tf!("поставлено: {}", "installed: {}", "instalado: {}", "Bibata-Modern-Ice");
             }
             if arg == "look-sets" {
@@ -505,6 +537,9 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         "launcher" | "clipboard" => {
             st.modal = Some(Modal::Launcher);
             st.launcher.open(kind == "clipboard", &st.apps, &st.wm.wins);
+            let style = if kind == "launcher" && matches!(arg, "style5" | "power3") { arg.to_string() } else { st.set.launcher_style.clone() };
+            st.set.launcher_style = style.clone();
+            st.launcher.set_style(&style);
             if kind == "clipboard" {
                 // свой буфер, не владельца: текст, картинка с миниатюрой и картинка, что ещё декодируется
                 st.launcher.pins = vec![];
@@ -529,7 +564,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 }
                 st.launcher.refresh(&st.apps, &st.wm.wins);
             }
-            crate::launcher::SIZE
+            crate::launcher::size_for_items(&style, kind == "clipboard", st.launcher.items.len())
         }
         "reply" => {
             st.modal = Some(Modal::Reply);
@@ -543,8 +578,8 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         }
         "walls" => {
             st.modal = Some(Modal::Walls);
-            crate::walls::mock(st);
-            crate::walls::SIZE
+            crate::walls::mock(st, arg == "carousel");
+            crate::walls::size(st.walls.carousel, (1920, 1080))
         }
         "popup" => {
             if arg == "profile" {
@@ -587,10 +622,13 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 // плеер виден, только когда модуля media в баре нет: --defaults)
                 let at = std::time::Instant::now();
                 st.media = crate::media::MediaState { inst: "mpv".into(), player: "mpv".into(), status: "Playing".into(), artist: "Ash Field".into(), title: "Pixel Rain".into(), art: String::new(), length: 245.0, pos: 83.0, at, played: Some(at) };
+                mock_art(st);
                 // второй плеер на паузе: в шапке всплывашки — переключатель «mpv 1/2» (#24)
                 let other = crate::media::MediaState { inst: "spotify".into(), player: "spotify".into(), status: "Paused".into(), title: "Dust".into(), ..Default::default() };
                 st.players = vec![st.media.clone(), other];
                 st.viz = (0..32).map(|i| ((i * 7 % 11) as f32 / 11.0) * 0.8 + 0.1).collect();
+                st.viz_peaks = st.viz.clone();
+                st.viz_beat = 0.8;
             }
             // виды всплывашки музыки (#13): без эквалайзера, с текстом (с метками, простым), коротко, текста нет
             if arg.starts_with("weather") {
@@ -626,11 +664,32 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             st.set.widgets.retain(|w| w.id != 900);
             // погода и скрипт (#6): размер и «нет данных» — суффиксом (weather-s, script-none)
             let (k, var) = arg.split_once('-').unwrap_or((arg, ""));
+            if matches!(k, "scene" | "viz" | "media" | "poster" | "strip") {
+                let at = std::time::Instant::now();
+                let pos = if var == "karaoke" { 4.0 } else { 83.0 };
+                st.media = crate::media::MediaState { inst: "mpv".into(), player: "mpv".into(), status: "Playing".into(), artist: "Ash Field".into(), title: "Pixel Rain".into(), art: String::new(), length: 245.0, pos, at, played: Some(at) };
+                mock_art(st);
+                st.viz = (0..32).map(|i| ((i * 7 % 11) as f32 / 11.0) * 0.8 + 0.1).collect();
+                st.viz_peaks = st.viz.clone();
+                st.viz_beat = 0.8;
+                if k == "scene" {
+                    let (lines, synced) = crate::lyrics::parse("[00:00.00]First light\n[00:03.00]Follow the signal\n[00:06.00]Pixel rain");
+                    st.lyrics = crate::lyrics::Lyrics { lines, synced, done: true, shown: None, key: String::new() };
+                }
+            }
             mock_weather(st, var != "none");
             if k == "bt" {
                 mock_bt(st);
             }
             let mut w = Widget { on: true, ..Widget::new(900, k) };
+            if matches!(k, "poster" | "strip" | "scene") && crate::widgets::MEDIA_COVERS.iter().any(|(id, _)| *id == var) {
+                st.set.media_cover = var.into();
+            }
+            if k == "scene" && crate::widgets::SCENES.iter().any(|(id, _)| *id == var) {
+                w.style = var.into();
+            } else if matches!(k, "viz" | "media") && crate::widgets::VIZ_STYLES.iter().any(|(id, _)| *id == var) {
+                w.style = var.into();
+            }
             if matches!(var, "s" | "l") {
                 w.size = var.into();
             }
@@ -674,22 +733,9 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             (1280, 720)
         }
         "osd" => {
-            st.osd = Some((match arg { "curtain" => "curtain", "bright" => "bright", _ => "volume" }, Instant::now()));
+            st.osd = Some((if arg == "bright" { "bright" } else { "volume" }, Instant::now()));
             st.bright = Some(0.65);
-            if arg == "curtain" {
-                st.curtain = Some(Default::default());
-            }
             (308, 64)
-        }
-        "curtain" if arg == "badge" => (crate::curtain::badge_w(&mut res.fonts), 34),
-        "curtain" => {
-            // то, что увидят зрители: кадр — обои, в стиле шторки (как с настоящим экраном)
-            let mut c = crate::curtain::Curtain::default();
-            if let Ok((Some(i), _)) = crate::wall::prepare(&crate::wall::Job::new(&st.set, &st.t, 1280, 720, crate::wall::source(st))) {
-                c.imgs.insert("shot".into(), std::rc::Rc::new(crate::curtain::cover_of(&i, &st.set.curtain_style, st.set.curtain_cell / 2).unwrap_or(i)));
-            }
-            st.curtain = Some(c);
-            (1280, 720)
         }
         "lock" => {
             st.locked = true;
@@ -704,19 +750,22 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         _ => (300, 200),
     };
     // -end: первый проход узнаёт высоту содержимого, второй рисует прокрученное до низа
-    if kind == "settings" && arg.ends_with("-end") {
+    if kind == "settings" && (arg.ends_with("-end") || arg.ends_with("-input")) {
         let mut tmp = vec![0u32; (w * h) as usize];
         let mut ui = Ui { cv: Canvas::new(&mut tmp, w, h), f: &mut res.fonts, ic: &mut res.icons, t: st.t, zones: vec![], ptr: None, down: false, anim: false, blink: true, tr: crate::i18n::tr };
         crate::settings::draw(&mut ui, st, w, h);
-        st.sscroll = ((st.sscroll_h.get() - crate::settings::view_h()).max(0), st.stab);
+        let max_scroll = (st.sscroll_h.get() - crate::settings::view_h()).max(0);
+        let scroll = if arg.ends_with("-end") { max_scroll } else { max_scroll * 3 / 5 };
+        st.sscroll = (scroll, st.stab);
         // надписи первого прохода — не в проверку вёрстки
         let _ = aspire_px::gfx::take_text();
     }
     let mut buf = vec![0u32; (w * h) as usize];
     {
+        let fonts = if kind == "lock" { &mut res.lock_fonts } else { &mut res.fonts };
         let mut ui = Ui {
             cv: Canvas::new(&mut buf, w, h),
-            f: &mut res.fonts,
+            f: fonts,
             ic: &mut res.icons,
             t: st.t,
             zones: vec![],
@@ -735,7 +784,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             "bar" => {
                 // боковой — столбец уже обоев: под ним просто стол, без кандзи обоев
                 if !crate::bar::vert(&st.set) {
-                    crate::wall::draw(&mut ui, st, w, h);
+                    crate::wall::draw(&mut ui, st, w, h, None, 1.0);
                 }
                 aspire_px::gfx::text_layer();
                 if crate::bar::vert(&st.set) {
@@ -761,7 +810,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             "menu" => crate::menu::draw(&mut ui, st, w, h),
             "widget" => crate::widgets::draw(&mut ui, st, 900, w, h),
             "grid" => {
-                crate::wall::draw(&mut ui, st, w, h);
+                crate::wall::draw(&mut ui, st, w, h, None, 1.0);
                 aspire_px::gfx::text_layer();
                 crate::widgets::draw_grid(&mut ui, st, w, h);
                 ui.cv.ox = (w - crate::widgets::EDITBAR_W) / 2;
@@ -773,8 +822,6 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             "notif" => crate::notif::draw(&mut ui, st, w, h),
             "osd" => crate::notif::draw_osd(&mut ui, st, w, h),
             "lock" => crate::lock::draw(&mut ui, st, w, h, true),
-            "curtain" if arg == "badge" => crate::curtain::draw_badge(&mut ui, w, h),
-            "curtain" => crate::curtain::draw(&mut ui, st, "shot", w, h),
             "dock" => crate::dock::draw(&mut ui, st, w, h),
             "icons" => icons_grid(&mut ui, st),
             _ => {}
@@ -791,7 +838,9 @@ fn icons_grid(ui: &mut Ui, st: &State) {
     let mut y = 16;
     for (style, pixel, tint) in [("smooth", false, false), ("pixel", true, false), ("tint", true, true)] {
         let mut ic = crate::icons::Icons::new(&st.set.icon_theme);
-        ic.set_style(t.icon_ramp(), pixel, tint);
+        let mut icon_style = aspire_px::icons::PixelStyle::from_json(&st.set.style_value(), &t);
+        icon_style.tint = tint;
+        ic.set_style(icon_style, pixel);
         for size in [48, 40, 24] {
             ui.cv.text(ui.f, crate::font::PX, 16, y + 20, &format!("{style} {size}"), t.text_dim);
             for (i, a) in ICON_APPS.iter().enumerate() {
@@ -834,6 +883,22 @@ fn mock_wm() -> Wm {
     n
 }
 
+fn mock_art(st: &mut State) {
+    let (w, h) = (72, 72);
+    let px = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let r = ((x * 4 + y * 2 + 28) % 256) as u32;
+            let g = ((y * 4 + 44) % 256) as u32;
+            let b = ((x * 3 + 92) % 256) as u32;
+            0xff00_0000 | r << 16 | g << 8 | b
+        })
+        .collect();
+    let key = "mock://pixel-rain".to_string();
+    st.media.art = key.clone();
+    st.art.insert(key, Some(aspire_px::photo::Photo::new(crate::gfx::Img { w, h, px })));
+}
+
 /// звук образца: два выхода с разъёмами, два микрофона и два потока программ
 fn mock_audio(st: &mut State) {
     use crate::audio::{AudioState, Dev, Port, Stream};
@@ -859,7 +924,7 @@ fn mock_audio(st: &mut State) {
 /// сети образца; ask — сеть попросила пароль (поле под ней, подсказка)
 fn mock_net(st: &mut State, ask: bool) {
     use crate::net::WifiNet;
-    let net = |ssid: &str, signal: u8, sec: &str, active: bool, known: bool| WifiNet { ssid: ssid.into(), signal, secure: !sec.is_empty(), active, known, sec: sec.into(), path: format!("/net/connman/iwd/0/{ssid}"), device: "/net/connman/iwd/0/1".into() };
+    let net = |ssid: &str, signal: u8, sec: &str, active: bool, known: bool| WifiNet { ssid: ssid.into(), signal, secure: !sec.is_empty(), active, known, sec: sec.into(), path: format!("/net/connman/iwd/0/{ssid}"), device: "/net/connman/iwd/0/1".into(), backend: "iwd".into() };
     st.net = crate::net::NetState { loaded: true, wifi_present: true, wifi_on: true, active: vec![("home".into(), "wi-fi".into(), "wlan0".into())], ..Default::default() };
     st.sys.online = !ask;
     st.sys.ip = if ask { String::new() } else { "192.168.1.42".into() };
@@ -899,10 +964,11 @@ fn mock_sys(s: &mut crate::sys::Sys) {
         s.h_mem.push(wave(i, 0.05, 0.41));
         s.h_temp.push(wave(i, 0.08, 0.48) * 100.0);
         s.h_gpu.push(wave(i, 0.13, 0.41) * 100.0);
+        s.h_gpu_load.push(wave(i, 0.17, 0.36));
         s.h_rx.push(wave(i, 0.37, 0.3) * 2.0e6);
         s.h_tx.push(wave(i, 0.29, 0.15) * 4.0e5);
     }
-    (s.cpu, s.mem, s.mem_used, s.mem_total, s.swap, s.temp, s.gpu_temp, s.disk) = (0.32, 0.41, 6.6, 16.0, 0.0, 48.0, 41.0, 0.37);
+    (s.cpu, s.mem, s.mem_used, s.mem_total, s.swap, s.temp, s.gpu_temp, s.gpu_load, s.gpu_load_available, s.disk) = (0.32, 0.41, 6.6, 16.0, 0.0, 48.0, 41.0, 0.36, true, 0.37);
     s.iface = "wlan0".into();
     s.bat = Some(crate::sys::Bat { pct: 73, charging: true, plugged: false, mins: Some(48) });
     s.ip = "192.0.2.10".into();
@@ -910,7 +976,17 @@ fn mock_sys(s: &mut crate::sys::Sys) {
 }
 
 fn mock_apps() -> Vec<crate::icons::App> {
-    [("kitty", "kitty", "Terminal emulator", "kitty"), ("firefox", "Firefox", "Web browser", "firefox"), ("org.kde.dolphin", "Dolphin", "File manager", "system-file-manager"), ("steam", "Steam", "Game library", "steam")]
+    [
+        ("kitty", "kitty", "Terminal emulator", "kitty"),
+        ("firefox", "Firefox", "Web browser", "firefox"),
+        ("org.kde.dolphin", "Dolphin", "File manager", "system-file-manager"),
+        ("steam", "Steam", "Game library", "steam"),
+        ("org.gnome.Calculator", "Calculator", "Calculator", "accessories-calculator"),
+        ("org.gnome.TextEditor", "Text Editor", "Text editor", "text-editor"),
+        ("org.gnome.Settings", "Settings", "System settings", "preferences-system"),
+        ("org.gnome.Music", "Music", "Music player", "audio-player"),
+        ("org.gnome.Loupe", "Image Viewer", "Image viewer", "image-viewer"),
+    ]
         .into_iter()
         .map(|(id, name, generic, icon)| crate::icons::App {
             id: id.into(),

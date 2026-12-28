@@ -45,6 +45,15 @@ impl Fm {
         for f in files {
             let e = Entry::from_path(f);
             let m = e.as_ref().map(|e| e.mime).unwrap_or("application/octet-stream");
+            if with.is_none() && mime::is_appimage(m, &f.to_string_lossy()) {
+                self.run_appimage(f);
+                continue;
+            }
+            if with.is_none() && mime::kind(m) == Kind::Archive {
+                let dst = f.parent().unwrap_or_else(|| std::path::Path::new("."));
+                self.job(crate::ops::Kind::Extract, vec![f.clone()], dst.to_path_buf(), String::new());
+                continue;
+            }
             let app = match &with {
                 Some(id) => Some(id.clone()),
                 None => self.apps().default_for(m).map(|a| a.id.clone()),
@@ -73,6 +82,23 @@ impl Fm {
                 }
             }
         }
+    }
+
+    pub(crate) fn run_appimage(&mut self, path: &PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(metadata) = std::fs::metadata(path).ok() else {
+            self.toast(crate::i18n::tr("не удалось открыть AppImage"));
+            return;
+        };
+        if metadata.permissions().mode() & 0o100 == 0 {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(permissions.mode() | 0o100);
+            if std::fs::set_permissions(path, permissions).is_err() {
+                self.toast(crate::i18n::tr("не удалось сделать AppImage исполняемым"));
+                return;
+            }
+        }
+        spawn(&[path.to_string_lossy().into_owned()], path.parent());
     }
 
     pub fn open_with_dialog(&mut self, f: PathBuf, m: &'static str) {

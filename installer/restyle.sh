@@ -5,7 +5,7 @@
 # --restyle LIST|all|none, --shell-only. The Qt/GTK theme packages (component look) follow GTK or Qt.
 # shellcheck shell=bash
 
-T_ID=(gtk qt cursor kitty foot alacritty ghostty btop firefox mangohud cava starship)
+T_ID=(gtk qt cursor kitty foot alacritty ghostty btop firefox mangohud cava starship omp)
 # up to 2.6 the key was appThemes: foot, cava and starship on top of the rest, always restyled
 T_OPTIN_OLD="foot cava starship"
 

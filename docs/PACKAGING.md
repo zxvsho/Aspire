@@ -4,7 +4,7 @@ Notes for Nix users and distribution packagers: the ready binaries and the packa
 
 ## Ready binaries
 
-Every release carries `aspire-X.Y.Z-x86_64-linux.tar.gz`: the shell and the modules linked against an old glibc, so they run on any x86_64 system with glibc 2.35 or newer, whatever the distribution. Next to it are a `.deb` per program and `SHA256SUMS`. The GitHub distribution workflow publishes these files as release assets for a `vX.Y.Z` tag matching `VERSION`; manual runs also keep them as downloadable workflow artifacts. The installer takes them by itself; `tools/dist.sh` makes them (with no container: against the packages of Debian 12 unpacked into `~/.cache/aspire-shell/sysroot`; in a Debian 12 container with `--no-sysroot`). Builds can optionally sign checksums with `--sign KEY` (`SHA256SUMS.sig`, namespace `aspire-release`, keys in `keys/allowed_signers`).
+Every release carries `aspire-X.Y.Z-x86_64-linux.tar.gz`: the shell, its app modules, and LOOM (CLI, GUI, desktop entry and icons) linked against an old glibc, so they run on any x86_64 system with glibc 2.35 or newer, whatever the distribution. Next to it are a `.deb` per program and `SHA256SUMS`. The GitHub distribution workflow publishes these files as release assets for a `vX.Y.Z` tag matching `VERSION`; manual runs also keep them as downloadable workflow artifacts. The installer takes them by itself; `tools/dist.sh` makes them (with no container: against the packages of Debian 12 unpacked into `~/.cache/aspire-shell/sysroot`; in a Debian 12 container with `--no-sysroot`). Builds can optionally sign checksums with `--sign KEY` (`SHA256SUMS.sig`, namespace `aspire-release`, keys in `keys/allowed_signers`).
 
 Inside the archive `stage.sh` puts the programs where a package wants them:
 
@@ -12,7 +12,7 @@ Inside the archive `stage.sh` puts the programs where a package wants them:
 ./stage.sh --prefix /usr --destdir "$pkgdir" --managed --only aspire-shell
 ```
 
-`--only` takes one program (`aspire-shell`, which brings its services aspire-agents, `aspire-files` `aspire-view` `aspire-play` `aspire-shot` `aspire-greet`), without it all of them; `--managed` leaves the mark `share/aspire/package-managed`, which turns the updater off in these same binaries. A package does not carry the `org.freedesktop.FileManager1` service: it belongs to Nautilus on most systems, and «show in folder» for every app is each person's choice (`aspire-files install` asks and puts it into the home folder).
+`--only` takes one program (`aspire-shell`, which brings its services aspire-agents, `aspire-files` `aspire-view` `aspire-play` `aspire-shot` `aspire-greet`, or `loom`, which installs both `loom` and `loom-gui`), without it all of them; `--managed` leaves the mark `share/aspire/package-managed`, which turns the updater off in these same binaries. A package does not carry the `org.freedesktop.FileManager1` service: it belongs to Nautilus on most systems, and «show in folder» for every app is each person's choice (`aspire-files install` asks and puts it into the home folder).
 
 | System | File |
 |---|---|
@@ -25,7 +25,7 @@ Packages install `/etc/xdg/autostart/aspire-shell.desktop` for the user session.
 
 ## Nix
 
-The flake has the package (Aspire Shell and its integrated modules), a NixOS module and a Home Manager module. The NixOS module configures the system services, portals, fonts and commands Aspire uses; MangoWM itself is installed and configured separately. The Home Manager module manages Aspire settings, Kitty, fontconfig and default apps; it does not install compositor configuration.
+The flake has the package (Aspire Shell and its integrated modules), a NixOS module and a Home Manager module. The NixOS module configures the system services, portals, fonts and commands Aspire uses; MangoWM itself is installed and configured separately. The Home Manager module manages Aspire settings, Kitty, fontconfig and default apps; it does not install compositor configuration. Wi-Fi can use iwd (the default) or NetworkManager (`programs.aspire.networkService`).
 
 ```nix
 {
@@ -35,6 +35,7 @@ The flake has the package (Aspire Shell and its integrated modules), a NixOS mod
   # NixOS
   imports = [ aspire.nixosModules.default ];
   programs.aspire.enable = true;
+  programs.aspire.networkService = "iwd"; # or "networkmanager"
   programs.aspire.loginScreen.user = "alice"; # whose shell gives the login screen its look
 
   # Home Manager
@@ -49,9 +50,10 @@ NixOS options:
 | Option | Default | What |
 |---|---|---|
 | `programs.aspire.enable` | `false` | BlueZ, udisks, GVFS, polkit, power profiles, the keyring, portals, fonts and the shell's commands |
-| `programs.aspire.apps` | `true` | kitty, fastfetch, btop, video thumbnails, bsdtar |
+| `programs.aspire.apps` | `true` | kitty, btop, video thumbnails, bsdtar |
 | `programs.aspire.tools` | `true` | night light, text and QR codes from screenshots |
 | `programs.aspire.appTheme` | `true` | qt6ct and adw-gtk3 for Qt and GTK apps in the palette |
+| `programs.aspire.networkService` | `"iwd"` | iwd or NetworkManager for Wi-Fi |
 
 Home Manager options: `settings` (keys of `~/.config/aspire-shell/shell.json`, merged on every activation: these win, the rest set in the settings panel stays), `kitty`, `defaultApplications`, `extraPackages`.
 

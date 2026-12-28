@@ -16,6 +16,7 @@ LOOK_GLASS=(78 55 85 100) LOOK_LIFT=(0 20 60 0) LOOK_INNER=(100 55 80 100) LOOK_
 THEME_ID=(dark light)
 # app font: readable sans (default) or the pixel Tiny5 everywhere; the shell stays pixel
 FONT_ID=(sans pixel)
+NETWORK_SERVICE="${NETWORK_SERVICE:-iwd}"
 
 # index of $2 in the array named $1, or nothing
 idx_of() { local -n a=$1; local i; for i in "${!a[@]}"; do [[ ${a[$i]} == "$2" ]] && { echo "$i"; return 0; }; done; return 1; }
@@ -38,6 +39,13 @@ choices_init() {
     pa="$(json_field "$SET_JSON" palette)" || pa=""
     if ui="$(json_field "$SET_JSON" fontUi)" && [[ -n $ui ]]; then pixel=0; fi
     cur=("${pa:--}" "$(pct_of glass 0.78)" "$(pct_of lift 0)" "$(pct_of inner 1)" "$(json_true "$SET_JSON" light && echo 1 || echo 0)" "$pixel")
+  fi
+  if [[ -n $NETWORK_SERVICE_OPT ]]; then
+    NETWORK_SERVICE="$NETWORK_SERVICE_OPT"
+  elif [[ -f $SET_JSON ]]; then
+    local saved_network
+    saved_network="$(json_field "$SET_JSON" networkBackend)" || saved_network=""
+    [[ $saved_network == iwd || $saved_network == networkmanager ]] && NETWORK_SERVICE="$saved_network"
   fi
   if [[ -n $PALETTE ]]; then
     pal="$(idx_of PAL_ID "$PALETTE")" || { echo "--palette: ${PAL_ID[*]}" >&2; exit 2; }
@@ -62,6 +70,21 @@ choices_init() {
     font=${cur[5]}
   fi
   return 0
+}
+
+network_service_prompt() {
+  [[ -t 0 ]] && (( !YES && !UPDATE && !APPLY && !REPAIR )) && [[ -z $NETWORK_SERVICE_OPT ]] || return 0
+  printf '\n%s\n  1) iwd — %s\n  2) NetworkManager — %s\n' \
+    "$(t "служба Wi-Fi: выбери одну" "Wi-Fi service: choose one" "serviço Wi-Fi: escolha um")" \
+    "$(t "текущий вариант, рекомендуется" "current option, recommended" "opção atual, recomendada")" \
+    "$(t "самый распространённый вариант" "most common option" "opção mais comum")"
+  local answer
+  read -r -p "$(t "выбор [1]: " "choice [1]: " "escolha [1]: ")" answer || answer=""
+  case ${answer,,} in
+    2 | nm | networkmanager) NETWORK_SERVICE="networkmanager" ;;
+    "" | 1 | iwd) NETWORK_SERVICE="iwd" ;;
+    *) printf '%s\n' "$(t "неизвестный выбор — остаётся iwd" "unknown choice — keeping iwd" "opção desconhecida — mantendo iwd")"; NETWORK_SERVICE="iwd" ;;
+  esac
 }
 
 pal_name() { t "${PAL_RU[$1]}" "${PAL_EN[$1]}" "${PAL_PT[$1]}"; }

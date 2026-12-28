@@ -49,9 +49,9 @@ pub struct ExtractOptions {
 impl Default for ExtractOptions {
     fn default() -> Self {
         Self {
-            algorithm: Algorithm::KMeans,
+            algorithm: Algorithm::MedianCut,
             mode: Mode::Dark,
-            style: Style::Soft,
+            style: Style::Faithful,
             practical: Practical::Faithful,
             candidates: 4,
             seed: 0xC0FFEE,
@@ -151,6 +151,15 @@ mod tests {
     use std::io::{BufWriter, Write};
     use std::time::Instant;
 
+    #[test]
+    fn default_extraction_uses_wallpaper_colors_and_median_cut() {
+        let options = ExtractOptions::default();
+        assert_eq!(options.algorithm, Algorithm::MedianCut);
+        assert_eq!(options.style, Style::Faithful);
+        assert_eq!(options.practical, Practical::Faithful);
+        assert_eq!(options.mode, Mode::Dark);
+    }
+
     fn image_fixture(
         directory: &tempfile::TempDir,
         name: &str,
@@ -171,6 +180,13 @@ mod tests {
         assert_eq!(scheme.colors.len(), 24);
         assert!((0.0..=1.0).contains(&candidate.score.hue_coherence));
         let background = scheme.get("base00").expect("base00");
+        if scheme.variant == Variant::Dark {
+            assert!(
+                background.to_oklab().l >= 0.24,
+                "base00 oscuro demasiado negro: {:?}",
+                background
+            );
+        }
         let text = scheme.get("base05").expect("base05");
         assert!(contrast_ratio(text, background) >= 7.0);
         for slot in [
@@ -201,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn soft_default_preserves_the_hue_of_a_saturated_source() {
+    fn faithful_default_preserves_the_hue_of_a_saturated_source() {
         let directory = tempfile::tempdir().unwrap();
         let path = image_fixture(&directory, "blue", |_, _| [0, 0, 255]);
         let result = extract_from_path(&path, ExtractOptions::default()).unwrap();
@@ -211,7 +227,7 @@ mod tests {
             .get("base09")
             .unwrap()
             .to_oklch();
-        assert!((0.03..=0.12).contains(&accent.c));
+        assert!(accent.c > 0.08, "acento apagado: {accent:?}");
         assert!(oklab::hue_distance(accent.h, source_hue) <= 14.0);
     }
 
@@ -291,7 +307,7 @@ mod tests {
         let background = scheme.get("base00").unwrap();
         let text = scheme.get("base05").unwrap();
         assert_eq!(scheme.variant, Variant::Dark);
-        assert!(background.to_oklch().l < 0.30);
+        assert!((0.24..0.36).contains(&background.to_oklch().l));
         assert!(text.to_oklch().l >= 0.80);
         assert!(contrast_ratio(text, background) >= 7.0);
     }
@@ -497,6 +513,11 @@ mod tests {
         assert_eq!(result.candidates.len(), 4);
         let pixels = image::decode_and_downscale(&path).expect("leer y reducir");
         assert!(pixels.len() <= (MAX_IMAGE_SIDE * MAX_IMAGE_SIDE) as usize);
+        assert!(
+            pixels.len() <= 50_000,
+            "el muestreo excedió el tope de Aether: {}",
+            pixels.len()
+        );
         assert!(elapsed.as_secs() < 30, "extracción tardó {elapsed:?}");
         match peak_resident_kib() {
             Some(peak_kib) => {

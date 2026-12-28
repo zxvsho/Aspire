@@ -1,11 +1,18 @@
 # Contexto de Loom para continuar con otro modelo
 
-Actualizado: 2026-12-04
+Actualizado: 2026-12-26
+
+> **Histórico y supersedido (2026-12-26).** Las fases, restricciones de
+> snapshot y dependencias descritas abajo pertenecen a una etapa anterior y
+> ya no gobiernan el proyecto. La arquitectura vigente está en `README.md` y
+> `DESARROLLO.md`: LOOM genera y guarda YAML local; Aspire Shell aplica los
+> temas; LOOM no usa Tinty para generar/aplicar ni enlaza `aspire-core` o
+> `aspire-graph`.
 
 Este documento resume el objetivo, las decisiones aprobadas, el estado real y
 las condiciones para retomar el trabajo. Léelo junto con `SPEC-LOOM.md`; la
-SPEC completa prevalece. No interpretes este resumen como aprobación para
-saltar etapas.
+SPEC y el resto de este documento son referencias históricas, no requisitos
+vigentes.
 
 ## Objetivo
 

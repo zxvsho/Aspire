@@ -64,7 +64,7 @@ fn action_name(code: i32) -> &'static str {
         300 => "wallhaven-search",
         400..=401 => "native-dialog",
         410..=499 => "local-image",
-        800 => "retry-tinty",
+        800 => "retry-local",
         1000..=12300 => "adjust-slider",
         _ => "idle",
     }

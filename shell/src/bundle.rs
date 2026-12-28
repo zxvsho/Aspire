@@ -28,11 +28,11 @@ fn is_look(k: &str) -> bool {
     const EXACT: &[&str] = &[
         "accent", "palette", "tint", "light", "glass", "lift", "inner", "dim", "blurShell", "blurTerm", "animations", "animSpeed", "animClose", "reveal", "revealGrain", "scanlines", "iconTheme", "iconPixel", "iconTint", "cursor", "cursorSize",
         "preset", "corners", "radius", "shadow", "colors", "yamlColors", "useYaml", "anims", "themeGtk4", "kittyPixel",
-        "curtainStyle", "curtainCell", "cpuStyle", "tempStyle", "trayMode", "menuIcon", "clockDate", "clockSeconds", "taskWidth", "widgets", "widgetContrast", "winGap", "winLeft", "winRight", "winTop", "winBottom", "winBorder", "winRadius",
+        "cpuStyle", "tempStyle", "trayMode", "menuIcon", "clockDate", "clockSeconds", "taskWidth", "widgets", "widgetContrast", "winGap", "winLeft", "winRight", "winTop", "winBottom", "winBorder", "winRadius",
         "mediaViz", "mediaView", "workspaces",
     ];
     // barOutputs, dockPins, wallDir y wallSkwd contienen monitores, programas, directorios y servicios propios de esta máquina.
-    EXACT.contains(&k) || ((k.starts_with("bar") || k.starts_with("wall") || k.starts_with("font") || k.starts_with("dock")) && !matches!(k, "dockPins" | "wallpaper" | "wallDir" | "wallEngine" | "wallSkwd" | "barOutputs"))
+    EXACT.contains(&k) || ((k.starts_with("bar") || k.starts_with("wall") || k.starts_with("font") || k.starts_with("dock")) && !matches!(k, "dockPins" | "wallpaper" | "wallDir" | "wallEngine" | "wallSkwd" | "wallCarousel" | "barOutputs"))
 }
 
 /// Claves que nunca se importan: origen de las actualizaciones y si están habilitadas.
@@ -534,22 +534,66 @@ struct Head {
 /// Devuelve los temas guardados en orden natural por nombre (máximo 48). Los archivos con imagen pueden ocupar varios megabytes;
 /// la shell llama a esta función en un hilo y procesa los archivos como flujo, sin copiarlos a memoria.
 pub fn cards() -> Vec<Card> {
-    let Ok(rd) = std::fs::read_dir(themes_dir()) else { return vec![] };
     let active = bundle(true, false)["settings"].clone();
-    let mut v: Vec<Card> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .filter_map(|p| {
-            let name = p.file_stem()?.to_str()?.to_string();
-            let f = aspire_px::paths::open_regular(&p, MAX_FILE)?;
-            use std::io::Read;
-            let b: Head = serde_json::from_reader(std::io::BufReader::new(f.take(MAX_FILE))).ok()?;
-            (is_bundle(&b.format) && b.kind == "theme").then_some(())?;
-            let s = &b.settings;
-            Some(Card { name, accent: accent_of(s), light: s["light"].as_bool().unwrap_or(false), wall: false, active: same_look(s, &active) })
-        })
-        .collect();
+    let mut v: Vec<Card> = vec![];
+    if let Ok(rd) = std::fs::read_dir(themes_dir()) {
+        v.extend(rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .filter_map(|p| {
+                let name = p.file_stem()?.to_str()?.to_string();
+                let f = aspire_px::paths::open_regular(&p, MAX_FILE)?;
+                use std::io::Read;
+                let b: Head = serde_json::from_reader(std::io::BufReader::new(f.take(MAX_FILE))).ok()?;
+                (is_bundle(&b.format) && b.kind == "theme").then_some(())?;
+                let s = &b.settings;
+                Some(Card { name, accent: accent_of(s), light: s["light"].as_bool().unwrap_or(false), wall: false, active: same_look(s, &active) })
+            }));
+    }
+
+    // Temas Base16/Base24 locales de Aspire y LOOM. Se leen sin cargar
+    // imágenes ni copias completas; el catálogo permanece pequeño en RAM.
+    let mut seen: std::collections::HashSet<String> =
+        v.iter().map(|card| card.name.to_ascii_lowercase()).collect();
+    for directory in [
+        aspire_px::paths::data_dir().join("loom/themes"),
+        aspire_px::paths::data_dir().join("aspire-shell/themes/base16"),
+    ] {
+        let Ok(rd) = std::fs::read_dir(directory) else { continue };
+        for path in rd.flatten().map(|entry| entry.path()) {
+            if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")) {
+                continue;
+            }
+            let Ok((yaml_name, colors)) = crate::base16::load_base16_named(&path) else { continue };
+            let fallback = path.file_stem().and_then(|name| name.to_str()).unwrap_or("tema");
+            let name = yaml_name.unwrap_or_else(|| fallback.to_string());
+            let key = name.to_ascii_lowercase();
+            if !seen.insert(key) {
+                continue;
+            }
+            let accent = colors.get("accent")
+                .and_then(|hex| aspire_px::theme::parse_hex(hex))
+                .unwrap_or(aspire_px::theme::PRESETS[0].accent);
+            let light = colors.get("bg").and_then(|hex| {
+                let value = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()?;
+                let luminance = |channel: u32| {
+                    let c = channel as f32 / 255.0;
+                    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+                };
+                let r = luminance((value >> 16) & 0xff);
+                let g = luminance((value >> 8) & 0xff);
+                let b = luminance(value & 0xff);
+                Some(0.2126 * r + 0.7152 * g + 0.0722 * b >= 0.5)
+            }).unwrap_or(false);
+            let active_yaml = active.get("useYaml").and_then(Value::as_bool) == Some(true)
+                && colors.iter().all(|(key, value)| {
+                    active["yamlColors"].get(key).and_then(Value::as_str)
+                        .is_some_and(|current| current.eq_ignore_ascii_case(value))
+                });
+            v.push(Card { name, accent, light, wall: false, active: active_yaml });
+        }
+    }
     v.sort_by(|a, b| aspire_px::paths::natural(&a.name.to_lowercase(), &b.name.to_lowercase()));
     v.truncate(48);
     v
@@ -600,12 +644,69 @@ pub fn save(name: &str) -> Result<String, String> {
 }
 
 pub fn remove(name: &str) -> Result<(), String> {
-    let p = theme_file(name).ok_or_else(|| crate::tf!("нет такой темы: {}", "no such theme: {}", "tema inexistente: {}", name))?;
-    std::fs::remove_file(p).map_err(|e| e.to_string())
+    if let Some(path) = theme_file(name) {
+        return std::fs::remove_file(path).map_err(|e| e.to_string());
+    }
+    let data = aspire_px::paths::data_dir();
+    if let Some(result) = remove_yaml_theme_file(name, &[
+            data.join("loom/themes"),
+            data.join("aspire-shell/themes/base16"),
+        ]) {
+        return result;
+    }
+    Err(crate::tf!("нет такой темы: {}", "no such theme: {}", "tema inexistente: {}", name))
+}
+
+fn remove_yaml_theme_file(name: &str, directories: &[PathBuf]) -> Option<Result<(), String>> {
+    yaml_theme_file(name, directories)
+        .map(|path| std::fs::remove_file(path).map_err(|error| error.to_string()))
+}
+
+fn yaml_theme_file(name: &str, directories: &[PathBuf]) -> Option<PathBuf> {
+    for directory in directories {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
+            }) {
+                continue;
+            }
+            let Ok((yaml_name, _)) = crate::base16::load_base16_named(&path) else {
+                continue;
+            };
+            let fallback = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("tema");
+            if yaml_name.as_deref().unwrap_or(fallback).eq_ignore_ascii_case(name) {
+                return Some(path);
+            }
+        }
+    }
+    None
 }
 
 /// Aplica un tema de la biblioteca (la shell no muestra mensajes; devuelve los errores).
 pub fn apply(name: &str) -> Result<(), String> {
+    for directory in [
+        aspire_px::paths::data_dir().join("loom/themes"),
+        aspire_px::paths::data_dir().join("aspire-shell/themes/base16"),
+    ] {
+        let Ok(rd) = std::fs::read_dir(directory) else { continue };
+        for path in rd.flatten().map(|entry| entry.path()) {
+            if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")) {
+                continue;
+            }
+            let Ok((yaml_name, _colors)) = crate::base16::load_base16_named(&path) else { continue };
+            let stem = path.file_stem().and_then(|value| value.to_str()).unwrap_or("");
+            let matches = yaml_name.as_deref().is_some_and(|value| value.eq_ignore_ascii_case(name))
+                || stem.eq_ignore_ascii_case(name);
+            if matches {
+                crate::base16::apply_yaml_file(&path)?;
+                return Ok(());
+            }
+        }
+    }
     let p = theme_file(name).ok_or_else(|| crate::tf!("нет такой темы: {}", "no such theme: {}", "tema inexistente: {}", name))?;
     let b = load(&p)?;
     commit(&b, plan(&b, true, false), false, None).map(|_| ())
@@ -850,6 +951,29 @@ pub fn run(y: &Sty, cmd: &str, args: &[&str]) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn removes_yaml_themes_by_their_display_name() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "aspire-shell-theme-delete-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("create temp directory");
+        let path = directory.join("retro-file.yaml");
+        std::fs::write(&path, "name: Retro Theme\nbase00: \"000000\"\n")
+            .expect("write YAML theme");
+
+        super::remove_yaml_theme_file("retro theme", std::slice::from_ref(&directory))
+            .expect("theme found")
+            .expect("remove theme");
+        assert!(!path.exists());
+
+        std::fs::remove_dir(directory).expect("remove temp directory");
+    }
+
     #[test]
     fn base64_round_trip() {
         for d in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar", &[0, 255, 128, 7]] {

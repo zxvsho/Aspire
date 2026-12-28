@@ -18,21 +18,36 @@ use wayland_client::protocol::wl_shm;
 
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, main: bool) {
+    draw_for_output(ui, st, "", w, h, main);
+}
+
+pub fn draw_for_output(ui: &mut Ui, st: &State, output: &str, w: i32, h: i32, main: bool) {
     let t = ui.t;
     // fondos bajo velo y reloj, sin el sello Yami
-    aspire_px::face::backdrop(ui, st.wall.as_deref(), w, h);
+    let wall = st.wall_by_output.get(output).map(|image| image.as_ref()).or(st.wall.as_deref());
+    aspire_px::face::backdrop(ui, wall, w, h);
     let dy = aspire_px::face::clock(ui, w, h) - 30;
+    let subject = if st.wall_by_output.contains_key(output) {
+        st.wall_subject_by_output.get(output).map(|image| image.as_ref())
+    } else {
+        st.wall_subject_by_output.get(output).map(|image| image.as_ref()).or(st.wall_subject.as_deref())
+    };
+    if let Some(subject) = subject {
+        aspire_px::face::cover(ui, subject, w, h);
+    }
     if !main {
         return;
     }
     // campo de contraseña
     let fw = 380;
     let mut fx = (w - fw) / 2;
-    if let Some(s) = st.lock_shake {
-        let e = s.elapsed().as_millis() as i32;
-        if e < 420 {
-            fx += [8, -8, 6, -6, 4, -4, 0][(e / 60) as usize % 7];
-            ui.anim = true;
+    if st.set.anim() {
+        if let Some(s) = st.lock_shake {
+            let e = s.elapsed().as_millis() as i32;
+            if e < 420 {
+                fx += [8, -8, 6, -6, 4, -4, 0][(e / 60) as usize % 7];
+                ui.anim = true;
+            }
         }
     }
     let fy = dy + 70;
@@ -137,6 +152,8 @@ impl App {
         if self.lock.is_some() || self.st.locked {
             return;
         }
+        self.theme_wave_end();
+        self.wall_outline_end();
         self.close_all();
         self.st.locked = true;
         flag(true);
@@ -203,6 +220,7 @@ impl App {
         let has_focus = self.lock_surfs.iter().any(|l| l.output == focus && self.outputs.outputs().any(|o| o == l.wl));
         let first_live = self.lock_surfs.iter().position(|l| self.outputs.outputs().any(|o| o == l.wl)).unwrap_or(0);
         let main = self.lock_surfs.len() == 1 || (has_focus && self.lock_surfs[i].output == focus) || (!has_focus && i == first_live);
+        let output = self.lock_surfs[i].output.clone();
         let ls = &mut self.lock_surfs[i];
         ls.dirty = false;
         let (w, h) = (ls.w, ls.h);
@@ -233,7 +251,7 @@ impl App {
         let ptr = self.ptr.filter(|p| p.0 == sid).map(|p| (p.1, p.2));
         let mut ui = Ui {
             cv: Canvas::new(buf, w, h),
-            f: &mut self.res.fonts,
+            f: &mut self.res.lock_fonts,
             ic: &mut self.res.icons,
             t: self.st.t,
             zones: vec![],
@@ -243,7 +261,7 @@ impl App {
             blink: self.st.blink,
             tr: crate::i18n::tr,
         };
-        crate::lock::draw(&mut ui, &self.st, w, h, main);
+        crate::lock::draw_for_output(&mut ui, &self.st, &output, w, h, main);
         let anim = ui.anim;
         ls.zones = std::mem::take(&mut ui.zones);
         drop(ui);

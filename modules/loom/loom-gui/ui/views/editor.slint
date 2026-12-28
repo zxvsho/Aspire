@@ -28,6 +28,7 @@ export component EditorSidebar inherits Rectangle {
     in property <bool> high-contrast;
     in property <[SchemeCardData]> presets;
     in property <bool> preset-enabled;
+    private property <bool> show-mode: true;
     private property <bool> show-algorithms: false;
     private property <bool> show-extraction: true;
     private property <bool> show-style: true;
@@ -35,7 +36,7 @@ export component EditorSidebar inherits Rectangle {
     private property <bool> show-mood: false;
     private property <bool> show-practical: false;
     private property <bool> show-presets: false;
-    out property <length> content-height: 585px + algorithms.height + extraction.height
+    out property <length> content-height: 585px - (root.show-mode ? 0px : 36px) + algorithms.height + extraction.height
         + preset-grid.height + (root.show-all-sliders ? 228px : 0px);
     private property <[string]> styles: ["Suave", "Fiel", "Equilibrado", "Vívido", "Pastel", "Apagado", "Brillante", "Colorido", "Material",
         "Monocromática", "Análoga", "Complementaria", "Tríada", "Complementaria dividida", "Tetrádica",
@@ -45,8 +46,11 @@ export component EditorSidebar inherits Rectangle {
     VerticalLayout {
         spacing: 8px;
         padding: 12px;
-        SectionHeader { height: 18px; label: "MODO DE PALETA"; }
-        HorizontalLayout {
+        SectionHeader {
+            height: 18px; label: "MODO DE PALETA";
+            clickable: true; expanded: root.show-mode; toggled => { root.show-mode = !root.show-mode; }
+        }
+        if root.show-mode: HorizontalLayout {
             height: 28px;
             for label[i] in ["Oscuro", "Claro", "Auto"]: StateChip { horizontal-stretch: 1; height: 28px; label: label; selected: root.mode == i; clicked => { root.action(600 + i); } }
         }

@@ -1,10 +1,11 @@
 use crate::color::Rgb;
 use crate::error::{LoomError, Result};
-use image::{metadata::Cicp, DynamicImage, GenericImageView, ImageDecoder, ImageReader};
+use image::{metadata::Cicp, DynamicImage, ImageDecoder, ImageReader};
 use moxcms::{ColorProfile, Layout};
 use std::path::Path;
 
-pub const MAX_IMAGE_SIDE: u32 = 256;
+pub const MAX_IMAGE_SIDE: u32 = 400;
+const MAX_IMAGE_PIXELS: usize = 50_000;
 
 pub fn decode_image(path: &Path) -> Result<DynamicImage> {
     const DECODE_LIMIT: u64 = 320 * 1024 * 1024;
@@ -69,21 +70,48 @@ pub(super) fn decode_and_downscale(path: &Path) -> Result<Vec<Rgb>> {
         ));
     }
 
-    let scale = width.max(height).div_ceil(MAX_IMAGE_SIDE);
-    let mut pixels = Vec::with_capacity((width.div_ceil(scale) * height.div_ceil(scale)) as usize);
-    // Sample real pixels; averaging neighboring hues creates colors absent from the image.
-    for (row, y) in (0..height).step_by(scale as usize).enumerate() {
-        for (column, x) in (0..width).step_by(scale as usize).enumerate() {
-            let offset_x = (row as u32 * 13 + column as u32 * 7) % scale;
-            let offset_y = (row as u32 * 3 + column as u32 * 17) % scale;
-            let pixel = image.get_pixel(
-                (x + offset_x).min(width - 1),
-                (y + offset_y).min(height - 1),
-            );
-            if pixel[3] >= 128 {
-                pixels.push(Rgb::new(pixel[0], pixel[1], pixel[2]));
-            }
+    let max_side = width.max(height);
+    let (sample_width, sample_height) = if max_side > MAX_IMAGE_SIDE {
+        (
+            ((u64::from(width) * u64::from(MAX_IMAGE_SIDE) + u64::from(max_side) / 2)
+                / u64::from(max_side))
+            .max(1) as u32,
+            ((u64::from(height) * u64::from(MAX_IMAGE_SIDE) + u64::from(max_side) / 2)
+                / u64::from(max_side))
+            .max(1) as u32,
+        )
+    } else {
+        (width, height)
+    };
+    let mut rgba = image.to_rgba8();
+    for pixel in rgba.pixels_mut().filter(|pixel| pixel[3] < 128) {
+        pixel[0] = 0;
+        pixel[1] = 0;
+        pixel[2] = 0;
+    }
+    let sampled = if (sample_width, sample_height) == (width, height) {
+        rgba
+    } else {
+        image::imageops::resize(
+            &rgba,
+            sample_width,
+            sample_height,
+            image::imageops::FilterType::CatmullRom,
+        )
+    };
+    let pixel_count = sampled.as_raw().len() / 4;
+    let sample_count = pixel_count.min(MAX_IMAGE_PIXELS);
+    let mut pixels = Vec::with_capacity(sample_count);
+    for sample_index in 0..sample_count {
+        let index = sample_index * pixel_count / sample_count;
+        let pixel = sampled.get_pixel(
+            (index % sample_width as usize) as u32,
+            (index / sample_width as usize) as u32,
+        );
+        if pixel[3] < 128 {
+            continue;
         }
+        pixels.push(Rgb::new(pixel[0], pixel[1], pixel[2]));
     }
     Ok(pixels)
 }

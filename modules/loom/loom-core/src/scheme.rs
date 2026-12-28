@@ -104,7 +104,7 @@ impl Scheme {
         Ok(())
     }
 
-    /// Mapa `slot -> #rrggbb` en claves minúsculas, listo para `aspire-core`.
+    /// Mapa `slot -> #rrggbb` en claves minúsculas.
     pub fn hex_map(&self) -> std::collections::HashMap<String, String> {
         self.colors
             .iter()
@@ -112,7 +112,7 @@ impl Scheme {
             .collect()
     }
 
-    /// Colores ANSI 0–15 con el mismo mapeo canónico que `aspire-core`.
+    /// Colores ANSI 0–15 con el mapeo Base16 canónico.
     pub fn ansi(&self) -> [Option<Rgb>; 16] {
         let base24 = self.system == System::Base24;
         let bright = |base: &str, bright: &str| {

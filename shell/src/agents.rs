@@ -21,6 +21,10 @@ pub fn portals_conf(s: &Settings) -> String {
 
 /// Reescribe el archivo si no existe o está administrado por Aspire; conserva los archivos propios (sin «# aspire:»).
 pub fn write_portals(s: &Settings) {
+    if !s.manage_portals {
+        let _ = release_portals(s);
+        return;
+    }
     let dir = crate::config::config_dir().join("xdg-desktop-portal");
     let name = "mango-portals.conf";
     let text = portals_conf(s);
@@ -37,6 +41,31 @@ pub fn write_portals(s: &Settings) {
     }
 }
 
+fn may_release_portals(text: &str, expected: &str) -> bool {
+    text.starts_with(PORTALS_HEAD) && text == expected
+}
+
+pub fn managed_portals_path() -> Option<std::path::PathBuf> {
+    let path = crate::config::config_dir().join("xdg-desktop-portal/mango-portals.conf");
+    std::fs::read_to_string(&path).ok().filter(|text| text.starts_with(PORTALS_HEAD)).map(|_| path)
+}
+
+pub fn release_portals(s: &Settings) -> Result<(), String> {
+    let path = crate::config::config_dir().join("xdg-desktop-portal/mango-portals.conf");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !text.starts_with(PORTALS_HEAD) {
+        return Ok(());
+    }
+    if !may_release_portals(&text, &portals_conf(s)) {
+        return Err(crate::tf!("mango-portals.conf изменён вручную; он оставлен на месте", "mango-portals.conf has manual changes and was left in place", "mango-portals.conf foi alterado manualmente e foi mantido"));
+    }
+    std::fs::remove_file(path).map_err(|error| error.to_string())
+}
+
 /// Alterna las opciones de la pestaña; devuelve true si reconoce la clave.
 pub fn toggle(s: &mut Settings, k: &str) -> bool {
     let v = match k {
@@ -48,6 +77,7 @@ pub fn toggle(s: &mut Settings, k: &str) -> bool {
         "lyrics_net" => &mut s.lyrics_net,
         "bt_reconnect" => &mut s.bt_reconnect,
         "portal_files" => &mut s.portal_files,
+        "manage_portals" => &mut s.manage_portals,
         _ => return false,
     };
     *v = !*v;
@@ -166,9 +196,16 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         ui.toggle(R::new(x2, y, half, 40), "сразу открывать в файлах", "иначе — карточка «открыть»", ag.automount_open, Act::SBool("automount_open"));
         y += 46;
     }
-    if here.files {
+    if here.files || here.agents {
         y = title(ui, b.x, y, b.w, "порталы");
-        ui.toggle(R::new(b.x, y, half, 40), "диалог файлов aspire-files", "выкл — диалог GTK", s.portal_files, Act::SBool("portal_files"));
+        if here.files {
+            ui.toggle(R::new(b.x, y, half, 40), "диалог файлов aspire-files", "выкл — диалог GTK", s.portal_files, Act::SBool("portal_files"));
+        }
+        let x = if here.files { x2 } else { b.x };
+        let w = if here.files { half } else { b.w };
+        let label = crate::tf!("настройки порталов", "manage portal config", "gerenciar configuração de portais");
+        let hint = crate::tf!("создаёт mango-portals.conf", "writes mango-portals.conf", "escreve mango-portals.conf");
+        ui.toggle(R::new(x, y, w, 40), &label, &hint, s.manage_portals, Act::SBool("manage_portals"));
         y += 46;
     }
     y = title(ui, b.x, y, b.w, "сеть");
@@ -184,4 +221,15 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.text_in(crate::font::PX, R::new(b.x, y, b.w, 20), "трей и пароли — после перезапуска; порталы — после входа", t.text_faint);
     y += 26;
     ui.button(R::new(b.x, y, 220, 28), "перезапустить шелл", "reboot", Tone::Plain, false, true, Act::SCycle("restart_shell"));
+}
+
+#[cfg(test)]
+mod portal_tests {
+    #[test]
+    fn only_removes_an_unchanged_aspire_owned_portal_file() {
+        let expected = super::portals_conf(&crate::config::Settings::default());
+        assert!(super::may_release_portals(&expected, &expected));
+        assert!(!super::may_release_portals("# user preference\n", &expected));
+        assert!(!super::may_release_portals(&(expected.clone() + "# manual edit\n"), &expected));
+    }
 }

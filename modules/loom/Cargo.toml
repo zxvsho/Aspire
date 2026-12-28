@@ -3,7 +3,7 @@ resolver = "2"
 members = ["loom-core", "loom-cli", "loom-gui"]
 
 [workspace.package]
-version = "1.2.0"
+version = "2.0.0"
 edition = "2021"
 rust-version = "1.89"
 license = "GPL-3.0-only"
@@ -19,13 +19,17 @@ toml_edit = "0.22"
 dirs = "5"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
-image = "0.25"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+
+[profile.dev]
+debug = 0
+incremental = false
 
 [profile.release]
 opt-level = 3
-lto = false
+lto = "thin"
 strip = true
-codegen-units = 16
+codegen-units = 1
 
 # Keep image decoding and rendering optimized without spending most of the
 # build optimizing the generated Slint bindings.

@@ -147,6 +147,19 @@ pub fn load_base16_named(path: &Path) -> Result<(Option<String>, BTreeMap<String
     if let Some(c) = base(&y, "base0b") { colors.insert("ok".into(), c.clone()); colors.insert("green".into(), c.clone()); }
     if let Some(c) = base(&y, "base0a") { colors.insert("warn".into(), c.clone()); colors.insert("yellow".into(), c.clone()); }
 
+    // Los roles ANSI coinciden con aspire-dots: Base24 aporta los seis brillantes propios.
+    let base24 = base(&y, "base12").is_some();
+    let ansi_keys = if base24 {
+        ["base00", "base08", "base0b", "base0a", "base0d", "base0e", "base0c", "base05", "base03", "base12", "base14", "base13", "base16", "base17", "base15", "base07"]
+    } else {
+        ["base00", "base08", "base0b", "base0a", "base0d", "base0e", "base0c", "base05", "base03", "base08", "base0b", "base0a", "base0d", "base0e", "base0c", "base07"]
+    };
+    for (i, key) in ansi_keys.into_iter().enumerate() {
+        if let Some(c) = base(&y, key) {
+            colors.insert(format!("ansi{i}"), c);
+        }
+    }
+
     // colores base24 opcionales (brillantes): en la spec base24 base10 es fondo más oscuro
     // (p. ej. Dracula #1e2029) y base12 es rojo brillante; evitamos que un fondo oscuro entre en `bright`.
     let is_dark_bg = |hex: &str| -> bool {
@@ -168,9 +181,13 @@ pub fn load_base16_named(path: &Path) -> Result<(Option<String>, BTreeMap<String
     }
     if let Some(c) = base(&y, "base14") { colors.insert("green_bright".into(), c.clone()); }
     else if let Some(c) = colors.get("ok") { colors.insert("green_bright".into(), c.clone()); }
+    if let Some(c) = base(&y, "base13") { colors.insert("yellow_bright".into(), c); }
     if let Some(c) = base(&y, "base0c") { colors.insert("cyan".into(), c.clone()); }
+    if let Some(c) = base(&y, "base15") { colors.insert("cyan_bright".into(), c); }
     if let Some(c) = base(&y, "base0d") { colors.insert("blue".into(), c.clone()); }
+    if let Some(c) = base(&y, "base16") { colors.insert("blue_bright".into(), c); }
     if let Some(c) = base(&y, "base0e") { colors.insert("magenta".into(), c.clone()); }
+    if let Some(c) = base(&y, "base17") { colors.insert("magenta_bright".into(), c); }
 
     // textHi: contraste sobre la selección. Su fondo es la mezcla acento×fondo (oscura
     // aunque el acento sea claro): decidir por el acento ponía texto casi negro sobre
@@ -192,6 +209,35 @@ pub fn load_base16_named(path: &Path) -> Result<(Option<String>, BTreeMap<String
 /// aplica los colores base16 a los settings (sin persistir; el llamador guarda)
 pub fn apply_to_settings(set: &mut Settings, colors: &BTreeMap<String, String>) {
     set.apply_yaml_colors(colors);
+}
+
+/// Aplica un YAML directamente desde otra app (por ejemplo LOOM) sin guardarlo
+/// como tema completo de Aspire ni conservar una copia extra en la librería.
+pub fn apply_yaml_file(path: &Path) -> Result<(), String> {
+    let (_, colors) = load_base16_named(path)?;
+    if colors.is_empty() {
+        return Err("el YAML no contiene una paleta base16/base24".to_string());
+    }
+    let mut set = Settings::load();
+    apply_to_settings(&mut set, &colors);
+    crate::config::write_atomic(&crate::config::settings_path(), &set.to_json())
+        .map_err(|_| "no se pudo escribir la configuración de Aspire Shell".to_string())?;
+    let palette_path = crate::config::state_dir().join("palette.json");
+    crate::config::write_atomic(&palette_path, &crate::prefs::palette_json_for_settings(&set))
+        .map_err(|error| format!("no se pudo publicar la nueva paleta para las aplicaciones: {error}"))?;
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("no se pudo localizar Aspire Shell para recolorear: {error}"))?;
+    let status = std::process::Command::new(exe)
+        .arg("recolor")
+        .status()
+        .map_err(|error| format!("no se pudo actualizar los colores de las aplicaciones: {error}"))?;
+    if !status.success() {
+        return Err(format!(
+            "no se pudo actualizar los colores de las aplicaciones (estado {})",
+            status.code().map_or_else(|| "desconocido".into(), |code| code.to_string())
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -268,6 +314,30 @@ palette:
         // la selección es oscura (#705948): el texto sobre ella debe ser blanco, no casi negro
         assert_eq!(colors.get("textHi"), Some(&"#ffffff".to_string()));
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn loads_loom_base24_yaml_and_keeps_aspire_dots_ansi_mapping() {
+        let entries = (0..24)
+            .map(|i| format!("  base{i:02X}: \"#{:06x}\"", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let yaml = format!("system: \"base24\"\nname: \"LOOM sample\"\nslug: \"loom-sample\"\nvariant: \"dark\"\npalette:\n{entries}\n");
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("aspire-loom-base24-{stamp}.yaml"));
+        std::fs::write(&path, yaml).unwrap();
+
+        let (name, colors) = load_base16_named(&path).unwrap();
+        assert_eq!(name.as_deref(), Some("LOOM sample"));
+        let base_slots = [0, 8, 11, 10, 13, 14, 12, 5, 3, 18, 20, 19, 22, 23, 21, 7];
+        for (index, base_slot) in base_slots.into_iter().enumerate() {
+            let expected = format!("#{:06x}", base_slot + 1);
+            assert_eq!(colors.get(&format!("ansi{index}")).map(String::as_str), Some(expected.as_str()));
+        }
+        let mut settings = Settings::default();
+        apply_to_settings(&mut settings, &colors);
+        assert_eq!(settings.colors.get("ansi15"), colors.get("ansi15"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

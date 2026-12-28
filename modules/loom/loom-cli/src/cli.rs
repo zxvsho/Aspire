@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[command(
     name = "loom",
     version,
-    about = "Loom: motor de color del rice Aspire",
+    about = "LOOM: editor local de temas YAML para Aspire Shell",
     disable_help_subcommand = true
 )]
 pub(crate) struct Cli {
@@ -61,24 +61,13 @@ pub(crate) enum Command {
         scheme: Option<String>,
     },
 
-    /// Resumen de tema, fondo, targets e historial.
+    /// Resumen de tema, fondo e historial.
     Status,
 
     /// Lee o cambia la configuración de Loom.
     Config {
         #[command(subcommand)]
         action: ConfigCommand,
-    },
-
-    /// Fija un override de rol en el motor de temas.
-    Color {
-        #[command(subcommand)]
-        action: ColorCommand,
-    },
-    /// Lista o cambia los destinos de editor de Aspire.
-    Targets {
-        #[command(subcommand)]
-        action: TargetsCommand,
     },
 
     /// Comprueba dependencias y configuración del entorno.
@@ -183,7 +172,7 @@ pub(crate) struct ExtractArgs {
     pub(crate) image: PathBuf,
 
     /// Algoritmo de cuantización.
-    #[arg(long, value_enum, default_value_t = ExtractAlgorithm::Kmeans)]
+    #[arg(long, value_enum, default_value_t = ExtractAlgorithm::MedianCut)]
     pub(crate) algo: ExtractAlgorithm,
 
     /// Variante de salida.
@@ -191,7 +180,7 @@ pub(crate) struct ExtractArgs {
     pub(crate) mode: ExtractMode,
 
     /// Estilo de color.
-    #[arg(long, default_value = loom_core::extract::Style::Soft.as_str(), value_parser = clap::builder::PossibleValuesParser::new(loom_core::extract::Style::ALL.map(|s| s.as_str())))]
+    #[arg(long, default_value = loom_core::extract::Style::Faithful.as_str(), value_parser = clap::builder::PossibleValuesParser::new(loom_core::extract::Style::ALL.map(|s| s.as_str())))]
     pub(crate) style: String,
 
     /// Exige contraste de texto ≥10:1 y de acentos ≥6:1.
@@ -202,7 +191,7 @@ pub(crate) struct ExtractArgs {
     #[arg(long, default_value_t = 4)]
     pub(crate) candidates: usize,
 
-    /// Semilla determinista de k-means++.
+    /// Semilla determinista para k-means++.
     #[arg(long, default_value = "12648430")]
     pub(crate) seed: u64,
 
@@ -302,8 +291,6 @@ pub(crate) enum Only {
     Palette,
     #[value(name = "fondo")]
     Wallpaper,
-    #[value(name = "bordes")]
-    Borders,
 }
 
 #[derive(Debug, Subcommand)]
@@ -312,42 +299,4 @@ pub(crate) enum ConfigCommand {
     Get { key: String },
     /// Cambia una clave.
     Set { key: String, value: Option<String> },
-}
-
-#[derive(Debug, Subcommand)]
-pub(crate) enum ColorCommand {
-    /// Muestra canales RGB/HSL/OKLCH, cinco armonías y once tonos.
-    Inspect { color: String },
-    /// Fija un rol: background, foreground, active, urgent, selected,
-    /// selectedtext, focus o color0…color15.
-    Set { role: String, color: String },
-    /// Quita el override para la próxima publicación.
-    Reset { role: String },
-    /// Lista los overrides ANSI de las plantillas reconocidas.
-    Templates,
-    /// Cambia un slot ANSI de una plantilla; omite el color para restaurarlo.
-    Template {
-        output: String,
-        index: usize,
-        color: Option<String>,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub(crate) enum TargetsCommand {
-    List,
-    Set {
-        target: String,
-        state: TargetState,
-    },
-    /// Importa una plantilla y registra su salida como destino propio.
-    Add {
-        template: PathBuf,
-    },
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub(crate) enum TargetState {
-    On,
-    Off,
 }

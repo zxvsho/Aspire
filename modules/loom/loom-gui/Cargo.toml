@@ -7,10 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-aspire-core = { path = "../../core" }
-aspire-graph = { path = "../../graph" }
-libc = "0.2"
 loom-core = { path = "../loom-core" }
+serde_json.workspace = true
 image.workspace = true
 fast_image_resize = "6.2"
 # 1.15 fixes scheduling an unpaired Wayland frame callback on an empty redraw.

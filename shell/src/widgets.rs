@@ -12,16 +12,35 @@ use crate::gfx::{BoxStyle, C, R};
 use crate::menu::{MAct, MItem, MenuState};
 use crate::theme::{Theme, WHITE};
 use crate::ui::{Act, Cur, Tone, Ui};
+use aspire_px::style::Style;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use smithay_client_toolkit::shell::WaylandSurface;
 
-pub const KINDS: &[(&str, &str)] = &[("clock", "часы"), ("graph", "график"), ("net", "сеть"), ("media", "музыка"), ("cal", "календарь"), ("weather", "погода"), ("bt", "bluetooth"), ("script", "скрипт")];
+pub const KINDS: &[(&str, &str)] = &[("clock", "часы"), ("graph", "график"), ("net", "сеть"), ("media", "музыка"), ("poster", "постер музыки"), ("strip", "полоска музыки"), ("viz", "спектр"), ("scene", "музыкальная сцена"), ("cal", "календарь"), ("weather", "погода"), ("bt", "bluetooth"), ("script", "скрипт")];
 pub const SOURCES: &[(&str, &str)] = &[("cpu", "процессор"), ("ram", "память"), ("temp", "температура"), ("gpu", "видеокарта")];
 pub const STYLES: &[(&str, &str)] = &[("bars", "столбики"), ("line", "линия"), ("blocks", "клетки"), ("wave", "волна"), ("dots", "точки")];
+pub const VIZ_STYLES: &[(&str, &str)] = &[
+    ("bars", "столбики"),
+    ("blocks", "клетки"),
+    ("wave", "волна"),
+    ("line", "линия"),
+    ("dots", "точки"),
+    ("scope", "осциллограф"),
+    ("flame", "пламя"),
+    ("fall", "водопад"),
+    ("ring", "кольцо"),
+    ("stars", "звёзды"),
+    ("city", "город"),
+    ("rain", "дождь"),
+];
+pub const VIZ_COLORS: &[(&str, &str)] = &[("theme", "тема"), ("cover", "обложка"), ("hue", "радуга"), ("mono", "моно")];
+pub const SCENES: &[(&str, &str)] = &[("stage", "сцена"), ("turntable", "вертушка"), ("karaoke", "караоке"), ("city", "ночной город")];
+pub const MEDIA_COVERS: &[(&str, &str)] = &[("sharp", "резкая"), ("vinyl", "винил"), ("disc", "диск"), ("cubes", "кубы")];
 pub const ANIMS: &[(&str, &str)] = &[("scroll", "бегущий"), ("rise", "рост"), ("flicker", "мерцание"), ("none", "без анимации")];
 pub const SIZES: &[(&str, &str)] = &[("s", "маленький"), ("m", "средний"), ("l", "большой")];
 pub const COLORS: &[(&str, &str)] = &[("accent", "акцент"), ("bright", "яркий"), ("ok", "зелёный"), ("warn", "жёлтый"), ("text", "белый")];
+pub const APPEARS: &[(&str, &str)] = &[("circle", "круг"), ("doors", "двери"), ("rain", "дождь"), ("diamonds", "алмазы"), ("spiral", "спираль"), ("none", "без анимации")];
 
 pub fn name_of(list: &[(&'static str, &'static str)], id: &str) -> &'static str {
     list.iter().find(|x| x.0 == id).map(|x| x.1).unwrap_or("?")
@@ -47,6 +66,10 @@ pub fn size_of(w: &Widget) -> (i32, i32) {
         "clock" => ((260, 100), (360, 128), (540, 190)),
         "graph" | "net" => ((220, 96), (300, 124), (440, 180)),
         "media" => ((320, 112), (400, 136), (500, 170)),
+        "poster" => ((260, 320), (360, 440), (520, 600)),
+        "strip" => ((460, 72), (620, 88), (820, 104)),
+        "scene" => ((360, 200), (520, 280), (760, 380)),
+        "viz" => ((280, 90), (460, 140), (760, 220)),
         "cal" => ((236, 220), (280, 252), (350, 316)),
         "weather" => ((230, 96), (300, 150), (390, 176)),
         "bt" => ((230, 76), (300, 120), (380, 164)),
@@ -64,10 +87,12 @@ pub fn set_opt(w: &mut Widget, key: &str, val: &str) {
         "anim" => w.anim = val.into(),
         "size" => w.size = val.into(),
         "color" => w.color = val.into(),
+        "appear" => w.appear = val.into(),
         "frame" => w.frame = !w.frame,
         "label" => w.label = !w.label,
         "seconds" => w.seconds = !w.seconds,
         "date" => w.date = !w.date,
+        "soft" => w.soft = !w.soft,
         "on" => w.on = !w.on,
         _ => {}
     }
@@ -90,8 +115,11 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
             items.push(MItem::sub(&crate::tf!("вид: {}", "style: {}", "estilo: {}", crate::i18n::tr(name_of(STYLES, &w.style))), "grid", pick("style", STYLES, &w.style)));
             items.push(MItem::sub(&crate::tf!("анимация: {}", "animation: {}", "animação: {}", crate::i18n::tr(name_of(ANIMS, &w.anim))), "eye", pick("anim", ANIMS, &w.anim)));
         }
-        "media" => {
-            items.push(MItem::sub(&crate::tf!("эквалайзер: {}", "equalizer: {}", "equalizador: {}", crate::i18n::tr(name_of(STYLES, &w.style))), "music", pick("style", STYLES, &w.style)));
+        "media" | "viz" | "poster" | "strip" => {
+            items.push(MItem::sub(&crate::tf!("эквалайзер: {}", "equalizer: {}", "equalizador: {}", crate::i18n::tr(name_of(VIZ_STYLES, &w.style))), "music", pick("style", VIZ_STYLES, &w.style)));
+        }
+        "scene" => {
+            items.push(MItem::sub(&crate::tf!("сцена: {}", "scene: {}", "cena: {}", crate::i18n::tr(name_of(SCENES, &w.style))), "music", pick("style", SCENES, &w.style)));
         }
         "script" => {
             // скрипты — те же, что модули бара: ~/.config/aspire-shell/scripts
@@ -109,7 +137,7 @@ pub fn widget_menu(w: &Widget) -> Vec<MItem> {
     items.push(MItem::sub(&crate::tf!("размер: {}", "size: {}", "tamanho: {}", crate::i18n::tr(name_of(SIZES, &w.size))), "max", pick("size", SIZES, &w.size)));
     items.push(MItem::sub(&crate::tf!("цвет: {}", "color: {}", "cor: {}", crate::i18n::tr(name_of(COLORS, &w.color))), "image", pick("color", COLORS, &w.color)));
     items.push(MItem::new("подложка", "", MAct::Widget(id, "frame", String::new())).check(w.frame));
-    if matches!(w.kind.as_str(), "graph" | "net" | "media") {
+    if matches!(w.kind.as_str(), "graph" | "net" | "media" | "scene") {
         items.push(MItem::new("подпись", "", MAct::Widget(id, "label", String::new())).check(w.label));
     }
     items.push(MItem::sep());
@@ -341,47 +369,268 @@ pub fn graph(ui: &mut Ui, r: R, data: &[f32], style: &str, anim: &str, phase: f3
     ui.cv.fill(R::new(r.x, r.bottom(), r.w, 1), t.border);
 }
 
-/// эквалайзер: полосы 0..1
-pub fn viz(ui: &mut Ui, r: R, bands: &[f32], style: &str, c: C, idle: bool) {
-    let t = ui.t;
-    let n = bands.len().max(1) as i32;
-    let bw = (r.w / n).max(2);
-    for i in 0..n {
-        let v = if idle { 0.04 } else { bands.get(i as usize).copied().unwrap_or(0.0) };
-        let x = r.x + i * bw;
-        let h = ((v * r.h as f32).round() as i32).max(2);
-        match style {
-            "wave" => {
-                let mid = r.y + r.h / 2;
-                ui.cv.fill(R::new(x, mid - h / 2, bw - 1, h.max(2)), c);
+fn cover_color(st: &State, fallback: C) -> C {
+    let Some(photo) = st.art.get(&st.media.art).and_then(|img| img.as_ref()) else { return fallback };
+    let img = &photo.full;
+    if img.w <= 0 || img.h <= 0 || img.px.is_empty() {
+        return fallback;
+    }
+    let (mut sum_r, mut sum_g, mut sum_b, mut count) = (0u64, 0u64, 0u64, 0u64);
+    let (mut best_score, mut best) = (0.0f32, [0u8; 3]);
+    for sy in 0..8 {
+        for sx in 0..8 {
+            let x = (sx * img.w / 8).min(img.w - 1);
+            let y = (sy * img.h / 8).min(img.h - 1);
+            let p = img.px[(y * img.w + x) as usize];
+            let a = (p >> 24) & 255;
+            if a < 24 {
+                continue;
             }
-            "dots" => {
-                ui.cv.fill(R::new(x, r.bottom() - h, bw - 1, 2), c);
+            let un = |v: u32| (v * 255 / a).min(255) as u64;
+            sum_r += un((p >> 16) & 255);
+            sum_g += un((p >> 8) & 255);
+            sum_b += un(p & 255);
+            count += 1;
+            let rgb = [un((p >> 16) & 255) as u8, un((p >> 8) & 255) as u8, un(p & 255) as u8];
+            let (low, high) = (*rgb.iter().min().unwrap_or(&0) as f32 / 255.0, *rgb.iter().max().unwrap_or(&0) as f32 / 255.0);
+            let score = (high - low) * (0.35 + high * 0.65);
+            if score > best_score {
+                best_score = score;
+                best = rgb;
             }
-            "blocks" => {
-                let cells = (h / 4).max(1);
-                for k in 0..cells {
-                    let top = k + 1 == cells;
-                    ui.cv.fill(R::new(x, r.bottom() - (k + 1) * 4 + 1, bw - 1, 3), if top { t.ember } else { c });
-                }
-            }
-            "line" => {
-                let y = r.bottom() - h;
-                ui.cv.fill(R::new(x, y, bw, 2), c);
-            }
-            _ => {
-                ui.cv.fill(R::new(x, r.bottom() - h, bw - 1, h), c);
-                ui.cv.fill(R::new(x, r.bottom() - h, bw - 1, 2), t.ember);
-            }
+        }
+    }
+    if count == 0 {
+        fallback
+    } else {
+        if best_score > 0.08 {
+            C::from_f(best[0] as f32 / 255.0, best[1] as f32 / 255.0, best[2] as f32 / 255.0)
+        } else {
+            C::from_f(sum_r as f32 / count as f32 / 255.0, sum_g as f32 / count as f32 / 255.0, sum_b as f32 / count as f32 / 255.0)
         }
     }
 }
 
+fn hue_color(i: i32, n: i32) -> C {
+    let h = i as f32 / n.max(1) as f32 * 6.0;
+    let x = 1.0 - (h.rem_euclid(2.0) - 1.0).abs();
+    match h.floor() as i32 % 6 {
+        0 => C::from_f(1.0, x, 0.0),
+        1 => C::from_f(x, 1.0, 0.0),
+        2 => C::from_f(0.0, 1.0, x),
+        3 => C::from_f(0.0, x, 1.0),
+        4 => C::from_f(x, 0.0, 1.0),
+        _ => C::from_f(1.0, 0.0, x),
+    }
+}
+
+/// ecualizador de música: doce estilos con color y tamaño de celda compartidos.
+pub fn viz(ui: &mut Ui, st: &State, r: R, style: &str, c: C) {
+    if r.w <= 0 || r.h <= 0 {
+        return;
+    }
+    let frame = r;
+    let reflect = st.set.media_viz_reflect && r.h >= 44 && matches!(style, "bars" | "blocks" | "line" | "dots");
+    let r = if reflect { R::new(r.x, r.y, r.w, r.h * 3 / 4) } else { r };
+    let t = ui.t;
+    let bands = &st.viz;
+    let idle = bands.is_empty() || !st.media.playing();
+    let color_mode = st.set.media_viz_color.as_str();
+    let base = if color_mode == "cover" { cover_color(st, c) } else { c };
+    let q = if r.h < 28 { 1 } else { st.set.media_viz_cell.clamp(1, 4) };
+    let n = bands.len().max(1).min((r.w / (2 * q)).max(1) as usize) as i32;
+    let bw = (r.w / n).max(1);
+    let band_index = |i: i32| i as usize * bands.len() / n as usize;
+    let value = |i: i32| {
+        let ix = band_index(i);
+        if idle { 0.04 } else { bands.get(ix).copied().unwrap_or(0.0).clamp(0.0, 1.0) }
+    };
+    let peak_value = |i: i32| st.viz_peaks.get(band_index(i)).copied().unwrap_or_else(|| value(i)).clamp(0.0, 1.0);
+    let color = |i: i32| match color_mode {
+        "hue" => hue_color(i, n),
+        "mono" => {
+            let (r, g, b) = base.rgbf();
+            let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            C::from_f(l, l, l)
+        }
+        _ => base,
+    };
+    ui.cv.push_clip(frame);
+    if style == "ring" {
+        let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+        let outer = (r.w.min(r.h) / 2 - 2).max(1) as f32;
+        let inner = (outer * 0.48).max(1.0);
+        for i in 0..n {
+            let v = value(i);
+            let col = color(i);
+            let angle = std::f32::consts::TAU * i as f32 / n as f32 - std::f32::consts::FRAC_PI_2;
+            let radius = inner + (outer - inner) * v;
+            let x = cx + (angle.cos() * radius).round() as i32;
+            let y = cy + (angle.sin() * radius).round() as i32;
+            let dot = (q + 1).min(4);
+            ui.cv.fill(R::new(x - dot / 2, y - dot / 2, dot, dot), col.lerp(t.ember, v * 0.65));
+            if st.set.media_viz_peaks {
+                let peak_radius = inner + (outer - inner) * peak_value(i);
+                let px = cx + (angle.cos() * peak_radius).round() as i32;
+                let py = cy + (angle.sin() * peak_radius).round() as i32;
+                ui.cv.fill(R::new(px - q / 2, py - q / 2, q, q), t.text_hi);
+            }
+        }
+        ui.cv.pop_clip();
+        return;
+    }
+    if style == "city" {
+        let columns = (r.w / 6).max(1).min(n);
+        let cell = (r.w / columns).max(1);
+        let base = r.bottom();
+        for i in 0..columns {
+            let v = value(i * n / columns);
+            let col = color(i * n / columns);
+            let h = (((r.h as f32 * (0.25 + 0.72 * v)).round() as i32 / q).max(1) * q).min(r.h);
+            let x = r.x + i * cell;
+            let top = base - h;
+            ui.cv.fill(R::new(x, top, (cell - 1).max(1), h), col.fade(0.75));
+            if st.set.media_viz_peaks {
+                let ph = ((peak_value(i * n / columns) * r.h as f32).round() as i32 / q).max(1) * q;
+                ui.cv.fill(R::new(x, base - ph, (cell - 1).max(1), q.min(r.h)), t.text_hi);
+            }
+            for wy in (top + 3..base - 2).step_by(5) {
+                for wx in (x + 2..x + cell - 1).step_by(4) {
+                    let pulse = (v + st.viz_beat * 0.18).clamp(0.0, 1.0);
+                    let lit = ((wx + wy + i * 3) % 4) as f32 / 4.0 < pulse;
+                    if lit {
+                        ui.cv.fill(R::new(wx, wy, 1, 2), t.ember.fade(0.8));
+                    }
+                }
+            }
+        }
+        ui.cv.pop_clip();
+        return;
+    }
+    for i in 0..n {
+        let v = value(i);
+        let col = color(i);
+        let x = r.x + i * bw;
+        let h = (((v * r.h as f32).round() as i32 / q).max(1) * q).min(r.h);
+        match style {
+            "wave" => {
+                let mid = r.y + r.h / 2;
+                ui.cv.fill(R::new(x, mid - h / 2, bw - 1, h.max(q)), col);
+            }
+            "dots" => {
+                ui.cv.fill(R::new(x, r.bottom() - h, (bw - 1).max(1), q.max(1)), col);
+            }
+            "blocks" => {
+                let cell_h = 4 * q;
+                let cells = (h / cell_h).max(1);
+                for k in 0..cells {
+                    let top = k + 1 == cells;
+                    ui.cv.fill(R::new(x, r.bottom() - (k + 1) * cell_h + q, (bw - 1).max(1), cell_h - q), if top { t.ember } else { col });
+                }
+            }
+            "line" => {
+                let y = r.bottom() - h;
+                ui.cv.fill(R::new(x, y, bw, q.max(1)), col);
+            }
+            "scope" => {
+                let mid = r.y + r.h / 2;
+                let half = (h / 2 / q).max(1) * q;
+                ui.cv.fill(R::new(x, mid - half, (bw - 1).max(1), half), col.lerp(t.ember, v * 0.5));
+                ui.cv.fill(R::new(x, mid + q, (bw - 1).max(1), half), col);
+            }
+            "flame" => {
+                let cell_h = 3 * q;
+                let cells = (h / cell_h).max(1);
+                for k in 0..cells {
+                    let heat = 1.0 - k as f32 / cells.max(1) as f32;
+                    let flicker = ((i * 13 + k * 7) % 5) as f32 * 0.035;
+                    let flame = col.lerp(t.ember, (heat + flicker).min(1.0));
+                    ui.cv.fill(R::new(x, r.bottom() - (k + 1) * cell_h, (bw - 1).max(1), cell_h - q), flame);
+                }
+            }
+            "fall" => {
+                let cell_h = 3 * q;
+                let cells = (h / cell_h).max(1);
+                for k in 0..cells {
+                    let cool = k as f32 / cells.max(1) as f32;
+                    let tone = col.lerp(t.ember, 0.2 + cool * 0.65);
+                    ui.cv.fill(R::new(x, r.bottom() - (k + 1) * cell_h, (bw - 1).max(1), cell_h - q), tone);
+                }
+            }
+            "stars" => {
+                let y = r.bottom() - h;
+                ui.cv.fill(R::new(x + (bw - q) / 2, y, q, (r.bottom() - y).max(q)), col.fade(0.55));
+                ui.cv.fill(R::new(x, y, (bw - 1).max(1), q), col.lerp(t.ember, v * 0.7));
+                if bw >= 5 * q {
+                    ui.cv.fill(R::new(x + bw / 2, y - 2 * q, q, 6 * q), t.ember);
+                    ui.cv.fill(R::new(x + bw / 2 - 2 * q, y, 5 * q, q), t.ember);
+                }
+            }
+            "rain" => {
+                let phase = (i * 7 + (v * r.h as f32).round() as i32).rem_euclid(r.h.max(1));
+                let drop_h = h.max(3 * q);
+                let head_y = r.y + phase;
+                let tail_y = (head_y - drop_h).max(r.y);
+                ui.cv.fill(R::new(x, tail_y, (bw - 1).max(1), (head_y - tail_y).max(q)), col.fade(0.42));
+                ui.cv.fill(R::new(x, head_y.min(r.bottom() - q), (bw - 1).max(1), q.max(1)), t.ember);
+            }
+            _ => {
+                ui.cv.fill(R::new(x, r.bottom() - h, (bw - 1).max(1), h), col);
+                ui.cv.fill(R::new(x, r.bottom() - h, (bw - 1).max(1), q.min(h)), t.ember);
+            }
+        }
+        if st.set.media_viz_peaks && !matches!(style, "rain" | "stars") {
+            let ph = ((peak_value(i) * r.h as f32).round() as i32 / q).max(1) * q;
+            if ph > h {
+                ui.cv.fill(R::new(x, r.bottom() - ph, (bw - 1).max(1), q.min(r.h)), t.text_hi);
+            }
+        }
+    }
+    if reflect {
+        let floor = r.bottom();
+        let height = frame.bottom() - floor;
+        for i in 0..n {
+            let v = value(i);
+            let col = color(i);
+            let x = r.x + i * bw;
+            let h = ((v * r.h as f32).round() as i32 / q).max(1) * q;
+            let mirrored = h.min(height);
+            for y in (0..mirrored).step_by(q as usize) {
+                let fade = 0.48 * (1.0 - y as f32 / mirrored.max(1) as f32);
+                ui.cv.fill(R::new(x, floor + y, (bw - 1).max(1), (mirrored - y).min(q)), col.fade(fade));
+            }
+        }
+    }
+    if st.set.media_viz_sparks && !idle && st.viz_beat > 0.12 && frame.h >= 28 && st.set.anim() {
+        let phase = st.started.elapsed().as_millis() as u32 / 90;
+        for i in 0..n {
+            let mut hash = (i as u32).wrapping_mul(0x9e37_79b1) ^ phase.wrapping_mul(0x85eb_ca77);
+            hash ^= hash >> 15;
+            hash = hash.wrapping_mul(0x2c1b_3c6d);
+            if hash & 3 != 0 || value(i) < 0.16 || st.viz_beat < 0.45 {
+                continue;
+            }
+            let x = r.x + i * bw + ((hash >> 8) as i32).rem_euclid(bw.max(1));
+            let y = r.bottom() - (value(i) * r.h as f32 * 0.72) as i32 - ((hash >> 16) % 7) as i32;
+            if y >= frame.y && y < r.bottom() {
+                ui.cv.fill(R::new(x, y, q, q), color(i).lerp(t.text_hi, 0.45 + st.viz_beat * 0.45));
+            }
+        }
+        ui.anim = true;
+    }
+    ui.cv.pop_clip();
+}
+
 fn panel(ui: &mut Ui, w: &Widget, r: R) {
     let t = ui.t;
+    let prev = ui.cv.style;
+    if w.soft {
+        ui.cv.style = Style::PLAIN;
+    }
     if w.frame {
         ui.cv.pxbox(r, &BoxStyle::new(t.glass_bg(), t.red).shadow(4));
     }
+    ui.cv.style = prev;
 }
 
 /// средняя яркость обоев (0..1) под прямоугольником r монитора ow×oh. Картинка обоев ложится на
@@ -470,7 +719,12 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
                 "ram" => ("память", crate::tf!("{:.0}%  {:.1}/{:.0} ГБ", "{:.0}%  {:.1}/{:.0} GB", "{:.0}%  {:.1}/{:.0} GB", st.sys.mem * 100.0, st.sys.mem_used, st.sys.mem_total)),
                 "temp" => ("температура", format!("{:.0}°C", st.sys.temp)),
                 "gpu" if st.sys.gpu_sleep => ("видеокарта", "сон".into()),
-                "gpu" => ("видеокарта", format!("{:.0}°C  {:.0}%", st.sys.gpu_temp, st.sys.gpu_load * 100.0)),
+                "gpu" => {
+                    let mut metrics = Vec::new();
+                    if st.sys.gpu_temp > 0.0 { metrics.push(format!("{:.0}°C", st.sys.gpu_temp)); }
+                    if st.sys.gpu_load_available { metrics.push(format!("{:.0}%", st.sys.gpu_load * 100.0)); }
+                    ("видеокарта", if metrics.is_empty() { "—".into() } else { metrics.join("  ") })
+                }
                 _ => ("процессор", format!("{:.0}%", st.sys.cpu * 100.0)),
             };
             let pad = if w.frame { 10 } else { 2 };
@@ -485,7 +739,12 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
                 ui.text_right(PX, R::new(pad, pad, r.w - 2 * pad, 18), &val, t.text);
                 gy += 24;
             }
-            graph(ui, R::new(pad, gy, r.w - 2 * pad, r.h - gy - pad), &data, &w.style, &w.anim, phase, c, None);
+            let graph_rect = R::new(pad, gy, r.w - 2 * pad, r.h - gy - pad);
+            if w.source == "gpu" && st.sys.gpu_temp <= 0.0 {
+                ui.text_in(PX, graph_rect, &crate::tf!("temperatura no disponible", "temperature unavailable", "temperatura indisponível"), t.text_faint);
+            } else {
+                graph(ui, graph_rect, &data, &w.style, &w.anim, phase, c, None);
+            }
             if w.anim != "none" {
                 ui.anim = false;
             }
@@ -512,6 +771,29 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
             panel(ui, w, r);
             media_card(ui, st, R::new(10, 10, r.w - 20, r.h - 20), &w.style, c, w.label, true);
         }
+        "poster" => {
+            panel(ui, w, r);
+            media_poster(ui, st, w, R::new(8, 8, r.w - 16, r.h - 16), c);
+        }
+        "strip" => {
+            panel(ui, w, r);
+            media_strip(ui, st, w, R::new(8, 8, r.w - 16, r.h - 16), c);
+        }
+        "scene" => {
+            panel(ui, w, r);
+            music_scene(ui, st, w, R::new(8, 8, r.w - 16, r.h - 16), c);
+        }
+        "viz" => {
+            panel(ui, w, r);
+            let pad = if w.frame { 12 } else { 2 };
+            let mut y = pad;
+            if w.label {
+                ui.cv.icon("music", pad, pad + 1, 2, c);
+                ui.text_in(PX, R::new(pad + 22, pad, r.w - 2 * pad - 22, 18), &crate::tf!("спектр", "spectrum", "espectro"), t.text_dim);
+                y += 24;
+            }
+            viz(ui, st, R::new(pad, y, r.w - 2 * pad, r.h - y - pad), &w.style, c);
+        }
         "cal" => {
             panel(ui, w, r);
             let pad = if w.frame { 12 } else { 2 };
@@ -528,6 +810,20 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
             f(ui, st, w, R::new(pad, pad, r.w - 2 * pad, r.h - 2 * pad), c);
         }
         _ => {}
+    }
+
+    // patrón de aparición: revelado progresivo del widget al salir del estado inicial
+    let reveal = match w.appear.as_str() {
+        "circle" => aspire_px::gfx::Reveal::Fade,
+        "doors" => aspire_px::gfx::Reveal::Wipe,
+        "rain" => aspire_px::gfx::Reveal::Scan,
+        "diamonds" => aspire_px::gfx::Reveal::Blocks,
+        "spiral" => aspire_px::gfx::Reveal::Noise,
+        _ => aspire_px::gfx::Reveal::Off,
+    };
+    if reveal != aspire_px::gfx::Reveal::Off {
+        let k = st.sys_phase();
+        ui.cv.dissolve_rect_as(r, k, 6, reveal, 2);
     }
 
     // режим расстановки: рамка, весь виджет — ручка; ПКМ — настройки
@@ -549,11 +845,12 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
 pub fn media_card(ui: &mut Ui, st: &State, r: R, style: &str, c: C, label: bool, show_art: bool) {
     let t = ui.t;
     let m = &st.media;
+    let c = cover_color(st, c);
     if m.title.is_empty() {
         ui.cv.icon("music", r.x, r.y + 2, 2, t.text_faint);
         ui.text_in(PX, R::new(r.x + 22, r.y, r.w, 18), "тишина — ничего не играет", t.text_faint);
         if style != "off" {
-            viz(ui, R::new(r.x, r.bottom() - 24, r.w, 24), &[], style, t.border, true);
+            viz(ui, st, R::new(r.x, r.bottom() - 24, r.w, 24), style, t.border);
         }
         return;
     }
@@ -563,8 +860,8 @@ pub fn media_card(ui: &mut Ui, st: &State, r: R, style: &str, c: C, label: bool,
     if show_art {
         let a = R::new(r.x, r.y, side, side);
         match &art {
-            Some(img) => {
-                ui.cv.image_scaled(img, a, 1.0);
+            Some(photo) => {
+                draw_cover(ui, st, photo, a);
                 ui.cv.outline(a, t.border, 1);
             }
             None => {
@@ -603,7 +900,265 @@ pub fn media_card(ui: &mut Ui, st: &State, r: R, style: &str, c: C, label: bool,
     }
     let vy = r.y + side + 6;
     if style != "off" && r.bottom() - vy >= 8 {
-        viz(ui, R::new(r.x, vy, r.w, r.bottom() - vy), &st.viz, style, c, st.viz.is_empty() || !m.playing());
+        viz(ui, st, R::new(r.x, vy, r.w, r.bottom() - vy), style, c);
+    }
+}
+
+fn cover_sample(photo: &aspire_px::photo::Photo, r: R, u: f32, v: f32) -> u32 {
+    let img = &photo.full;
+    let scale = (r.w as f32 / img.w.max(1) as f32).max(r.h as f32 / img.h.max(1) as f32);
+    let sw = r.w as f32 / scale;
+    let sh = r.h as f32 / scale;
+    let x = (((img.w as f32 - sw) / 2.0) + u.clamp(0.0, 1.0) * sw).clamp(0.0, (img.w - 1).max(0) as f32) as i32;
+    let y = (((img.h as f32 - sh) / 2.0) + v.clamp(0.0, 1.0) * sh).clamp(0.0, (img.h - 1).max(0) as f32) as i32;
+    img.px.get((y * img.w + x) as usize).copied().unwrap_or(0xff202030) | 0xff00_0000
+}
+
+fn draw_cover(ui: &mut Ui, st: &State, photo: &std::rc::Rc<aspire_px::photo::Photo>, r: R) {
+    draw_cover_mode(ui, st, photo, r, &st.set.media_cover);
+}
+
+fn draw_cover_mode(ui: &mut Ui, st: &State, photo: &std::rc::Rc<aspire_px::photo::Photo>, r: R, mode: &str) {
+    if photo.full.w <= 0 || photo.full.h <= 0 || r.w <= 0 || r.h <= 0 {
+        return;
+    }
+    match mode {
+        "cubes" => {
+            let (cols, rows) = (9, 9);
+            let (cw, ch) = ((r.w / cols).max(1), (r.h / rows).max(1));
+            ui.cv.push_clip(r);
+            for gy in 0..rows {
+                for gx in 0..cols {
+                    let u = (gx as f32 + 0.5) / cols as f32;
+                    let v = (gy as f32 + 0.5) / rows as f32;
+                    let color = C(cover_sample(photo, r, u, v));
+                    let light = ((gx * 7 + gy * 11) % 5) as f32 * 0.025 + 0.035;
+                    let tile = R::new(r.x + gx * cw + 1, r.y + gy * ch + 1, (cw - 2).max(1), (ch - 2).max(1));
+                    ui.cv.fill(tile, color.lerp(ui.t.text_hi, light));
+                }
+            }
+            ui.cv.pop_clip();
+        }
+        "disc" => draw_disc(ui, photo, r),
+        "vinyl" => {
+            let t = ui.t;
+            let side = r.w.min(r.h);
+            let radius = (side / 2 - 2).max(1) as f32;
+            let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+            let spin = if st.media.playing() && st.set.anim() { st.media.now_pos() as f32 * 0.9 } else { 0.25 };
+            ui.cv.push_clip(r);
+            for ring in [1.0, 0.96, 0.88, 0.78, 0.68, 0.58, 0.48] {
+                let rr = radius * ring;
+                for i in 0..128 {
+                    let a = std::f32::consts::TAU * i as f32 / 128.0 + spin;
+                    let x = cx + (a.cos() * rr).round() as i32;
+                    let y = cy + (a.sin() * rr).round() as i32;
+                    let col = if ring == 1.0 { t.ember } else if (i / 8) % 2 == 0 { t.surface_hi } else { t.border };
+                    ui.cv.fill(R::new(x, y, 2, 2), col);
+                }
+            }
+            let label = R::new(cx - side / 4, cy - side / 4, side / 2, side / 2);
+            draw_disc(ui, photo, label);
+            let marker = radius * 0.93;
+            let mx = cx + (spin.cos() * marker).round() as i32;
+            let my = cy + (spin.sin() * marker).round() as i32;
+            ui.cv.fill(R::new(mx - 2, my - 2, 4, 4), t.ember);
+            ui.cv.pop_clip();
+        }
+        _ => ui.cv.photo(photo, r),
+    }
+}
+
+fn draw_disc(ui: &mut Ui, photo: &std::rc::Rc<aspire_px::photo::Photo>, r: R) {
+    let (cols, rows) = (24, 24);
+    let (cw, ch) = ((r.w / cols).max(1), (r.h / rows).max(1));
+    ui.cv.push_clip(r);
+    for gy in 0..rows {
+        for gx in 0..cols {
+            let u = (gx as f32 + 0.5) / cols as f32;
+            let v = (gy as f32 + 0.5) / rows as f32;
+            if (u * 2.0 - 1.0).powi(2) + (v * 2.0 - 1.0).powi(2) <= 1.0 {
+                ui.cv.fill(R::new(r.x + gx * cw, r.y + gy * ch, cw, ch), C(cover_sample(photo, r, u, v)));
+            }
+        }
+    }
+    ui.cv.pop_clip();
+}
+
+pub fn cover_image(ui: &mut Ui, st: &State, photo: &std::rc::Rc<aspire_px::photo::Photo>, r: R) {
+    draw_cover(ui, st, photo, r);
+}
+
+fn media_poster(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
+    let t = ui.t;
+    let c = cover_color(st, c);
+    let side = (r.h - 70).min(r.w - 24).max(64);
+    let cover = R::new(r.x + (r.w - side) / 2, r.y, side, side);
+    if let Some(photo) = st.art.get(&st.media.art).and_then(|photo| photo.as_ref()) {
+        cover_image(ui, st, photo, cover);
+    } else {
+        ui.cv.fill(cover, t.surface);
+        viz(ui, st, R::new(cover.x + 5, cover.y + 5, cover.w - 10, cover.h - 10), "ring", c);
+        ui.cv.icon("music", cover.x + cover.w / 2 - 7, cover.y + cover.h / 2 - 7, 2, t.ember);
+    }
+    let title = if st.media.title.is_empty() { crate::tf!("тишина — ничего не играет", "nothing is playing", "no hay nada reproduciéndose") } else { st.media.title.clone() };
+    ui.text_center(PX, R::new(r.x + 8, cover.bottom() + 6, r.w - 16, 20), &title, t.text_hi);
+    if w.label {
+        ui.text_center(PX, R::new(r.x + 8, cover.bottom() + 26, r.w - 16, 18), &st.media.artist, t.text_dim);
+    }
+    if r.bottom() - (cover.bottom() + 48) > 10 && st.set.media_viz != "off" {
+        viz(ui, st, R::new(r.x + 12, cover.bottom() + 48, r.w - 24, r.bottom() - cover.bottom() - 52), st.set.media_viz.as_str(), c);
+    }
+}
+
+fn media_strip(ui: &mut Ui, st: &State, _w: &Widget, r: R, c: C) {
+    let t = ui.t;
+    let c = cover_color(st, c);
+    let side = (r.h - 8).clamp(32, 64).min(r.w);
+    let cover = R::new(r.x, r.y + (r.h - side) / 2, side, side);
+    if let Some(photo) = st.art.get(&st.media.art).and_then(|photo| photo.as_ref()) {
+        cover_image(ui, st, photo, cover);
+    } else {
+        ui.cv.fill(cover, t.surface);
+        ui.cv.icon_in("music", cover, 2, t.text_faint);
+    }
+    let buttons_w = 82;
+    let visual_w = if st.set.media_viz == "off" { 0 } else { 42 };
+    let text_x = cover.right() + 10;
+    let controls_x = r.right() - buttons_w;
+    let text_w = (controls_x - visual_w - text_x - 8).max(8);
+    let title = if st.media.title.is_empty() { crate::tf!("тишина — ничего не играет", "nothing is playing", "no hay nada reproduciéndose") } else { st.media.title.clone() };
+    ui.text_in(PX, R::new(text_x, r.y + 10, text_w, 20), &title, t.text_hi);
+    if !st.media.artist.is_empty() {
+        ui.text_in(PX, R::new(text_x, r.y + 32, text_w, 18), &st.media.artist, t.text_dim);
+    }
+    if visual_w > 0 {
+        viz(ui, st, R::new(controls_x - visual_w - 4, r.y + 8, visual_w, r.h - 16), st.set.media_viz.as_str(), c);
+    }
+    ui.button(R::new(controls_x, r.y + (r.h - 24) / 2, 24, 24), "", "prev", Tone::Ghost, false, true, Act::MediaPrev);
+    ui.button(R::new(controls_x + 28, r.y + (r.h - 24) / 2, 26, 24), "", if st.media.playing() { "pause" } else { "play" }, Tone::Primary, false, true, Act::MediaPlay);
+    ui.button(R::new(controls_x + 58, r.y + (r.h - 24) / 2, 24, 24), "", "next", Tone::Ghost, false, true, Act::MediaNext);
+    if st.media.length > 0.0 {
+        let progress = (st.media.now_pos() / st.media.length).clamp(0.0, 1.0) as f32;
+        ui.cv.fill(R::new(text_x, r.bottom() - 5, (controls_x - text_x - 8).max(1), 2), t.border);
+        ui.cv.fill(R::new(text_x, r.bottom() - 5, ((controls_x - text_x - 8) as f32 * progress) as i32, 2), c);
+    }
+}
+
+fn stage_scene(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
+    let t = ui.t;
+    let m = &st.media;
+    let c = cover_color(st, c);
+    let side = (r.h - 42).min(r.w / 3).clamp(64, 144);
+    let cover = R::new(r.x, r.y, side, side);
+    match st.art.get(&m.art).cloned().flatten() {
+        Some(photo) => draw_cover_mode(ui, st, &photo, cover, "cubes"),
+        None => {
+            ui.cv.fill(cover, t.surface);
+            ui.cv.outline(cover, t.border, 1);
+            viz(ui, st, R::new(cover.x + 5, cover.y + 5, cover.w - 10, cover.h - 10), "ring", c);
+            ui.cv.icon("music", cover.x + cover.w / 2 - 7, cover.y + cover.h / 2 - 7, 2, t.ember);
+        }
+    }
+    let x = cover.right() + 14;
+    let width = r.right() - x;
+    ui.text_in(PX, R::new(x, r.y + 4, width, 22), if m.title.is_empty() { "Aspire Music" } else { &m.title }, t.text_hi);
+    ui.text_in(PX, R::new(x, r.y + 28, width, 18), if m.artist.is_empty() { &m.player } else { &m.artist }, t.text_dim);
+    let visualizer = if st.set.media_viz == "off" { "wave" } else { st.set.media_viz.as_str() };
+    let viz_y = r.y + 54;
+    let controls_y = r.bottom() - 34;
+    if controls_y - viz_y > 20 {
+        viz(ui, st, R::new(x, viz_y, width, controls_y - viz_y - 4), visualizer, c);
+    }
+    ui.button(R::new(x, controls_y, 26, 22), "", "prev", Tone::Ghost, false, true, Act::MediaPrev);
+    ui.button(R::new(x + 30, controls_y, 30, 22), "", if m.playing() { "pause" } else { "play" }, Tone::Primary, false, true, Act::MediaPlay);
+    ui.button(R::new(x + 64, controls_y, 26, 22), "", "next", Tone::Ghost, false, true, Act::MediaNext);
+    if m.length > 0.0 {
+        let progress = R::new(x + 100, controls_y, (width - 100).max(1), 22);
+        let ratio = st.seek.unwrap_or((m.now_pos() / m.length) as f32).clamp(0.0, 1.0);
+        ui.cv.fill(R::new(progress.x, controls_y + 10, progress.w, 2), t.border);
+        ui.cv.fill(R::new(progress.x, controls_y + 10, (progress.w as f32 * ratio) as i32, 2), c);
+        ui.cv.fill(R::new(progress.x + (progress.w as f32 * ratio) as i32 - 2, controls_y + 8, 4, 6), t.ember);
+        ui.zone(progress, Act::MediaSeek, Cur::Pointer);
+    }
+    if w.label && width > 0 && !m.title.is_empty() {
+        ui.text_in(PX, R::new(cover.x, cover.bottom() + 5, r.w, 18), &m.player, t.text_faint);
+    }
+}
+
+fn music_scene(ui: &mut Ui, st: &State, w: &Widget, r: R, c: C) {
+    let t = ui.t;
+    let c = cover_color(st, c);
+    match w.style.as_str() {
+        "stage" => stage_scene(ui, st, w, r, c),
+        "city" => media_card(ui, st, r, "city", c, w.label, true),
+        "karaoke" => {
+            if let Some(photo) = st.art.get(&st.media.art).and_then(|photo| photo.as_ref()) {
+                ui.cv.photo(photo, r);
+                ui.cv.fill(r, t.panel.alpha(0.82));
+            } else {
+                ui.cv.fill(r, t.surface);
+            }
+            let lyric_i = st.lyrics.now(st.media.now_pos()).or_else(|| (!st.lyrics.lines.is_empty()).then_some(0));
+            let lyric = lyric_i.and_then(|i| st.lyrics.lines.get(i));
+            let next = lyric_i.and_then(|i| st.lyrics.lines.get(i + 1));
+            let primary = lyric.map(|line| line.text.as_str()).filter(|text| !text.is_empty()).unwrap_or(&st.media.title);
+            ui.wrap(PX, R::new(r.x + 14, r.y + r.h / 4, r.w - 28, r.h / 3), primary, t.text_hi, 3);
+            if let Some(line) = next {
+                ui.text_center(PX, R::new(r.x + 10, r.y + r.h * 2 / 3, r.w - 20, 22), &line.text, t.ember);
+            } else {
+                ui.text_center(PX, R::new(r.x + 10, r.y + r.h * 2 / 3, r.w - 20, 22), &st.media.artist, t.text_dim);
+            }
+            viz(ui, st, R::new(r.x + 10, r.bottom() - 24, r.w - 20, 18), "wave", c);
+        }
+        "turntable" => {
+            let disc = (r.h - 84).min(r.w / 2).max(64);
+            let c = cover_color(st, c);
+            let cx = r.x + r.w / 2;
+            let cy = r.y + disc / 2;
+            let radius = (disc / 2 - 3).max(1) as f32;
+            let spin = if st.media.playing() && st.set.anim() { st.media.now_pos() as f32 * 1.5 } else { 0.6 };
+            for ring in [0.55, 0.72, 0.88, 1.0] {
+                let rr = radius * ring;
+                for i in 0..96 {
+                    let a = std::f32::consts::TAU * i as f32 / 96.0 + spin;
+                    let x = cx + (a.cos() * rr).round() as i32;
+                    let y = cy + (a.sin() * rr).round() as i32;
+                    ui.cv.fill(R::new(x, y, 2, 2), if ring == 1.0 { t.ember } else { t.border });
+                }
+            }
+            let ratio = if st.media.length > 0.0 { (st.media.now_pos() / st.media.length).clamp(0.0, 1.0) as f32 } else { 0.3 };
+            let base = (cx + radius as i32 + 8, cy - radius as i32 / 2);
+            let arm_angle = 2.2 + ratio * 0.45;
+            let arm_len = radius * 0.9;
+            let tip = (cx + (arm_angle.cos() * arm_len) as i32, cy + (arm_angle.sin() * arm_len) as i32);
+            for step in 0..=48 {
+                let f = step as f32 / 48.0;
+                let x = base.0 + ((tip.0 - base.0) as f32 * f) as i32;
+                let y = base.1 + ((tip.1 - base.1) as f32 * f) as i32;
+                ui.cv.fill(R::new(x, y, 2, 2), if step % 4 == 0 { t.text_hi } else { t.text_dim });
+            }
+            ui.cv.fill(R::new(base.0 - 4, base.1 - 4, 8, 8), t.border);
+            ui.cv.fill(R::new(tip.0 - 2, tip.1 - 2, 5, 5), t.ember);
+            let cover = R::new(cx - disc / 6, cy - disc / 6, disc / 3, disc / 3);
+            if let Some(photo) = st.art.get(&st.media.art).and_then(|photo| photo.as_ref()) {
+                draw_cover(ui, st, photo, cover);
+            } else {
+                ui.cv.pxbox(cover, &BoxStyle::new(t.red, t.ember));
+                ui.cv.icon_in("music", cover, 2, t.on_accent);
+            }
+            ui.cv.fill(R::new(cx - 2, cy - 2, 4, 4), t.text_hi);
+            ui.text_center(PX, R::new(r.x + 8, r.y + disc + 2, r.w - 16, 18), &st.media.title, t.text);
+            if w.label {
+                ui.text_center(PX, R::new(r.x + 8, r.y + disc + 18, r.w - 16, 16), &st.media.artist, t.text_dim);
+            }
+            let controls = r.y + disc + 36;
+            ui.button(R::new(cx - 43, controls, 26, 22), "", "prev", Tone::Ghost, false, true, Act::MediaPrev);
+            ui.button(R::new(cx - 13, controls, 26, 22), "", if st.media.playing() { "pause" } else { "play" }, Tone::Primary, false, true, Act::MediaPlay);
+            ui.button(R::new(cx + 17, controls, 26, 22), "", "next", Tone::Ghost, false, true, Act::MediaNext);
+            viz(ui, st, R::new(r.x + 12, r.bottom() - 22, r.w - 24, 16), "ring", c);
+        }
+        _ => media_card(ui, st, r, "bars", c, w.label, true),
     }
 }
 
@@ -921,6 +1476,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn music_visualizer_palette_spans_the_hue_wheel() {
+        assert_eq!(VIZ_STYLES.len(), 12);
+        let colors: std::collections::HashSet<u32> = (0..6).map(|i| hue_color(i, 6).0).collect();
+        assert_eq!(colors.len(), 6);
+    }
 
     #[test]
     fn widgets_stick_to_edges_neighbours_cross_and_grid() {

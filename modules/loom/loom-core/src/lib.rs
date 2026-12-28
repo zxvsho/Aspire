@@ -4,11 +4,10 @@
 //! - Sin UI y sin async.
 //! - Errores tipados con [`thiserror`]; nada de `unwrap()`/`expect()` fuera de tests.
 //! - Los procesos externos pasan siempre por [`process::run_command`], con timeout.
-//! - La publicación del tema (plantillas, MangoWM, recargas, fondo) se delega en
-//!   `aspire-core`, que es el único motor que consumen las apps del rice.
+//! - Los temas se guardan como YAML local; la activación se delega exclusivamente
+//!   en Aspire Shell.
 //!
-//! Loom es dueño del modelo de esquema, de la lectura de tinty, del almacén
-//! propio y de la aplicación transaccional; `aspire-core` publica el resultado.
+//! Loom es dueño del modelo de esquema, el almacén y la lógica de paletas.
 
 pub mod apply;
 pub mod color;
@@ -20,7 +19,6 @@ pub mod process;
 pub mod scheme;
 pub mod status;
 pub mod store;
-pub mod targets;
 pub mod tinty;
 pub mod wallhaven;
 

@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 
 pub const SIZE: (i32, i32) = (780, 560);
-const CAROUSEL_PREVIEW: (i32, i32) = (768, 432);
+const CAROUSEL_PREVIEW: (i32, i32) = (960, 540);
 const COLS: usize = 4;
 const ROWS: usize = 4;
 /// клетка 16:9 и зазор между клетками
@@ -107,7 +107,7 @@ fn file_name(p: &Path) -> String {
 /// отброшено сверх MAX
 fn list(dir: &Path) -> (Vec<PathBuf>, usize) {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| !file_name(p).starts_with('.') && (crate::wall::decodable(p) || crate::wall::is_video(p)) && p.is_file()).collect())
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| !file_name(p).starts_with('.') && crate::wall::decodable(p) && p.is_file()).collect())
         .unwrap_or_default();
     v.sort_by(|a, b| aspire_px::paths::natural(&file_name(a), &file_name(b)));
     let more = v.len().saturating_sub(MAX);
@@ -148,28 +148,7 @@ fn selection_index(tiles: &[PathBuf], remembered: &str, current: Option<&Path>) 
 fn make(p: &Path, carousel: bool) -> Option<Img> {
     let mtime = std::fs::metadata(p).ok()?.mtime();
     let (w, h) = if carousel { CAROUSEL_PREVIEW } else { (TW - 6, TH - 6) };
-    let size = if carousel { CAROUSEL_PREVIEW.0 } else { 192 };
-    if crate::wall::is_video(p) {
-        // póster del vídeo en la caché compartida (como aspire-files): ffmpegthumbnailer
-        let cp = crate::icons::thumb_path(p, mtime, size);
-        if !cp.is_file() {
-            if let Some(parent) = cp.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let tmp = crate::icons::thumb_tmp(&cp);
-            let ok = std::process::Command::new("ffmpegthumbnailer")
-                .arg("-i").arg(p).arg("-o").arg(&tmp)
-                .args(["-s", &size.to_string(), "-c", "png", "-q", "6"])
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-            if !ok || std::fs::rename(&tmp, &cp).is_err() {
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
-    }
+    let size = if carousel { CAROUSEL_PREVIEW.0 * 2 } else { 192 };
     let t = crate::icons::thumb(p, mtime, size)?;
     // наибольший кусок с пропорциями клетки, как обои «заполнить»
     let (x, y, cw, ch) = crate::wall::cover_rect(t.width(), t.height(), w as u32, h as u32);
@@ -429,7 +408,13 @@ impl App {
         // La superficie ya se creó con el modo anterior (cerrar el modal anterior reinicia Walls):
         // tras fijar el modo recordado hay que redimensionarla, o el carrusel abre en tamaño de cuadrícula.
         self.walls_resize();
-        let (wd, cur, tx) = (self.st.set.wall_dir.clone(), crate::wall::own(&self.st.set), self.tx.clone());
+        let current = self
+            .st
+            .wall_pick_output
+            .as_deref()
+            .map(|output| crate::wall::source_for_output(&self.st, output))
+            .unwrap_or_else(|| crate::wall::source(&self.st));
+        let (wd, cur, tx) = (self.st.set.wall_dir.clone(), current, self.tx.clone());
         let _ = std::thread::Builder::new().name("walls-list".into()).spawn(move || {
             let d = dir(&wd, cur.as_deref());
             let (files, more) = list(&d);
@@ -446,8 +431,14 @@ impl App {
             return;
         }
         let tiles: Arc<[PathBuf]> = std::iter::once(crate::wall::generated()).chain(files).collect();
-        let own = crate::wall::own(&self.st.set);
-        let cur = selection_index(&tiles, &self.st.set.wall_picker_selection, own.as_deref());
+        let own = self
+            .st
+            .wall_pick_output
+            .as_deref()
+            .map(|output| crate::wall::source_for_output(&self.st, output))
+            .unwrap_or_else(|| crate::wall::source(&self.st));
+        let remembered = if self.st.wall_pick_output.is_some() { "" } else { &self.st.set.wall_picker_selection };
+        let cur = selection_index(&tiles, remembered, own.as_deref());
         let max_top = tiles.len().div_ceil(COLS).saturating_sub(ROWS);
         let requested_top = self.st.walls.top.min(max_top);
         let row = cur / COLS;
@@ -471,6 +462,7 @@ impl App {
     pub fn walls_back(&mut self) {
         let back = self.st.walls.back;
         self.close_modal();
+        self.st.wall_pick_output = None;
         if back {
             self.open_settings_tab("wall");
         }
@@ -616,7 +608,11 @@ impl App {
         if self.st.skwd_drives() {
             self.st.set.wall_skwd = false;
         }
-        self.set_wall(p);
+        if let Some(output) = self.st.wall_pick_output.take() {
+            self.set_wall_for_output(&output, p);
+        } else {
+            self.set_wall(p);
+        }
     }
 
     /// клетка выбрана: пиксельные (0) или картинка
@@ -638,8 +634,8 @@ impl App {
             let got = if folder {
                 crate::proc::files_pick("dir", &from, &["--title", &title])
             } else {
-                let pats: Vec<String> = crate::wall::IMAGES.iter().chain(crate::wall::VIDEOS).map(|e| format!("*.{e}")).collect();
-                let filter = format!("Images|{}|image/png;image/jpeg;image/webp;image/avif;image/gif;image/bmp;image/tiff;video/mp4;video/webm;video/quicktime;video/x-matroska;video/x-msvideo", pats.join(";"));
+                let pats: Vec<String> = crate::wall::IMAGES.iter().map(|e| format!("*.{e}")).collect();
+                let filter = format!("Images|{}|image/png;image/jpeg;image/webp;image/avif;image/gif;image/bmp;image/tiff", pats.join(";"));
                 crate::proc::files_pick("open", &from, &["--title", &title, "--filter", &filter])
             };
             let _ = tx.send(Msg::WallsAsked(folder, got, back));
@@ -666,7 +662,10 @@ impl App {
                 self.st.set.wall_dir = d;
                 self.walls_start(true);
             }
-            None => self.open_settings_tab("wall"),
+            None => {
+                self.st.wall_pick_output = None;
+                self.open_settings_tab("wall");
+            }
         }
     }
 
@@ -677,7 +676,19 @@ impl App {
             return false;
         }
         self.st.set.wall_dir = p.to_string();
-        self.st.wall_field.set(&self.st.set.wallpaper.clone());
+        let output = self.st.wall_output.clone();
+        self.st.wall_pick_output = (!output.is_empty()).then_some(output.clone());
+        let current = if output.is_empty() {
+            self.st.set.wallpaper.clone()
+        } else {
+            self.st
+                .set
+                .wallpapers_by_output
+                .get(&output)
+                .unwrap_or(&self.st.set.wallpaper)
+                .clone()
+        };
+        self.st.wall_field.set(&current);
         self.st.field_focus = None;
         self.walls_open(true);
         true
@@ -836,7 +847,7 @@ mod tests {
         let was = std::env::var_os("XDG_CACHE_HOME");
         std::env::set_var("XDG_CACHE_HOME", d.join("cache"));
         image::RgbaImage::from_pixel(400, 300, image::Rgba([200, 40, 30, 255])).save(d.join("b10.png")).unwrap();
-        image::RgbImage::from_pixel(1000, 200, image::Rgb([20, 40, 200])).save(d.join("b2.jpg")).unwrap();
+        image::RgbImage::from_pixel(2400, 600, image::Rgb([20, 40, 200])).save(d.join("b2.jpg")).unwrap();
         image::RgbaImage::from_pixel(90, 160, image::Rgba([0, 255, 0, 255])).save(d.join("A1.png")).unwrap();
         std::fs::write(d.join(".hidden.png"), b"x").unwrap();
         std::fs::write(d.join("notes.txt"), b"x").unwrap();
@@ -850,8 +861,8 @@ mod tests {
             let img = make(p, false).unwrap();
             assert_eq!((img.w, img.h), (TW - 6, TH - 6), "{}", p.display());
         }
-        let preview = make(&v[0], true).unwrap();
-        assert_eq!((preview.w, preview.h), CAROUSEL_PREVIEW);
+        let preview = make(&v[1], true).unwrap();
+        assert_eq!((preview.w, preview.h), (960, 540));
         assert!(make(&v[3], true).is_none());
         // второй раз — из кеша
         assert!(std::fs::read_dir(d.join("cache/aspire-shell/thumbs")).unwrap().count() >= 3);

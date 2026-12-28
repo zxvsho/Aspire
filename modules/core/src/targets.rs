@@ -30,7 +30,6 @@ fn label(id: &str) -> &str {
         "ghostty" => "Ghostty",
         "mango" => "MangoWM",
         "waybar" => "Waybar",
-        "favnyr" => "Favnyr",
         "mako" => "Mako",
         "fuzzel" => "Fuzzel",
         "cava" => "Cava",
@@ -59,8 +58,52 @@ pub fn list() -> Result<Vec<Target>> {
             add(id, "Publicación de Aspire", Some(enabled));
         }
     }
-    add("loom", "Lector de la paleta compartida", None);
+    // Destinos adicionales detectados en el equipo. Solo aparecen las apps que
+    // existen; así el catálogo de LOOM no queda lleno de opciones inutilizables.
     let home = dirs::home_dir().context("no se pudo resolver HOME")?;
+    let config = dirs::config_dir();
+    let data = dirs::data_dir();
+    let detected = [
+        ("btop", "btop", &["btop"][..]),
+        ("cava", "cava", &["cava"]),
+        ("chromium", "chromium", &["chromium"]),
+        ("firefox", "firefox", &["mozilla/firefox", "librewolf"]),
+        ("floorp", "floorp", &["floorp"]),
+        ("gtk", "gtk", &["gtk-3.0", "gtk-4.0"]),
+        ("htop", "htop", &["htop"]),
+        ("mangohud", "mangohud", &["MangoHud"]),
+        ("mpv", "mpv", &["mpv"]),
+        ("nemo", "nemo", &["nemo"]),
+        ("pcmanfm", "pcmanfm", &["pcmanfm"]),
+        ("qt", "qt6ct", &["qt6ct"]),
+        ("rofi", "rofi", &["rofi"]),
+        ("thunar", "thunar", &["Thunar"]),
+        ("vesktop", "vesktop", &["vesktop"]),
+        ("equibop", "equibop", &["equibop"]),
+        ("waybar", "waybar", &["waybar"]),
+        ("yazi", "yazi", &["yazi"]),
+        ("zathura", "zathura", &["zathura"]),
+    ];
+    for (id, binary, folders) in detected {
+        let in_path = std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| {
+                let path = dir.join(binary);
+                path.is_file()
+            })
+        });
+        let has_config = config.as_ref().is_some_and(|root| {
+            folders.iter().any(|folder| root.join(folder).exists())
+        }) || data.as_ref().is_some_and(|root| {
+            folders.iter().any(|folder| root.join(folder).exists())
+        }) || folders.iter().any(|folder| {
+            let lower = folder.to_ascii_lowercase();
+            home.join(format!(".{lower}")).exists()
+        });
+        if in_path || has_config {
+            add(id, "Detectado en el sistema", None);
+        }
+    }
+    add("loom", "Lector de la paleta compartida", None);
     for (id, connection) in [
         ("aspire-bg", "Importa aspire-core"),
         ("aspire-clip", "Importa aspire-core"),
@@ -83,9 +126,6 @@ pub fn list() -> Result<Vec<Target>> {
         }
         if config.join("mango").is_dir() {
             add("mango", "Colores de ventanas", None);
-        }
-        if config.join("favnyr/config.toml").is_file() {
-            add("favnyr", "Tema Aspire generado", None);
         }
     }
     let custom = custom_targets()?;

@@ -69,7 +69,7 @@ bye() {
     exit "$1"
 }
 export XDG_RUNTIME_DIR="$run"
-cfg="$run/aspire-greet.conf"
+cfg="$run/aspire-greet.toml"
 status="$run/aspire-greet.status"
 
 fails=$(cat "$ST/fails" 2>/dev/null)
@@ -101,7 +101,7 @@ while :; do
     np=$!
     wait "$np"
     nrc=$?
-    # a trap interrupts wait: the niri it killed still has to go
+    # a trap interrupts wait: the MangoWM it signalled still has to exit
     [ "$stop" = 1 ] && wait "$np" 2>/dev/null
     np=""
     lived=$(($(uptime_s) - t0))

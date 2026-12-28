@@ -1,10 +1,12 @@
-// Датчики: ЦП, память, температура, сеть, диск, батарея — раз в секунду прямо из /proc и /sys
-// (никаких процессов; только видеокарта NVIDIA — через nvidia-smi, у AMD всё есть в /sys). История по 120 точек — для графиков бара, всплывашек и виджетов.
+// CPU, memoria, temperatura, red, disco y batería se consultan desde /proc y /sys;
+// el uso GPU procede de contadores del driver, `intel_gpu_top` o `nvidia-smi`.
 
 use std::collections::VecDeque;
 use std::fs;
 
 pub const HIST: usize = 120;
+type GpuSysMetrics = (Option<String>, Option<String>);
+type GpuDetection = (bool, Option<GpuSysMetrics>);
 
 #[derive(Default, Clone)]
 pub struct Series {
@@ -46,9 +48,9 @@ pub struct Sys {
     pub temp: f32,
     pub gpu_temp: f32,
     pub gpu_load: f32,
-    /// Intel (i915/xe): frecuencia actual y máxima en MHz. La carga sale de la
-    /// residencia en RC6 (tiempo fuera de reposo profundo = actividad, como el busy
-    /// de btop); sin ese contador, de la frecuencia normalizada entre mínima y máxima
+    /// true solo cuando el controlador entregó una métrica de actividad real
+    pub gpu_load_available: bool,
+    /// Intel (i915/xe): frecuencia actual y máxima en MHz (para el respaldo por frecuencia)
     pub gpu_mhz: f32,
     pub gpu_max_mhz: f32,
     pub rx: f64,
@@ -62,7 +64,7 @@ pub struct Sys {
     pub h_gpu: Series,
     /// carga de la GPU (módulo `gpu` de la barra en estilo «gráfico»)
     pub h_gpu_load: Series,
-    /// hay con qué consultar la GPU: amdgpu/intel en /sys o NVIDIA
+    /// se detectó una GPU, aunque el controlador no siempre exponga su carga
     pub has_gpu: bool,
     pub h_rx: Series,
     pub h_tx: Series,
@@ -74,32 +76,64 @@ pub struct Sys {
     temp_path: Option<String>,
     tick: u64,
     pub want_gpu: bool,
-    gpu_rx: Option<std::sync::mpsc::Receiver<(f32, f32)>>,
-    /// AMD (amdgpu): temperatura y carga desde /sys, sin procesos
-    gpu_sys: Option<(String, Option<String>)>,
-    /// Intel (i915/xe): (actual, máxima, mínima, rc6_residency_ms) en MHz/ms
+    gpu_rx: Option<std::sync::mpsc::Receiver<Result<(f32, f32), ()>>>,
+    /// AMD (amdgpu): temperatura y, si está disponible, carga desde /sys
+    gpu_sys: Option<GpuSysMetrics>,
+    /// contadores busy acumulados de los motores gráficos Intel
+    gpu_engines: Vec<String>,
+    /// Intel sin contadores busy (xe): (actual, máxima, mínima, rc6_residency_ms)
     gpu_freq: Option<(String, String, Option<String>, Option<String>)>,
     /// última lectura de rc6_residency_ms y cuándo fue (para el busy entre muestras)
     prev_rc6: Option<(u64, std::time::Instant)>,
+    intel_gpu: bool,
+    intel_sysfs_failed: bool,
+    prev_gpu_engines: Option<(Vec<u64>, std::time::Instant)>,
     /// power/runtime_status de la tarjeta NVIDIA: en un portátil duerme (RTD3) y nvidia-smi la despertaría
     nv_pm: Option<String>,
+    nvidia_gpu: bool,
+    gpu_tool_failed: bool,
     /// la NVIDIA discreta duerme: no se consultan sus sensores
     pub gpu_sleep: bool,
     /// батарея ноутбука; None — батареи нет
     pub bat: Option<Bat>,
 }
 
-/// датчики amdgpu: hwmon temp1_input (edge) и gpu_busy_percent той же карты
-fn find_gpu() -> Option<(String, Option<String>)> {
-    for e in fs::read_dir("/sys/class/hwmon").ok()?.flatten() {
-        let p = e.path();
-        if fs::read_to_string(p.join("name")).unwrap_or_default().trim() != "amdgpu" || !p.join("temp1_input").exists() {
+/// AMD: detecta la tarjeta independientemente de que exponga temperatura o busy_percent.
+fn find_gpu_in(cards: impl IntoIterator<Item = std::path::PathBuf>, hwmons: impl IntoIterator<Item = std::path::PathBuf>) -> GpuDetection {
+    let mut detected = false;
+    let mut metrics = None;
+    for card in cards {
+        let device = card.join("device");
+        if fs::read_to_string(device.join("vendor")).unwrap_or_default().trim() != "0x1002" {
             continue;
         }
-        let busy = p.join("device/gpu_busy_percent");
-        return Some((p.join("temp1_input").to_string_lossy().into(), busy.exists().then(|| busy.to_string_lossy().into())));
+        detected = true;
+        let busy = device.join("gpu_busy_percent");
+        if busy.is_file() {
+            metrics = Some((None, Some(busy.to_string_lossy().into_owned())));
+            break;
+        }
     }
-    None
+    for path in hwmons {
+        if fs::read_to_string(path.join("name")).unwrap_or_default().trim() != "amdgpu" {
+            continue;
+        }
+        detected = true;
+        let temp = path.join("temp1_input");
+        let busy = path.join("device/gpu_busy_percent");
+        let temp = temp.is_file().then(|| temp.to_string_lossy().into_owned());
+        let busy = busy.is_file().then(|| busy.to_string_lossy().into_owned());
+        if temp.is_some() || busy.is_some() {
+            metrics = Some((temp, busy));
+            break;
+        }
+    }
+    (detected, metrics)
+}
+
+fn find_gpu() -> GpuDetection {
+    let hwmons = fs::read_dir("/sys/class/hwmon").ok().into_iter().flatten().filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>();
+    find_gpu_in(drm_cards(), hwmons)
 }
 
 /// батарея: заряд, от сети ли, сколько минут до пустой (или до полной при зарядке)
@@ -217,6 +251,78 @@ pub fn drm_cards() -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+fn add_engine_busy_paths(dir: &std::path::Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let engine = entry.path();
+        let path = [engine.join("busy_ns"), engine.join("busy"), engine.join("0/busy_ns"), engine.join("0/busy")]
+            .into_iter()
+            .find(|p| p.is_file());
+        if let Some(path) = path {
+            out.push(path.to_string_lossy().into_owned());
+        }
+    }
+}
+
+/// Los drivers i915/xe publican contadores acumulados busy en ns; frecuencia y RC6 no son uso.
+fn find_intel_engines(cards: impl IntoIterator<Item = std::path::PathBuf>) -> (bool, Vec<String>) {
+    let mut found = false;
+    let mut paths = Vec::new();
+    for card in cards {
+        let device = card.join("device");
+        if fs::read_to_string(device.join("vendor")).unwrap_or_default().trim() != "0x8086" {
+            continue;
+        }
+        found = true;
+        add_engine_busy_paths(&card.join("engine"), &mut paths);
+        add_engine_busy_paths(&device.join("engine"), &mut paths);
+        for root in [&device.join("gt"), &device.join("tile0")] {
+            if let Ok(gts) = fs::read_dir(root) {
+                for gt in gts.flatten() {
+                    add_engine_busy_paths(&gt.path().join("engines"), &mut paths);
+                    if let Ok(tiles) = fs::read_dir(gt.path().join("gt")) {
+                        for tile in tiles.flatten() {
+                            add_engine_busy_paths(&tile.path().join("engines"), &mut paths);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(tiles) = fs::read_dir(&device) {
+            for tile in tiles.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("tile")) {
+                if let Ok(gts) = fs::read_dir(tile.path().join("gt")) {
+                    for gt in gts.flatten() {
+                        add_engine_busy_paths(&gt.path().join("engines"), &mut paths);
+                    }
+                }
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    (found, paths)
+}
+
+fn engine_load(prev: &mut Option<(Vec<u64>, std::time::Instant)>, current: &[u64], now: std::time::Instant) -> Option<f32> {
+    let load = prev.as_ref().and_then(|(old, at)| {
+        let elapsed = now.duration_since(*at).as_nanos() as f64;
+        engine_load_ratio(old, current, elapsed)
+    });
+    *prev = Some((current.to_vec(), now));
+    load
+}
+
+fn engine_load_ratio(old: &[u64], current: &[u64], elapsed_ns: f64) -> Option<f32> {
+    if old.len() != current.len() || old.is_empty() || elapsed_ns <= 0.0 {
+        return None;
+    }
+    if old.iter().zip(current).any(|(before, after)| after < before) {
+        return None;
+    }
+    let busiest = old.iter().zip(current).map(|(before, after)| after.saturating_sub(*before)).max()?;
+    Some((busiest as f64 / elapsed_ns).clamp(0.0, 1.0) as f32)
+}
+
 /// Intel: frecuencia actual/máxima/mínima y contador rc6 (i915 y xe), si existen.
 fn find_intel_freq_in(cards: impl IntoIterator<Item = std::path::PathBuf>) -> Option<(String, String, Option<String>, Option<String>)> {
     for card in cards {
@@ -258,26 +364,51 @@ fn find_intel_freq() -> Option<(String, String, Option<String>, Option<String>)>
     find_intel_freq_in(drm_cards())
 }
 
+fn intel_tool_needed(intel: bool, engine_paths: usize, has_freq: bool, sysfs_failed: bool, tool_failed: bool) -> bool {
+    intel && !has_freq && (engine_paths == 0 || sysfs_failed) && !tool_failed
+}
+
+fn intel_gpu_top_load(output: &str) -> Option<f32> {
+    let mut busiest = None::<f64>;
+    for line in output.lines() {
+        let Ok(sample) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(engines) = sample.get("engines").and_then(serde_json::Value::as_object) else { continue };
+        for engine in engines.values() {
+            if engine.get("unit").and_then(serde_json::Value::as_str).is_some_and(|unit| unit != "%") {
+                continue;
+            }
+            let Some(busy) = engine.get("busy").and_then(serde_json::Value::as_f64).filter(|v| v.is_finite() && (0.0..=100.0).contains(v)) else { continue };
+            busiest = Some(busiest.map_or(busy, |prev| prev.max(busy)));
+        }
+    }
+    busiest.map(|busy| (busy / 100.0) as f32)
+}
+
 /// карта NVIDIA: файл её состояния питания
-fn find_nv_pm() -> Option<String> {
-    for card in drm_cards() {
+fn find_nvidia_gpu_in(cards: impl IntoIterator<Item = std::path::PathBuf>) -> (bool, Option<String>) {
+    for card in cards {
         let d = card.join("device");
         if fs::read_to_string(d.join("vendor")).unwrap_or_default().trim() == "0x10de" {
             let p = d.join("power/runtime_status");
-            return p.exists().then(|| p.to_string_lossy().to_string());
+            return (true, p.is_file().then(|| p.to_string_lossy().to_string()));
         }
     }
-    None
+    (false, None)
+}
+
+fn find_nvidia_gpu() -> (bool, Option<String>) {
+    find_nvidia_gpu_in(drm_cards())
 }
 
 impl Sys {
     pub fn new() -> Sys {
-        let gpu_sys = find_gpu();
-        let nv_pm = find_nv_pm();
+        let (amd_gpu, gpu_sys) = find_gpu();
+        let (nvidia_gpu, nv_pm) = find_nvidia_gpu();
+        let (intel_gpu, gpu_engines) = find_intel_engines(drm_cards());
         let gpu_freq = if gpu_sys.is_some() { None } else { find_intel_freq() };
         // Una tarjeta de verdad, no solo el programa: nvidia-smi instalado sin controlador responde 0 %.
-        let has_gpu = gpu_sys.is_some() || nv_pm.is_some() || gpu_freq.is_some();
-        let mut s = Sys { temp_path: find_temp(), gpu_sys, gpu_freq, has_gpu, nv_pm, bat: read_bat(), online: true, ..Default::default() };
+        let has_gpu = amd_gpu || nvidia_gpu || intel_gpu || gpu_freq.is_some();
+        let mut s = Sys { temp_path: find_temp(), gpu_sys, gpu_engines, gpu_freq, intel_gpu, nvidia_gpu, has_gpu, nv_pm, bat: read_bat(), online: true, ..Default::default() };
         s.sample();
         s
     }
@@ -372,59 +503,106 @@ impl Sys {
             }
             self.prev_net = Some((rx, tx, now));
         }
-        // видеокарта: nvidia-smi — процесс, поэтому раз в 3 с и только если нужно
+        // GPU: NVIDIA usa nvidia-smi e Intel puede usar intel_gpu_top, ambos en segundo plano.
         if let Some(rx) = &self.gpu_rx {
-            if let Ok((t, l)) = rx.try_recv() {
-                self.gpu_temp = t;
-                self.gpu_load = l;
+            if let Ok(result) = rx.try_recv() {
+                match result {
+                    Ok((t, l)) => {
+                        self.gpu_temp = t;
+                        self.gpu_load = l;
+                        self.gpu_load_available = true;
+                    }
+                    Err(()) => {
+                        self.gpu_load = 0.0;
+                        self.gpu_load_available = false;
+                        self.gpu_tool_failed = true;
+                    }
+                }
             }
         }
-        // AMD/Intel por sysfs: lecturas baratas cada segundo, como la temperatura —
+        // AMD/Intel por sysfs: lecturas baratas cada segundo si hay contadores disponibles —
         // siempre que haya GPU, no solo con el módulo gpu en la barra o el panel abierto
         // (si no, al abrir el panel la carga iba a 0 % y sin historial, a diferencia del resto).
-        // Solo nvidia-smi (un proceso) sigue gated por want_gpu más abajo.
+        // nvidia-smi e intel_gpu_top se consultan en segundo plano si el módulo está activo.
         if let Some((tp, busy)) = &self.gpu_sys {
-            self.gpu_temp = fs::read_to_string(tp).ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0) / 1000.0;
-            self.gpu_load = busy.as_ref().and_then(|b| fs::read_to_string(b).ok()).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0) / 100.0;
+            self.gpu_temp = tp
+                .as_ref()
+                .and_then(|p| fs::read_to_string(p).ok())
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .unwrap_or(0.0)
+                / 1000.0;
+            let load = busy
+                .as_ref()
+                .and_then(|b| fs::read_to_string(b).ok())
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+                .map(|v| (v / 100.0).clamp(0.0, 1.0));
+            self.gpu_load_available = load.is_some();
+            self.gpu_load = load.unwrap_or(0.0);
+        } else if !self.gpu_engines.is_empty() && !self.intel_sysfs_failed {
+            let values = self.gpu_engines.iter().map(|p| fs::read_to_string(p).ok()?.trim().parse::<u64>().ok()).collect::<Option<Vec<_>>>();
+            if let Some(values) = values {
+                let load = engine_load(&mut self.prev_gpu_engines, &values, std::time::Instant::now());
+                self.gpu_load_available = load.is_some();
+                self.gpu_load = load.unwrap_or(0.0);
+            } else {
+                self.intel_sysfs_failed = true;
+                self.prev_gpu_engines = None;
+                self.gpu_load = 0.0;
+                self.gpu_load_available = false;
+            }
         } else if let Some((cur, max, minp, rc6p)) = &self.gpu_freq {
-            // Intel no tiene busy_percent: la actividad real es el tiempo FUERA de RC6
-            // entre muestras (como el busy de btop); la frecuencia normalizada es el respaldo.
-            // El cociente cur/max a pelo daba ~25-58 % en reposo porque la mínima no es 0.
+            // Intel sin contadores busy (xe): la actividad real es el tiempo FUERA de RC6
+            // entre muestras; la frecuencia normalizada entre mínima y máxima es el respaldo.
             let read = |p: &String| fs::read_to_string(p).ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
             self.gpu_mhz = read(cur);
             self.gpu_max_mhz = read(max);
             let min = minp.as_ref().map(&read).unwrap_or(0.0);
-            self.gpu_load = intel_freq_load(self.gpu_mhz, min, self.gpu_max_mhz);
+            let mut load = intel_freq_load(self.gpu_mhz, min, self.gpu_max_mhz);
             let rc6_now = rc6p.as_ref().and_then(|p| fs::read_to_string(p).ok()).and_then(|v| v.trim().parse::<u64>().ok());
             if let (Some(now6), Some((prev6, t0))) = (rc6_now, self.prev_rc6) {
                 let dt = t0.elapsed().as_millis() as u64;
                 if dt > 0 {
                     let in_rc6 = now6.saturating_sub(prev6).min(dt);
-                    self.gpu_load = (dt - in_rc6) as f32 / dt as f32;
+                    load = (dt - in_rc6) as f32 / dt as f32;
                 }
             }
             if let (Some(n6), Some(t1)) = (rc6_now, self.at) {
                 self.prev_rc6 = Some((n6, t1));
             }
-        } else if self.want_gpu && self.tick.is_multiple_of(3) {
+            self.gpu_load = load;
+            self.gpu_load_available = self.gpu_mhz > 0.0 || rc6_now.is_some();
+        } else if !self.nvidia_gpu && !self.intel_gpu {
+            self.gpu_load = 0.0;
+            self.gpu_load_available = false;
+        } else if self.nvidia_gpu && self.nv_pm.is_some() && self.want_gpu && self.tick.is_multiple_of(3) {
             // спящую дискретку (ноутбук, RTD3) не будим: nvidia-smi раз в 3 с не дал бы ей уснуть
             self.gpu_sleep = self.nv_pm.as_ref().and_then(|p| fs::read_to_string(p).ok()).map(|v| v.trim() == "suspended").unwrap_or(false);
         }
         if self.gpu_sleep {
             self.gpu_temp = 0.0;
             self.gpu_load = 0.0;
-        // nvidia-smi solo con una NVIDIA de verdad (nv_pm): en Intel/AMD sin ella el
-        // proceso ni existe y se lanzaba en vano cada 3 s con el panel abierto
-        } else if self.want_gpu && self.nv_pm.is_some() && self.tick.is_multiple_of(3) {
+            self.gpu_load_available = false;
+        // NVIDIA se lee con nvidia-smi e Intel con los contadores de intel_gpu_top.
+        } else if self.want_gpu
+            && (self.nvidia_gpu && !self.gpu_tool_failed
+                || intel_tool_needed(self.intel_gpu, self.gpu_engines.len(), self.gpu_freq.is_some(), self.intel_sysfs_failed, self.gpu_tool_failed))
+            && self.tick.is_multiple_of(3)
+        {
             static GPU_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !GPU_BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
                 let (tx, rx) = std::sync::mpsc::channel();
                 self.gpu_rx = Some(rx);
+                let intel = !self.nvidia_gpu;
                 std::thread::spawn(move || {
                     use std::io::Read;
-                    let mut cmd = std::process::Command::new("nvidia-smi");
-                    cmd.args(["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"])
-                        .stdin(std::process::Stdio::null())
+                    let mut cmd = std::process::Command::new(if intel { "intel_gpu_top" } else { "nvidia-smi" });
+                    if intel {
+                        cmd.args(["-J", "-s", "1000", "-o", "-"]);
+                    } else {
+                        cmd.args(["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"]);
+                    }
+                    cmd.stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::piped())
                         .stderr(std::process::Stdio::null());
                     if let Ok(mut ch) = crate::proc::owned(&mut cmd).spawn() {
@@ -436,7 +614,7 @@ impl Sys {
                                 s
                             })
                         });
-                        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                        let end = std::time::Instant::now() + std::time::Duration::from_millis(if intel { 2200 } else { 2000 });
                         let ok = loop {
                             match ch.try_wait() {
                                 Ok(Some(st)) => break st.success(),
@@ -448,17 +626,24 @@ impl Sys {
                                 }
                             }
                         };
-                        if ok {
-                            if let Some(s) = reader.and_then(|r| r.join().ok()) {
-                                // на multi-GPU берём первую строку
-                                if let Some(first) = s.lines().next() {
-                                    let mut it = first.trim().split(',').map(|x| x.trim().parse::<f32>().unwrap_or(0.0));
-                                    let t = it.next().unwrap_or(0.0);
-                                    let l = (it.next().unwrap_or(0.0) / 100.0).clamp(0.0, 1.0);
-                                    let _ = tx.send((t, l));
-                                }
-                            }
+                        if let Some(s) = reader.and_then(|r| r.join().ok()) {
+                            let result = if intel {
+                                intel_gpu_top_load(&s).map(|load| (0.0, load))
+                            } else if ok {
+                                s.lines().next().and_then(|first| {
+                                    let values = first.trim().split(',').map(|x| x.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>().ok()?;
+                                    (values.len() >= 2 && values[0].is_finite() && values[1].is_finite())
+                                        .then(|| (values[0], (values[1] / 100.0).clamp(0.0, 1.0)))
+                                })
+                            } else {
+                                None
+                            };
+                            let _ = tx.send(result.ok_or(()));
+                        } else {
+                            let _ = tx.send(Err(()));
                         }
+                    } else {
+                        let _ = tx.send(Err(()));
                     }
                     GPU_BUSY.store(false, std::sync::atomic::Ordering::Release);
                 });
@@ -478,9 +663,11 @@ impl Sys {
         self.h_mem.push(self.mem);
         self.h_temp.push(self.temp);
         self.h_gpu.push(self.gpu_temp);
-        // el historial de carga se llena siempre, como cpu/ram/temp: si no, el gráfico
-        // del panel arrancaba vacío en cada apertura
-        self.h_gpu_load.push(self.gpu_load);
+        if self.gpu_load_available {
+            self.h_gpu_load.push(self.gpu_load);
+        } else {
+            self.h_gpu_load.v.clear();
+        }
         self.h_rx.push(self.rx as f32);
         self.h_tx.push(self.tx as f32);
     }
@@ -563,8 +750,62 @@ mod tests {
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
     #[test]
-    fn intel_frequency_is_found_under_drm_card_gt() {
+    fn intel_engine_busy_counter_is_found_under_drm_card() {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let card = std::env::temp_dir().join(format!("aspire-intel-gpu-{unique}"));
+        let engine = card.join("device/engine/rcs0");
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(card.join("device/vendor"), "0x8086\n").unwrap();
+        fs::write(engine.join("busy_ns"), "42000000\n").unwrap();
+
+        let (found, paths) = super::find_intel_engines([card.clone()]);
+        assert!(found);
+        assert_eq!(paths, vec![engine.join("busy_ns").to_string_lossy().into_owned()]);
+
+        fs::remove_dir_all(card).unwrap();
+    }
+
+    #[test]
+    fn amd_and_nvidia_detection_does_not_require_optional_sensor_files() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let amd = std::env::temp_dir().join(format!("aspire-amd-gpu-{unique}"));
+        let nvidia = std::env::temp_dir().join(format!("aspire-nvidia-gpu-{unique}"));
+        fs::create_dir_all(amd.join("device")).unwrap();
+        fs::create_dir_all(nvidia.join("device")).unwrap();
+        fs::write(amd.join("device/vendor"), "0x1002\n").unwrap();
+        fs::write(nvidia.join("device/vendor"), "0x10de\n").unwrap();
+
+        assert_eq!(super::find_gpu_in([amd.clone()], Vec::new()), (true, None));
+        assert_eq!(super::find_nvidia_gpu_in([nvidia.clone()]), (true, None));
+
+        fs::remove_dir_all(amd).unwrap();
+        fs::remove_dir_all(nvidia).unwrap();
+    }
+
+    #[test]
+    fn gpu_sysfs_is_sampled_and_recorded_without_want_gpu() {
+        // sin GPU sysfs en esta máquina (CI sin /sys gráfico) no hay nada que comprobar
+        let mut s = Sys::new();
+        if s.gpu_sys.is_none() && s.gpu_engines.is_empty() && s.gpu_freq.is_none() {
+            return;
+        }
+        s.want_gpu = false;
+        let before = s.h_gpu_load.v.len();
+        s.sample();
+        // la carga de GPU se lee y se historía como cpu/ram/temp, sin depender del módulo gpu
+        if s.gpu_sys.is_some() || s.gpu_freq.is_some() || !s.gpu_engines.is_empty() {
+            assert_eq!(s.h_gpu_load.v.len(), before + 1);
+            assert_eq!(s.h_gpu_load.v.back(), Some(&s.gpu_load));
+        }
+        if s.gpu_freq.is_some() {
+            assert!(s.gpu_mhz > 0.0, "Intel freq not read without want_gpu");
+            assert!(s.gpu_load_available, "Intel freq load must be available without want_gpu");
+        }
+    }
+
+    #[test]
+    fn intel_frequency_is_found_under_drm_card_gt() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let card = std::env::temp_dir().join(format!("aspire-intel-gpu-{unique}"));
         let gt = card.join("gt/gt0");
         fs::create_dir_all(&gt).unwrap();
@@ -583,24 +824,6 @@ mod tests {
     }
 
     #[test]
-    fn gpu_sysfs_is_sampled_and_recorded_without_want_gpu() {
-        // sin GPU sysfs en esta máquina (CI sin /sys gráfico) no hay nada que comprobar
-        let mut s = Sys::new();
-        if s.gpu_sys.is_none() && s.gpu_freq.is_none() {
-            return;
-        }
-        s.want_gpu = false;
-        let before = s.h_gpu_load.v.len();
-        s.sample();
-        // la carga de GPU se lee y se historía como cpu/ram/temp, sin depender del módulo gpu
-        assert_eq!(s.h_gpu_load.v.len(), before + 1);
-        assert_eq!(s.h_gpu_load.v.back(), Some(&s.gpu_load));
-        if s.gpu_freq.is_some() {
-            assert!(s.gpu_mhz > 0.0, "Intel freq not read without want_gpu");
-        }
-    }
-
-    #[test]
     fn intel_freq_load_normalizes_between_min_and_max() {
         assert_eq!(super::intel_freq_load(100.0, 100.0, 1200.0), 0.0);
         assert_eq!(super::intel_freq_load(1200.0, 100.0, 1200.0), 1.0);
@@ -609,6 +832,23 @@ mod tests {
         // sin mínima conocida cae al cociente simple
         assert!((super::intel_freq_load(600.0, 0.0, 1200.0) - 0.5).abs() < 1e-6);
         assert_eq!(super::intel_freq_load(600.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn intel_engine_load_uses_busy_delta_over_elapsed_time() {
+        assert!((super::engine_load_ratio(&[0, 10_000_000], &[25_000_000, 60_000_000], 100_000_000.0).unwrap() - 0.5).abs() < 1e-6);
+        assert_eq!(super::engine_load_ratio(&[0], &[120_000_000], 100_000_000.0), Some(1.0));
+        assert_eq!(super::engine_load_ratio(&[10], &[5], 100.0), None);
+        assert_eq!(super::engine_load_ratio(&[0], &[1], 0.0), None);
+    }
+
+    #[test]
+    fn intel_gpu_top_uses_the_busiest_engine_and_rejects_missing_metrics() {
+        let output = r#"{"engines":{"Render/3D":{"busy":38.0,"sema":0.0,"wait":0.0},"Video":{"busy":57.0,"sema":0.0,"wait":0.0}}}
+{"engines":{"Render/3D":{"busy":44.0,"sema":0.0,"wait":0.0}}}"#;
+        assert_eq!(super::intel_gpu_top_load(output), Some(0.57));
+        assert_eq!(super::intel_gpu_top_load("{\"engines\":{\"Render\":{\"busy\":\"-\",\"unit\":\"%\"}}}"), None);
+        assert_eq!(super::intel_gpu_top_load("{\"engines\":{\"Render\":{\"busy\":57.0,\"unit\":\"ms\"}}}"), None);
     }
 
     #[test]

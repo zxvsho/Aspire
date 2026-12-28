@@ -105,7 +105,8 @@ impl Style {
 
     fn chroma_factor(self) -> f32 {
         match self {
-            Self::Soft => 0.76,
+            // Soft conserva el matiz de la imagen, pero sus acentos son vivos (mismo empuje que Vivid).
+            Self::Soft => 1.25,
             Self::Faithful => 1.0,
             Self::Balanced => 1.08,
             Self::Vivid => 1.25,
@@ -289,9 +290,9 @@ fn select_background(
 ) -> Rgb {
     let fraction = (index as f32 + 1.0) / (options.candidates as f32 + 1.0);
     let percentile = match mode {
-        Mode::Dark if reference.is_some() => 0.15 + fraction * 0.25,
+        Mode::Dark if reference.is_some() => 0.18 + fraction * 0.20,
         Mode::Light if reference.is_some() => 0.62 + fraction * 0.25,
-        Mode::Dark => 0.01 + fraction * 0.14,
+        Mode::Dark => 0.08 + fraction * 0.16,
         Mode::Light => 0.85 + fraction * 0.14,
         Mode::Auto => 0.5,
     };
@@ -299,8 +300,8 @@ fn select_background(
     let original = sorted.get(position).copied().unwrap_or(Rgb::new(0, 0, 0));
     let mut lch = original.to_oklch();
     lch.l = match mode {
-        Mode::Dark if reference.is_some() => lch.l.clamp(0.16, 0.27),
-        Mode::Dark => lch.l.min(0.16),
+        Mode::Dark if reference.is_some() => lch.l.clamp(0.26, 0.34),
+        Mode::Dark => lch.l.clamp(0.24, 0.32),
         Mode::Light => lch.l.max(0.88),
         Mode::Auto => lch.l,
     };
@@ -382,6 +383,7 @@ fn build_candidate(
                 tone.to_rgb_preserving_hue()
             }
             (Style::Soft, source) => {
+                let has_source = source.is_some();
                 let (lightness, chroma, hue) = source.map_or((0.68, 0.0, anchor), |color| {
                     let tone = color.to_oklch();
                     let delta = if primary.is_some() {
@@ -395,8 +397,10 @@ fn build_candidate(
                         (tone.h + delta.clamp(-12.0, 12.0)).rem_euclid(360.0),
                     )
                 });
-                let chroma =
-                    (chroma * options.style.chroma_factor() * candidate_chroma_factor).min(0.11);
+                // Acentos vivos: empuje pleno de croma con suelo cuando hay color de la imagen;
+                // sin fuente (imagen acromática) se mantiene neutro.
+                let boosted = chroma * options.style.chroma_factor() * candidate_chroma_factor;
+                let chroma = if has_source { boosted.clamp(0.10, 0.18) } else { boosted.min(0.18) };
                 from_lch(lightness, chroma, hue)
             }
             (_, Some(source)) => {

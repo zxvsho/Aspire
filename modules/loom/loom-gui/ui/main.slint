@@ -1,14 +1,12 @@
-import { ComboBox, Palette, ScrollView } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 import { EditorSidebar, EditorView } from "views/editor.slint";
 import { WallhavenView } from "views/wallhaven.slint";
 import { LocalView } from "views/local.slint";
 import { ThemesView } from "views/themes.slint";
 import { FavoritesView } from "views/favorites.slint";
-import { CustomTargetData, DesktopView } from "views/desktop.slint";
 import { AboutView } from "views/about.slint";
 import { FlatButton, IconButton, LoomSwatch, LoomTokens, PrimaryButton, SchemeCardData, SectionHeader, SliderControl, StateChip, ViewTab } from "components.slint";
 export { LoomTokens, SchemeCardData } from "components.slint";
-export { CustomTargetData } from "views/desktop.slint";
 
 export component MainWindow inherits Window {
     title: "loom";
@@ -28,13 +26,12 @@ export component MainWindow inherits Window {
     in property <int> slider-value: 0;
     in property <bool> inspector-open: true;
     in property <bool> live-enabled: false;
-    in property <bool> targets-visible: true;
     in property <bool> loading: false;
     in property <bool> show-all-sliders: false;
     in property <string> status-text: "";
     in property <string> catalog-warning;
     in property <string> app-version;
-    in property <string> search-query: "";
+    in-out property <string> search-query: "";
     in property <int> theme-filter: 0;
     in property <int> theme-source: 0;
     in property <int> local-sort: 0;
@@ -58,11 +55,6 @@ export component MainWindow inherits Window {
     in property <[string]> favorite-wallpapers: [];
     in property <bool> favorite-pending;
     in property <bool> image-favorite;
-    in property <bool> settings-ready;
-    in property <[CustomTargetData]> custom-targets;
-    in property <[string]> desktop-roles;
-    in property <[string]> templates;
-    in property <[string]> template-colors;
     in property <[string]> wallhaven-items: [];
     in property <[image]> wall-images;
     in property <int> wall-page;
@@ -103,7 +95,6 @@ export component MainWindow inherits Window {
     in property <[string]> recent-hex;
     private property <string> save-name;
     private property <bool> apply-menu: false;
-    private property <bool> template-menu: false;
     private property <bool> editor-sidebar-open: true;
     in-out property <length> editor-sidebar-scroll-y: 0px;
     in-out property <length> other-sidebar-scroll-y: 0px;
@@ -112,9 +103,8 @@ export component MainWindow inherits Window {
 
     out property <length> window-width: root.width;
     out property <length> window-height: root.height;
-    out property <length> body-height: root.height - (root.targets-visible ? 132px : 92px);
+    out property <length> body-height: root.height - 92px;
     out property <length> top-bar-height: top-bar.height;
-    out property <length> targets-bar-height: targets-bar.height;
     out property <length> footer-bar-height: footer-bar.height;
     out property <length> footer-menu-right: apply-menu-toggle.x + apply-menu-toggle.width;
     out property <length> sidebar-scroll-y: root.current-view == 0 ? root.editor-sidebar-scroll-y : root.other-sidebar-scroll-y;
@@ -127,9 +117,6 @@ export component MainWindow inherits Window {
     callback select-theme(int);
     callback save-theme(string);
     callback favorite(bool, int, bool);
-    callback template-override(string, int, bool);
-    callback desktop-color(int, string, bool);
-    callback custom-target(string, bool);
     callback channel-edited(int,int);
     callback ui-ready();
     callback geometry-changed();
@@ -152,8 +139,8 @@ export component MainWindow inherits Window {
                 root.ui-action(403); accept
             } else if (root.local-preview-key != 0) {
                 accept
-            } else if (event.text == Key.Escape && (root.apply-menu || root.template-menu)) {
-                root.apply-menu = false; root.template-menu = false; accept
+            } else if (event.text == Key.Escape && root.apply-menu) {
+                root.apply-menu = false; accept
             } else if (event.text == Key.Escape && root.inspector-open) {
                 root.ui-action(1);
                 accept
@@ -216,9 +203,9 @@ export component MainWindow inherits Window {
                 ViewTab { width: 78px; height: 30px; label: "Favoritos"; selected: root.current-view == 4; clicked => { root.ui-action(14); } }
                 Rectangle { horizontal-stretch: 1; }
                 Rectangle {
-                    width: root.current-view < 1 || root.current-view > 3 ? 0px : root.width < 920px ? 104px : 190px;
+                    width: root.current-view == 3 ? (root.width < 920px ? 104px : 190px) : 0px;
                     height: 28px;
-                    visible: root.current-view >= 1 && root.current-view <= 3;
+                    visible: root.current-view == 3;
                     border-radius: 0px;
                     border-width: 1px;
                     border-color: LoomTokens.border;
@@ -272,7 +259,7 @@ export component MainWindow inherits Window {
                 viewport-y <=> root.center-scroll-y;
                 horizontal-stretch: 1;
                 height: 100%;
-                viewport-height: max(self.height, root.current-view == 0 ? editor.content-height : root.current-view == 1 ? wall.content-height : root.current-view == 2 ? local.content-height : root.current-view == 3 ? themes-view.content-height : root.current-view == 4 ? favorites-view.content-height : root.current-view == 6 ? desktop-view.content-height : 340px);
+                viewport-height: max(self.height, root.current-view == 0 ? editor.content-height : root.current-view == 1 ? wall.content-height : root.current-view == 2 ? local.content-height : root.current-view == 3 ? themes-view.content-height : root.current-view == 4 ? favorites-view.content-height : 340px);
                 vertical-scrollbar-policy: ScrollBarPolicy.always-on;
                 horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                 Rectangle {
@@ -312,7 +299,8 @@ export component MainWindow inherits Window {
                         sort: root.wall-sort; resolution: root.wall-resolution; ascending: root.wall-ascending;
                         general: root.wall-general; anime: root.wall-anime; people: root.wall-people;
                         busy: root.wall-busy; opening: root.loading; error: root.wall-error;
-                        query: root.search-query;
+                        query <=> root.search-query;
+                        query-changed(value) => { root.search-changed(value); }
                         action(value) => { root.ui-action(value); }
                     }
                     local := LocalView {
@@ -336,6 +324,7 @@ export component MainWindow inherits Window {
                         height: 100%;
                         cards: root.theme-cards;
                         loading: root.loading;
+                        saving: root.saving;
                         favorite-pending: root.favorite-pending;
                         favorite(index) => { root.favorite(true, index, true); }
                         query: root.search-query;
@@ -362,46 +351,7 @@ export component MainWindow inherits Window {
                         version: root.app-version;
                         back => { root.ui-action(10); }
                     }
-                    desktop-view := DesktopView {
-                        visible: root.current-view == 6;
-                        width: 100%; height: 100%;
-                        custom-targets: root.custom-targets;
-                        roles: root.desktop-roles;
-                        slot-names: root.slot-names;
-                        colors: root.palette-colors;
-                        hex-colors: root.palette-hex;
-                        text-colors: root.palette-text-colors;
-                         recent-colors: root.recent;
-                         recent-hex: root.recent-hex;
-                        ready: root.settings-ready;
-                        applying: root.saving || root.loading || root.extracting;
-                        action(value) => { root.ui-action(value); }
-                        desktop-color(index, text, reset) => { root.desktop-color(index, text, reset); }
-                        custom-target(name, enabled) => { root.custom-target(name, enabled); }
-                    }
                 }
-            }
-        }
-
-        targets-bar := Rectangle {
-            x: 0;
-            y: root.height - 88px;
-            width: 100%;
-            height: 40px;
-            visible: root.targets-visible;
-            background: LoomTokens.toolbar;
-            border-width: 1px;
-            border-color: LoomTokens.border;
-            HorizontalLayout {
-                spacing: 4px;
-                padding-top: 7px;
-                padding-left: 12px;
-                padding-right: 8px;
-                Text { text: "ASPIRE"; width: 70px; color: LoomTokens.muted; font-size: 10px; font-family: LoomTokens.mono-family; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-                 FlatButton { width: 148px; height: 24px; label: "Colores del escritorio"; active: root.current-view == 6; clicked => { root.template-menu = false; root.ui-action(16); } }
-                FlatButton { width: 104px; height: 24px; label: "Plantillas"; active: root.template-menu; enabled: root.settings-ready; clicked => { root.template-menu = !root.template-menu; root.apply-menu = false; } }
-                IconButton { width: 28px; height: 26px; icon: "×"; clicked => { root.template-menu = false; root.ui-action(700); } }
             }
         }
 
@@ -426,10 +376,9 @@ export component MainWindow inherits Window {
                 }
                 FlatButton { width: 72px; height: 28px; label: "Guardar"; enabled: !root.extracting; loading: root.saving; clicked => { root.save-theme(root.save-name); } }
                 Text { text: root.status-text; min-width: 0px; horizontal-stretch: 1; color: LoomTokens.muted; font-size: 10px; font-family: LoomTokens.mono-family; overflow: TextOverflow.elide; vertical-alignment: center; }
-                 FlatButton { visible: !root.targets-visible; width: root.targets-visible ? 0px : 74px; height: 28px; label: "Aspire"; clicked => { root.ui-action(700); } }
                 StateChip { width: 51px; height: 28px; label: "Live"; selected: root.live-enabled; clicked => { root.ui-action(801); } }
                 PrimaryButton { width: 119px; height: 30px; label: "Aplicar paleta"; enabled: !root.saving && !root.extracting; clicked => { root.ui-action(701); } }
-                apply-menu-toggle := FlatButton { width: 28px; height: 30px; label: root.apply-menu ? "▴" : "▾"; clicked => { root.apply-menu = !root.apply-menu; root.template-menu = false; } }
+                apply-menu-toggle := FlatButton { width: 28px; height: 30px; label: root.apply-menu ? "▴" : "▾"; clicked => { root.apply-menu = !root.apply-menu; } }
             }
         }
 
@@ -530,60 +479,20 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        template-panel := Rectangle {
-            visible: root.template-menu && root.targets-visible;
-            x: root.width - self.width - 40px;
-            y: root.height - self.height - 89px;
-            width: 390px;
-            height: 170px;
-            background: LoomTokens.panel;
-            border-width: 1px;
-            border-color: LoomTokens.border;
-            property <string> override-value: root.template-colors[max(0, template-select.current-index) * 16 + max(0, ansi-select.current-index)];
-            VerticalLayout {
-                padding: 8px; spacing: 6px;
-                SectionHeader { height: 20px; label: "OVERRIDE ANSI POR PLANTILLA"; }
-                HorizontalLayout {
-                    height: 30px; spacing: 6px;
-                    template-select := ComboBox { model: root.templates; horizontal-stretch: 1; }
-                    ansi-select := ComboBox {
-                        width: 116px;
-                        model: ["color0","color1","color2","color3","color4","color5","color6","color7","color8","color9","color10","color11","color12","color13","color14","color15"];
-                    }
-                }
-                Text { height: 22px; color: LoomTokens.foreground; font-family: LoomTokens.font-family; font-size: 11px; text: "Override: " + (template-panel.override-value == "" ? "heredado" : template-panel.override-value) + " · Muestra: " + root.selected-hex; }
-                HorizontalLayout {
-                    height: 28px; spacing: 6px;
-                    FlatButton {
-                        label: "Usar muestra seleccionada";
-                        enabled: root.settings-ready && !root.saving && template-select.current-index >= 0 && ansi-select.current-index >= 0;
-                        clicked => { root.template-override(template-select.current-value, ansi-select.current-index, false); }
-                    }
-                    FlatButton {
-                        label: "Restaurar";
-                        width: 86px;
-                        enabled: root.settings-ready && !root.saving && template-panel.override-value != "";
-                        clicked => { root.template-override(template-select.current-value, ansi-select.current-index, true); }
-                    }
-                }
-                Text { height: 20px; text: "Se usa la próxima vez que publiques la paleta."; color: LoomTokens.muted; font-family: LoomTokens.font-family; font-size: 11px; }
-            }
-        }
         Rectangle {
             visible: root.apply-menu;
             x: root.width - self.width - 12px;
             y: root.height - self.height - 49px;
             width: 226px;
-            height: 188px;
+            height: 154px;
             background: LoomTokens.panel;
             border-width: 1px;
             border-color: LoomTokens.border;
             VerticalLayout {
                 padding: 6px;
                 spacing: 4px;
-                FlatButton { label: "Paleta + bordes + fondo"; enabled: root.preview-name != "" && !root.loading && !root.saving && !root.extracting; clicked => { root.apply-menu = false; root.ui-action(704); } }
+                FlatButton { label: "Paleta + fondo"; enabled: root.preview-name != "" && !root.loading && !root.saving && !root.extracting; clicked => { root.apply-menu = false; root.ui-action(704); } }
                 FlatButton { label: "Solo fondo"; enabled: root.preview-name != "" && !root.loading && !root.saving; clicked => { root.apply-menu = false; root.ui-action(705); } }
-                FlatButton { label: "Solo bordes"; enabled: !root.saving && !root.extracting; clicked => { root.apply-menu = false; root.ui-action(707); } }
                 FlatButton { label: "Restaurar tema anterior"; enabled: !root.saving; clicked => { root.apply-menu = false; root.ui-action(706); } }
                 FlatButton { label: "Exportar paleta YAML"; enabled: !root.saving && !root.extracting && !root.loading; clicked => { root.apply-menu = false; root.ui-action(807); } }
             }

@@ -19,7 +19,6 @@
 pub mod color_settings;
 pub mod colors;
 pub mod editor_targets;
-pub mod favnyr_theme;
 pub mod fonts;
 pub mod icons;
 pub mod mango_config;

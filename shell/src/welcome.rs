@@ -76,6 +76,7 @@ fn modules() -> Vec<Module> {
         m("view", "Aspire View", "картинки с быстрыми правками"),
         m("play", "Aspire Play", "видео и музыка (libmpv)"),
         m("shot", "Aspire Shot", "скриншоты, текст и QR"),
+        m("loom", "LOOM", "редактор палитр и тем Aspire"),
         m("login", "Aspire Greeter", "свой экран входа"),
         m("games", "games", "GameMode и MangoHud"),
         m("extras", "дополнительные приложения", "TUI-программы и Chromium"),
@@ -90,6 +91,7 @@ pub struct Here {
     pub view: bool,
     pub play: bool,
     pub shot: bool,
+    pub loom: bool,
     pub login: bool,
     pub agents: bool,
 }
@@ -97,12 +99,12 @@ pub struct Here {
 impl Here {
     pub fn probe() -> Here {
         let h = crate::proc::have;
-        Here { files: h("aspire-files"), view: h("aspire-view"), play: h("aspire-play"), shot: h("aspire-shot"), login: crate::login::installed(), agents: h("aspire-agents") }
+        Here { files: h("aspire-files"), view: h("aspire-view"), play: h("aspire-play"), shot: h("aspire-shot"), loom: h("loom") && h("loom-gui"), login: crate::login::installed(), agents: h("aspire-agents") }
     }
 
     /// всё стоит: снимки панелей (`shot`) одинаковы на любой машине
     pub fn all() -> Here {
-        Here { files: true, view: true, play: true, shot: true, login: true, agents: true }
+        Here { files: true, view: true, play: true, shot: true, loom: true, login: true, agents: true }
     }
 
     /// вкладку настроек (или шаг) показывать: её модуль стоит
@@ -191,6 +193,7 @@ fn probe_mods(mods: &mut [Module]) {
             "view" => here.view,
             "play" => here.play,
             "shot" => here.shot,
+            "loom" => here.loom,
             "login" => here.login,
             "games" => comps.split_whitespace().any(|c| c == "games"),
             "extras" => comps.split_whitespace().any(|c| c == "extras"),
@@ -650,7 +653,7 @@ pub fn mock(st: &mut State, arg: &str) {
     }
     st.stab = ALL[steps[step]].id;
     st.sscroll = (0, st.stab);
-    st.mods_here = Here { files: true, view: false, play: false, shot: true, login: false, agents: true };
+    st.mods_here = Here { files: true, view: false, play: false, shot: true, loom: false, login: false, agents: true };
     let more = (state == "more").then_some(0);
     st.welcome = Some(Welcome { step, seen: step, steps, mods, inst, pass: Field::default(), more, since: Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or_else(Instant::now), ask: state == "leave", finished: false });
     if state == "more" {

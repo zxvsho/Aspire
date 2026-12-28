@@ -1,7 +1,7 @@
 // aspire-shot — скриншоты для Wayland: заморозить экран, выделить, разметить, скопировать, сохранить,
 // прочитать текст или QR. Область/экран используют Wayland; выбор окна интегрирован с MangoWM IPC.
 //
-//   aspire-shot [area|window|screen] [--delay СЕК]
+//   aspire-shot [area|window|screen] [--delay СЕК] [--qr-stdout]
 //   aspire-shot ocr ФАЙЛ                 текст с картинки
 //   aspire-shot shot [-o ПАПКА] [--lang en]   снимки оверлея в PNG без Wayland
 
@@ -18,7 +18,7 @@ use snap::Mode;
 use std::path::PathBuf;
 use aspire_px::{font, gfx, icons, look, ui};
 
-const HELP: &str = "aspire-shot [area|window|screen] [--delay SECONDS]
+const HELP: &str = "aspire-shot [area|window|screen] [--delay SECONDS] [--qr-stdout]
 aspire-shot ocr FILE
 aspire-shot install|uninstall|deps
 aspire-shot shot [-o DIR] [--lang en] [--frame PNG]
@@ -31,7 +31,9 @@ fn main() {
         std::process::exit(c);
     }
     let mut mode = Mode::Area;
+    let mut direct_mode = false;
     let mut delay = 0;
+    let mut qr_stdout = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -42,10 +44,12 @@ fn main() {
                 i18n::set(&look::Look::load("shot").lang);
                 std::process::exit(ocr::cli(&args[1..]));
             }
-            "area" => mode = Mode::Area,
-            "window" => mode = Mode::Window,
-            "screen" => mode = Mode::Screen,
+            "area" => { mode = Mode::Area; direct_mode = true; }
+            "window" => { mode = Mode::Window; direct_mode = true; }
+            "screen" => { mode = Mode::Screen; direct_mode = true; }
+            "--direct" => direct_mode = true,
             "--delay" => delay = it.next().and_then(|d| d.parse().ok()).unwrap_or(0),
+            "--qr-stdout" => qr_stdout = true,
             other => {
                 eprintln!("aspire-shot: unknown argument: {other}\n{HELP}");
                 std::process::exit(2);
@@ -55,7 +59,7 @@ fn main() {
     let Some(lock) = take_lock() else { return };
     let look = look::Look::load("shot");
     i18n::set(&look.lang);
-    std::process::exit(app::run(mode, delay, look, cfg::Cfg::load(), lock));
+    std::process::exit(app::run(mode, direct_mode, delay, look, cfg::Cfg::load(), lock, qr_stdout));
 }
 
 /// Один оверлей на сеанс: повторное нажатие закрывает открытый. None — так и вышло, этому процессу

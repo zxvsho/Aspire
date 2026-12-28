@@ -120,6 +120,7 @@ impl crate::app::App {
             "launcher" => self.toggle_modal(Modal::Launcher, false),
             c if c.starts_with("launcher ") => self.launcher_with(c["launcher ".len()..].trim()),
             "night" => self.night_toggle(),
+            "pick-color" => self.dropper(),
             "clipboard" => self.toggle_modal(Modal::Launcher, true),
             "power" => self.toggle_modal(Modal::Power, false),
             "settings" => self.toggle_modal(Modal::Settings, false),
@@ -155,7 +156,7 @@ impl crate::app::App {
                     self.set_seen = self.st.set.clone();
                     self.set_mtime = std::fs::metadata(crate::config::settings_path()).and_then(|m| m.modified()).ok();
                 }
-                self.st.apps = crate::icons::load_apps();
+                self.st.apps = crate::appicons::load(&self.st.set);
                 self.settings_changed();
             }
             // под замком quit/restart снимают ext-session-lock (на некоторых композиторах — «lockscreen app died»)
@@ -189,7 +190,10 @@ impl crate::app::App {
                     return;
                 }
                 let Some(a) = screenshot_argv(c) else { return };
-                self.close_all();
+                self.st.shot_cfg.fresh();
+                if !self.st.shot_cfg.capture_panels {
+                    self.close_all();
+                }
                 crate::app::App::spawn(&a);
             }
             // следующий профиль питания (для хоткея)
@@ -221,11 +225,6 @@ impl crate::app::App {
             }
             // свои обои: путь; без пути — пиксельные из палитры
             c if c == "wallpaper" || c.starts_with("wallpaper ") => self.set_wall(&c["wallpaper".len()..]),
-            c if c == "curtain" || c.starts_with("curtain ") => {
-                if !self.st.locked {
-                    self.curtain_cmd(&c["curtain".len()..]);
-                }
-            }
             "cast-hide"
                 if !self.st.locked => {
                     self.cast_pick();
@@ -238,11 +237,18 @@ impl crate::app::App {
     pub fn open_settings_tab(&mut self, tab: &str) {
         let Some(t) = crate::settings::find(tab).map(|x| x.id) else { return };
         self.st.stab = t;
+        self.st.sscroll = (0, t);
+        if self.st.set.last_settings_tab != t {
+            self.st.set.last_settings_tab = t.into();
+            self.save_now();
+        }
+        if t == "launcher" {
+            self.st.launcher.img_dir_field.set(&self.st.set.launcher_img_dir);
+        }
         if self.st.modal != Some(Modal::Settings) {
             self.toggle_modal(Modal::Settings, false);
-        } else {
-            self.tab_probe();
         }
+        self.tab_probe();
         self.dirty(&SKind::Modal);
     }
 }
@@ -254,7 +260,7 @@ fn screenshot_argv(cmd: &str) -> Option<Vec<String>> {
     if !matches!(mode, "area" | "window" | "screen") {
         return None;
     }
-    let mut a = vec!["aspire-shot".to_string(), mode.to_string()];
+    let mut a = vec!["aspire-shot".to_string(), mode.to_string(), "--direct".to_string()];
     if let Some(d) = w.next() {
         let secs: u32 = d.parse().ok()?;
         a.extend(["--delay".to_string(), secs.to_string()]);
@@ -271,8 +277,8 @@ mod tests {
 
     #[test]
     fn screenshot_validates_mode_and_delay() {
-        assert_eq!(screenshot_argv("screenshot"), Some(vec!["aspire-shot".into(), "area".into()]));
-        assert_eq!(screenshot_argv("screenshot window 3"), Some(vec!["aspire-shot".into(), "window".into(), "--delay".into(), "3".into()]));
+        assert_eq!(screenshot_argv("screenshot"), Some(vec!["aspire-shot".into(), "area".into(), "--direct".into()]));
+        assert_eq!(screenshot_argv("screenshot window 3"), Some(vec!["aspire-shot".into(), "window".into(), "--direct".into(), "--delay".into(), "3".into()]));
         assert_eq!(screenshot_argv("screenshot --evil"), None);
         assert_eq!(screenshot_argv("screenshot area --bad"), None);
         assert_eq!(screenshot_argv("screenshot area 1 extra"), None);

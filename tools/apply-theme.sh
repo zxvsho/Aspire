@@ -28,7 +28,7 @@ if grep -qs '"mode": "light"' "$PALETTE"; then
   GTK_THEME=adw-gtk3 PREFER_DARK=false SCHEME=prefer-light
 fi
 
-# ── colors: back up the old files (never gtk.css or fastfetch/config.jsonc: aspire-shell manages them non-destructively) ──
+# ── colors: back up the old files (never gtk.css: aspire-shell manages it non-destructively) ──
 want qt && keep "$CFG/kdeglobals"
 "$ASPIRE" recolor --save-gsettings >/dev/null 2>&1 || true
 "$ASPIRE" recolor "$PALETTE"

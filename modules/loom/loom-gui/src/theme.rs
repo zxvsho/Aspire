@@ -1,12 +1,11 @@
-use aspire_core::colors::{load_theme_colors, RgbColor, ThemeColors};
-use aspire_graph::theme_watch::ThemeWatch;
+use crate::theme_colors::{load_theme_colors, shell_settings_path, RgbColor, ThemeColors};
 use loom_core::color::{contrast_ratio, relative_luminance, Rgb};
 use slint::ComponentHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chrome {
@@ -45,7 +44,8 @@ fn mix(first: (u8, u8, u8), second: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
 }
 
 pub fn from_colors(colors: &ThemeColors) -> Chrome {
-    let accent = rgb(colors.selected.or(colors.active), (126, 181, 143));
+    // El acento vivo manda: el color de selección es una mezcla apagada y no debe teñir los controles.
+    let accent = rgb(colors.active.or(colors.selected), (126, 181, 143));
     let black = Rgb::new(0, 0, 0);
     let white = Rgb::new(255, 255, 255);
     let accent_rgb = Rgb::new(accent.0, accent.1, accent.2);
@@ -72,7 +72,7 @@ pub fn from_colors(colors: &ThemeColors) -> Chrome {
             0.58,
         ),
         accent,
-        accent_soft: mix(accent, rgb(colors.background, (24, 24, 28)), 0.22),
+        accent_soft: mix(accent, rgb(colors.background, (24, 24, 28)), 0.30),
         border: mix(
             rgb(colors.foreground, (226, 226, 230)),
             rgb(colors.background, (24, 24, 28)),
@@ -114,33 +114,23 @@ pub fn start_watch(tx: Sender<crate::app::Action>) -> (Arc<AtomicBool>, JoinHand
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&stop);
     let handle = thread::spawn(move || {
-        let mut watch = ThemeWatch::setup();
         let mut previous = load_chrome();
+        let mut stamp = theme_settings_stamp();
         if tx.send(crate::app::Action::ThemeChanged(previous)).is_err() {
             eprintln!("[loom-gui] coordinator channel closed before initial chrome snapshot");
             return;
         }
         while !thread_stop.load(Ordering::Acquire) {
-            if let Some(listener) = &mut watch {
-                let mut fd = libc::pollfd {
-                    fd: listener.fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                // Timeout only to check shutdown; theme events wake this immediately.
-                let ready = unsafe { libc::poll(&mut fd, 1, 250) };
-                if ready <= 0 || fd.revents & libc::POLLIN == 0 {
-                    continue;
-                }
-                listener.drain_and_rearm();
-            } else {
-                thread::sleep(Duration::from_millis(250));
-                watch = ThemeWatch::setup();
+            thread::sleep(Duration::from_millis(500));
+            if thread_stop.load(Ordering::Acquire) {
+                break;
             }
-            let colors = load_theme_colors();
-            if colors.background.is_none() || colors.foreground.is_none() {
+            let current_stamp = theme_settings_stamp();
+            if current_stamp == stamp {
                 continue;
             }
+            stamp = current_stamp;
+            let colors = load_theme_colors();
             let current = from_colors(&colors);
             if current != previous {
                 previous = current;
@@ -153,9 +143,25 @@ pub fn start_watch(tx: Sender<crate::app::Action>) -> (Arc<AtomicBool>, JoinHand
     (stop, handle)
 }
 
+fn theme_settings_stamp() -> Option<(SystemTime, u64)> {
+    let path = shell_settings_path()?;
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vivid_accent_wins_over_the_muted_selection_color() {
+        let colors = ThemeColors {
+            active: Some(RgbColor { r: 189, g: 147, b: 249 }),
+            selected: Some(RgbColor { r: 107, g: 89, b: 141 }),
+            ..ThemeColors::default()
+        };
+        assert_eq!(from_colors(&colors).accent, (189, 147, 249));
+    }
 
     #[test]
     fn missing_theme_roles_use_the_defined_fallbacks() {
@@ -164,7 +170,7 @@ mod tests {
         assert_eq!(chrome.foreground, (226, 226, 230));
         assert_eq!(chrome.muted, (141, 141, 145));
         assert_eq!(chrome.accent, (126, 181, 143));
-        assert_eq!(chrome.accent_soft, (46, 59, 53));
+        assert_eq!(chrome.accent_soft, (55, 71, 63));
         assert_eq!(chrome.border, (68, 68, 72));
         assert_eq!(chrome.hover, (44, 44, 48));
         assert_eq!(chrome.urgent, (210, 92, 92));

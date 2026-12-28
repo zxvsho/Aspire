@@ -126,9 +126,6 @@ pub fn popup(ui: &mut Ui, st: &State, b: R) {
             y += 44;
         }
         if !st.wm.casts.is_empty() {
-            let on = st.curtain.is_some();
-            ui.button(R::new(b.x, y + 4, b.w, 28), if on { "поднять шторку" } else { "опустить шторку" }, "eye", Tone::Plain, on, true, Act::Curtain);
-            y += 36;
             ui.button(R::new(b.x, y + 4, b.w, 28), "спрятать окно из трансляций…", "window", Tone::Ghost, false, true, Act::CastPick);
         }
     }

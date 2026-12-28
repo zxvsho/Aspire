@@ -2,6 +2,7 @@ mod app;
 mod catalog;
 mod stress;
 mod theme;
+mod theme_colors;
 mod thumbnail;
 mod watchdog;
 
@@ -117,32 +118,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let tx = action_tx.clone();
         move |theme, index, toggle| {
             let _ = tx.send(app::Action::Favorite(theme, index as usize, toggle));
-        }
-    });
-    ui.on_template_override({
-        let tx = action_tx.clone();
-        move |template, index, reset| {
-            let _ = tx.send(app::Action::TemplateOverride(
-                template.into(),
-                index as usize,
-                reset,
-            ));
-        }
-    });
-    ui.on_desktop_color({
-        let tx = action_tx.clone();
-        move |index, text, reset| {
-            let _ = tx.send(app::Action::DesktopColor(
-                index as usize,
-                text.into(),
-                reset,
-            ));
-        }
-    });
-    ui.on_custom_target({
-        let tx = action_tx.clone();
-        move |target, enabled| {
-            let _ = tx.send(app::Action::CustomTarget(target.into(), enabled));
         }
     });
     let stress = (std::env::var_os("LOOM_STRESS").as_deref() == Some(std::ffi::OsStr::new("1")))

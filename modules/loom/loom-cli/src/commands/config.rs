@@ -11,7 +11,6 @@ use std::path::PathBuf;
 enum ConfigKey {
     WallhavenApiKey,
     WallpaperFolder,
-    Targets,
     Live,
 }
 
@@ -20,10 +19,9 @@ impl ConfigKey {
         match key {
             "wallhaven_api_key" => Ok(Self::WallhavenApiKey),
             "wallpaper_folder" => Ok(Self::WallpaperFolder),
-            "targets" => Ok(Self::Targets),
             "live" => Ok(Self::Live),
             other => Err(LoomError::Usage(format!(
-                "clave desconocida `{other}`; usa wallhaven_api_key, wallpaper_folder, targets o live"
+                "clave desconocida `{other}`; usa wallhaven_api_key, wallpaper_folder o live"
             ))),
         }
     }
@@ -32,7 +30,6 @@ impl ConfigKey {
         match self {
             Self::WallhavenApiKey => "wallhaven_api_key",
             Self::WallpaperFolder => "wallpaper_folder",
-            Self::Targets => "targets",
             Self::Live => "live",
         }
     }
@@ -44,7 +41,6 @@ impl ConfigKey {
                 .wallpaper_folder
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned())),
-            Self::Targets => json!(config.targets),
             Self::Live => json!(config.live),
         }
     }
@@ -98,14 +94,6 @@ fn apply_config_value(config: &mut Config, key: ConfigKey, value: &str) -> Resul
             } else {
                 Some(expand_tilde(value))
             };
-        }
-        ConfigKey::Targets => {
-            config.targets = value
-                .split(',')
-                .map(str::trim)
-                .filter(|target| !target.is_empty())
-                .map(str::to_owned)
-                .collect();
         }
         ConfigKey::Live => {
             config.live = parse_bool(value)?;

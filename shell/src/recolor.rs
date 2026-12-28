@@ -203,7 +203,7 @@ pub struct Cx {
 
 /// programas que se pueden recolorear; hasta 2.7 la clave se llamaba appThemes y elegía solo tres super
 /// permanentes
-const APPS: [&str; 13] = ["gtk", "qt", "kitty", "vscode", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship", "favnyr"];
+const APPS: [&str; 16] = ["gtk", "qt", "kitty", "vscode", "zed", "btop", "firefox", "mangohud", "foot", "alacritty", "ghostty", "cava", "starship", "omp", "yazi", "htop"];
 const OPT_IN_OLD: [&str; 3] = ["foot", "cava", "starship"];
 
 fn env_dir(k: &str, fallback: PathBuf) -> PathBuf {
@@ -264,6 +264,19 @@ impl Cx {
             (_, Some(old)) => APPS.iter().filter(|a| !OPT_IN_OLD.contains(a)).map(|a| a.to_string()).chain(old).collect(),
             _ => APPS.iter().map(|a| a.to_string()).collect(),
         };
+        if st.get("themeAppsVersion").and_then(Value::as_u64).unwrap_or(0) == 0 {
+            if let Some(old) = st.get("themeApps").and_then(Value::as_array) {
+                let had_all_previous = APPS
+                    .iter()
+                    .filter(|app| !matches!(**app, "vscode" | "zed" | "yazi" | "htop" | "omp"))
+                    .all(|app| old.iter().any(|value| value.as_str() == Some(*app)));
+                if had_all_previous {
+                    for app in ["vscode", "zed", "yazi", "htop", "omp"] {
+                        apps.insert(app.to_string());
+                    }
+                }
+            }
+        }
         apps.remove("rio");
         Cx { home, cfg, state, data, st, apps, screen: OnceCell::new() }
     }
@@ -425,7 +438,7 @@ pub fn run(args: &[String]) -> i32 {
              // hasta 3.0 la recoloración vivía en el script junto al estado
             let _ = std::fs::remove_file(cx.state.join("theme.py"));
             type Step = fn(&Cx, &P) -> Res;
-            let steps: [(&str, Step); 22] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("vscode", a::vscode), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("btop", a::btop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("firefox", a::firefox), ("favnyr", a::favnyr), ("cursor", cursor_recolor), ("neovim", a::neovim)];
+            let steps: [(&str, Step); 25] = [("wallpaper", art::wallpaper), ("qt6ct", a::qt6ct), ("kde", a::kde), ("gtk", a::gtk), ("icons", a::icons), ("app_icons", art::app_icons), ("fonts", a::fonts), ("kitty", a::kitty), ("vscode", a::vscode), ("foot", a::foot), ("alacritty", a::alacritty), ("ghostty", a::ghostty), ("legacy_rio_cleanup", a::remove_legacy_rio), ("cava", a::cava), ("starship", a::starship), ("omp", a::omp), ("btop", a::btop), ("yazi", a::yazi), ("htop", a::htop), ("mangohud", a::mangohud), ("templates", |c, p| tpl::templates(c, p, None)), ("zed", a::zed), ("firefox", a::firefox), ("cursor", cursor_recolor), ("neovim", a::neovim)];
              // una programa no debe romper las demás
             for (name, step) in steps {
                 report(name, step(&cx, &p));
@@ -467,8 +480,7 @@ mod tests {
     #[test]
     fn removed_app_integrations_are_not_in_the_recolor_catalog() {
         assert!(!APPS.contains(&"nvim"));
-        assert!(!APPS.contains(&"fastfetch"));
         assert!(APPS.contains(&"vscode"));
-        assert!(APPS.contains(&"favnyr"));
+        assert!(APPS.contains(&"zed"));
     }
 }

@@ -5,7 +5,7 @@
 # shellcheck shell=bash
 
 # the order of the components page; look is not on it (restyle.sh sets it)
-C_ID=(core files view play shot login games look extras)
+C_ID=(core files view play shot loom login games look extras)
 # groups of packages that used to be components: their packages now come with core (apps, the night
 # light) or with what uses them (drives with files and the shell, text and QR with shot); agents: the
 # services (aspire-agents) are part of the shell since 3.0, built and installed with it
@@ -21,10 +21,10 @@ c_set() { local i; i="$(c_idx "$1")" && C_ON[i]=$2; }
 
 components_init() {
   # Core and the four integrated apps are selected by default; greeter is opt-in, games and look follow detection.
-  local greet_on=0 extras_on=0
+  local greet_on=0 extras_on=0 loom_on=0
   [[ -x /usr/local/bin/aspire-greet ]] && greet_on=1
-  if ((FULL)); then greet_on=1 extras_on=1; fi
-  C_ON=(1 1 1 1 1 "$greet_on" "$GAMES_ON" 1 "$extras_on")
+  if ((FULL)); then greet_on=1 extras_on=1 loom_on=1; fi
+  C_ON=(1 1 1 1 1 "$loom_on" "$greet_on" "$GAMES_ON" 1 "$extras_on")
   COMP=""
   local known i f id
   if ((UPDATE || REPAIR)); then

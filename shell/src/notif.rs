@@ -148,7 +148,7 @@ pub fn draw(ui: &mut Ui, st: &State, _w: i32, _h: i32) {
         if !n.critical && n.life > 0.0 {
             // остаток — по часам, а не по тику (100 мс): полоса идёт шагами по 2 px каждый кадр;
             // под курсором время стоит, и перерисовывать нечего
-            let ticking = !st.notifs.hover;
+            let ticking = !st.notifs.hover && st.set.anim();
             let left = n.left - if ticking { st.notifs.last.map(|l| l.elapsed().as_secs_f32()).unwrap_or(0.0) } else { 0.0 };
             let lw = (((r.w - 9) as f32 * (left / n.life).clamp(0.0, 1.0)) / 2.0).round() as i32 * 2;
             ui.cv.fill(R::new(r.x + 5, r.bottom() - 4, lw, 2), t.red.fade(0.6));
@@ -233,11 +233,6 @@ pub fn draw_osd(ui: &mut Ui, st: &State, w: i32, _h: i32) {
         ui.text_in(PX, R::new(34, 8, 120, 20), "яркость", t.text_dim);
         ui.text_right(PX, R::new(12, 8, fr.w - 24, 20), &format!("{}%", (v * 100.0).round()), t.text);
         ui.cv.gauge(R::new(12, 34, fr.w - 24, 10), 20, v, t.red, t.surface_hi.lerp(t.border, 0.45), 2);
-    } else if kind == "curtain" {
-        let on = st.curtain.is_some();
-        ui.cv.icon(if on { "lock" } else { "eye" }, 12, 11, 2, t.red);
-        ui.text_in(PX, R::new(34, 8, fr.w - 46, 20), if on { "экран скрыт в трансляции" } else { "экран снова виден" }, t.text);
-        ui.text_in(PX, R::new(12, 32, fr.w - 24, 18), if on { "зрители видят шторку, ты — экран" } else { "трансляция показывает рабочий стол" }, t.text_faint);
     } else {
         let b = R::new(10, 12, 44, 32);
         ui.cv.pxbox(b, &BoxStyle::new(t.red, t.ember).bevel(true));

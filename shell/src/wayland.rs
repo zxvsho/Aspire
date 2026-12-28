@@ -46,6 +46,10 @@ impl CompositorHandler for App {
                 // обои отрисованы и показаны — память буфера больше не нужна
                 s.release_pool = false;
                 s.pool = None;
+                #[cfg(target_env = "gnu")]
+                unsafe {
+                    libc::malloc_trim(0);
+                }
                 return;
             }
             if s.anim {
@@ -78,6 +82,8 @@ impl OutputHandler for App {
         &mut self.outputs
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.theme_wave_end();
+        self.wall_outline_end();
         self.ensure_output_surfaces();
         // Tras encender/reconectar un monitor, garantiza que los fondos se repinten aunque el compositor reutilice la caché.
         for s in self.surfs.values_mut() {
@@ -89,6 +95,8 @@ impl OutputHandler for App {
         }
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.theme_wave_end();
+        self.wall_outline_end();
         self.ensure_output_surfaces();
         for s in self.surfs.values_mut() {
             if s.kind == SKind::Wall {
@@ -99,6 +107,8 @@ impl OutputHandler for App {
         }
     }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, o: wl_output::WlOutput) {
+        self.theme_wave_end();
+        self.wall_outline_end();
         let stale: Vec<u32> = self.surfs.iter().filter(|(_, s)| s.wl_out.as_ref() == Some(&o)).map(|(i, _)| *i).collect();
         for id in stale {
             self.destroy(id);

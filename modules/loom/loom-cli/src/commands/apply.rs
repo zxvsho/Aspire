@@ -23,28 +23,24 @@ pub(crate) fn apply_command(
         (Some(Only::Wallpaper), None) => {
             return Err(LoomError::Usage("Indica el archivo con --wallpaper".into()))
         }
-        (Some(Only::Palette | Only::Borders), Some(_)) => {
+        (Some(Only::Palette), Some(_)) => {
             return Err(LoomError::Usage(
-                "--wallpaper no se combina con --only paleta o bordes".into(),
+                "--wallpaper no se combina con --only paleta".into(),
             ))
         }
-        (Some(Only::Borders), None) | (None, Some(_)) => {
+        (None, Some(path)) => {
             let current = loom_core::lookup::current(tinty, store)?
                 .ok_or_else(|| LoomError::NotFound("No hay un tema activo".into()))?;
             let scheme = current.theme.load(tinty)?;
-            if let Some(path) = args.wallpaper.as_deref() {
-                apply::apply_desktop(
-                    &apply::Source::Palette(scheme),
-                    Options {
-                        record: true,
-                        ..options
-                    },
-                    store,
-                    Some(path),
-                )?
-            } else {
-                apply::apply_borders(&scheme, args.dry_run)?
-            }
+            apply::apply_desktop(
+                &apply::Source::Palette(scheme),
+                Options {
+                    record: true,
+                    ..options
+                },
+                store,
+                Some(path),
+            )?
         }
         _ => apply::apply_current(tinty, options, store)?,
     };

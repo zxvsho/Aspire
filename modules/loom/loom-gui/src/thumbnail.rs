@@ -16,10 +16,11 @@ use std::{
 
 type Preview = (SharedPixelBuffer<Rgba8Pixel>, String);
 type FileVersion = (PathBuf, SystemTime, u64, u64, u64, i64, i64, u32);
-const THUMB_SIZE: u32 = 384;
-const PREVIEW_SIZE: u32 = 1600;
-const THUMB_DISK_LIMIT: u64 = 64 * 1024 * 1024;
-const PREVIEW_DISK_LIMIT: u64 = 128 * 1024 * 1024;
+const THUMB_SIZE: u32 = 256;
+const PREVIEW_SIZE: u32 = 1200;
+const RECENT_CACHE_CAPACITY: usize = 2;
+const THUMB_DISK_LIMIT: u64 = 32 * 1024 * 1024;
+const PREVIEW_DISK_LIMIT: u64 = 64 * 1024 * 1024;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
@@ -39,7 +40,8 @@ impl Rendered {
 }
 
 thread_local! {
-    static RECENT: RefCell<VecDeque<(FileVersion, Rendered)>> = RefCell::new(VecDeque::new());
+    static RECENT: RefCell<VecDeque<(FileVersion, Rendered)>> =
+        const { RefCell::new(VecDeque::new()) };
 }
 
 /// Miniatura rápida para las cuadrículas (Local y Wallhaven). Usa una caché
@@ -49,7 +51,7 @@ pub fn load(path: &Path) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
         path,
         THUMB_SIZE,
         "thumbs-v2",
-        FilterType::CatmullRom,
+        FilterType::Bilinear,
         THUMB_DISK_LIMIT,
     )
     .map(|preview| preview.image)
@@ -108,7 +110,7 @@ fn decode_cached(
         };
         cache.retain(|(key, _)| key.0 != path);
         cache.push_front((version, rendered.clone()));
-        cache.truncate(8);
+        cache.truncate(RECENT_CACHE_CAPACITY);
         Ok(rendered)
     })
 }

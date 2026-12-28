@@ -4,6 +4,9 @@ use crate::color::{Oklab, Rgb};
 const CLUSTER_COUNT: usize = 16;
 const KMEANS_ITERATIONS: usize = 24;
 const CONVERGENCE: f32 = 1e-6;
+const CHROMA_BOOST_THRESHOLD: f32 = 0.04;
+const CHROMA_BOOST_RAMP: f32 = 0.16;
+const CHROMA_BOOST_MAX_EXTRA: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Algorithm {
@@ -131,31 +134,134 @@ fn median_cut(pixels: &[Rgb]) -> Vec<Rgb> {
     if pixels.is_empty() {
         return Vec::new();
     }
-    let mut buckets = vec![pixels.to_vec()];
+    let mut boosted = Vec::with_capacity(pixels.len().saturating_mul(2));
+    for pixel in pixels {
+        let lab = pixel.to_oklab();
+        boosted.push(lab);
+        let chroma = (lab.a * lab.a + lab.b * lab.b).sqrt();
+        for _ in 0..chroma_extra_copies(chroma) {
+            boosted.push(lab);
+        }
+    }
+    let mut buckets = vec![boosted];
     while buckets.len() < CLUSTER_COUNT {
-        let Some((bucket_index, bucket)) = buckets
-            .iter()
-            .enumerate()
-            .filter(|(_, bucket)| bucket.len() > 1)
-            .max_by(|(_, left), (_, right)| {
-                channel_range(left)
-                    .total_cmp(&channel_range(right))
-                    .then_with(|| left.len().cmp(&right.len()))
-            })
-        else {
+        let Some(bucket_index) = largest_bucket(&buckets) else {
             break;
         };
-        let channel = widest_channel(bucket);
-        let mut split = bucket.clone();
+        let mut split = buckets.remove(bucket_index);
+        let channel = longest_axis(&split);
         split.sort_by(|left, right| {
-            channel_value(*left, channel).total_cmp(&channel_value(*right, channel))
+            lab_channel(*left, channel).total_cmp(&lab_channel(*right, channel))
         });
         let right = split.split_off(split.len() / 2);
-        buckets.remove(bucket_index);
         buckets.insert(bucket_index, right);
         buckets.insert(bucket_index, split);
     }
-    unique_colors(buckets.iter().map(|bucket| average(bucket)).collect())
+    let mut colors = buckets
+        .iter()
+        .map(|bucket| {
+            let lab = bucket.iter().fold(
+                Oklab {
+                    l: 0.0,
+                    a: 0.0,
+                    b: 0.0,
+                },
+                |sum, sample| Oklab {
+                    l: sum.l + sample.l,
+                    a: sum.a + sample.a,
+                    b: sum.b + sample.b,
+                },
+            );
+            let count = bucket.len();
+            let color = Oklab {
+                l: lab.l / count as f32,
+                a: lab.a / count as f32,
+                b: lab.b / count as f32,
+            }
+            .to_rgb();
+            (count, color)
+        })
+        .collect::<Vec<_>>();
+    colors.sort_by(|left, right| right.0.cmp(&left.0));
+    unique_colors(colors.into_iter().map(|(_, color)| color).collect())
+}
+
+fn chroma_extra_copies(chroma: f32) -> usize {
+    if chroma <= CHROMA_BOOST_THRESHOLD {
+        return 0;
+    }
+    let ramp = (chroma - CHROMA_BOOST_THRESHOLD) / CHROMA_BOOST_RAMP;
+    (ramp * CHROMA_BOOST_MAX_EXTRA as f32)
+        .round()
+        .clamp(1.0, CHROMA_BOOST_MAX_EXTRA as f32) as usize
+}
+
+fn largest_bucket(buckets: &[Vec<Oklab>]) -> Option<usize> {
+    let volume = |bucket: &[Oklab]| {
+        let ranges = lab_ranges(bucket);
+        ranges[0] * ranges[1] * ranges[2] * bucket.len() as f32
+    };
+    let mut largest = None;
+    let mut max_volume = 0.0;
+    for (index, bucket) in buckets
+        .iter()
+        .enumerate()
+        .filter(|(_, bucket)| bucket.len() > 1)
+    {
+        let candidate = volume(bucket);
+        if candidate > max_volume {
+            max_volume = candidate;
+            largest = Some(index);
+        }
+    }
+    if largest.is_some() {
+        return largest;
+    }
+    // Grayscale and one-dimensional distributions have zero 3D volume; still split them by range.
+    buckets
+        .iter()
+        .enumerate()
+        .filter(|(_, bucket)| bucket.len() > 1)
+        .max_by(|(_, left), (_, right)| {
+            let score = |bucket: &[Oklab]| {
+                lab_ranges(bucket).into_iter().fold(0.0, f32::max) * bucket.len() as f32
+            };
+            score(left).total_cmp(&score(right))
+        })
+        .map(|(index, _)| index)
+}
+
+fn lab_ranges(bucket: &[Oklab]) -> [f32; 3] {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for &lab in bucket {
+        for channel in 0..3 {
+            let value = lab_channel(lab, channel);
+            min[channel] = min[channel].min(value);
+            max[channel] = max[channel].max(value);
+        }
+    }
+    [max[0] - min[0], max[1] - min[1], max[2] - min[2]]
+}
+
+fn longest_axis(bucket: &[Oklab]) -> usize {
+    let ranges = lab_ranges(bucket);
+    let l_range = ranges[0] * 1.2;
+    if l_range >= ranges[1] && l_range >= ranges[2] {
+        0
+    } else if ranges[1] >= ranges[2] {
+        1
+    } else {
+        2
+    }
+}
+
+fn lab_channel(lab: Oklab, channel: usize) -> f32 {
+    match channel {
+        0 => lab.l,
+        1 => lab.a,
+        _ => lab.b,
+    }
 }
 
 fn hue_histogram(pixels: &[Rgb]) -> Vec<Rgb> {
@@ -181,48 +287,6 @@ fn hue_histogram(pixels: &[Rgb]) -> Vec<Rgb> {
         colors.push(average(&neutral));
     }
     unique_colors(colors)
-}
-
-fn widest_channel(bucket: &[Rgb]) -> usize {
-    (0..3)
-        .max_by(|left, right| {
-            let range = |channel| {
-                let (min, max) =
-                    bucket
-                        .iter()
-                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), color| {
-                            let value = channel_value(*color, channel);
-                            (min.min(value), max.max(value))
-                        });
-                max - min
-            };
-            range(*left).total_cmp(&range(*right))
-        })
-        .unwrap_or(0)
-}
-
-fn channel_range(bucket: &[Rgb]) -> f32 {
-    (0..3)
-        .map(|channel| {
-            let (min, max) =
-                bucket
-                    .iter()
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), color| {
-                        let value = channel_value(*color, channel);
-                        (min.min(value), max.max(value))
-                    });
-            max - min
-        })
-        .fold(0.0, f32::max)
-}
-
-fn channel_value(color: Rgb, channel: usize) -> f32 {
-    let lab = color.to_oklab();
-    match channel {
-        0 => lab.l,
-        1 => lab.a,
-        _ => lab.b,
-    }
 }
 
 fn unique_colors(colors: Vec<Rgb>) -> Vec<Rgb> {
@@ -294,5 +358,33 @@ impl DeterministicRandom {
 
     fn index(&mut self, length: usize) -> usize {
         (self.next() % length as u64) as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chroma_extra_copies, median_cut};
+    use crate::color::Rgb;
+
+    #[test]
+    fn median_cut_preserves_a_small_chromatic_region_in_a_neutral_wallpaper() {
+        let mut pixels = vec![Rgb::new(112, 112, 112); 4_000];
+        pixels.extend(vec![Rgb::new(228, 72, 48); 20]);
+
+        let colors = median_cut(&pixels);
+        let source = Rgb::new(228, 72, 48).to_oklch();
+        assert!(colors.iter().any(|color| {
+            let tone = color.to_oklch();
+            tone.c > 0.08 && super::super::oklab::hue_distance(tone.h, source.h) < 12.0
+        }));
+    }
+
+    #[test]
+    fn chromatic_boost_uses_a_bounded_ramp() {
+        assert_eq!(chroma_extra_copies(0.02), 0);
+        assert_eq!(chroma_extra_copies(0.04), 0);
+        assert_eq!(chroma_extra_copies(0.041), 1);
+        assert_eq!(chroma_extra_copies(0.12), 2);
+        assert_eq!(chroma_extra_copies(0.5), 3);
     }
 }

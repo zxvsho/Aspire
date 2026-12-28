@@ -22,7 +22,6 @@ pub const TILES: &[(&str, &str, &str)] = &[
     ("mic", "микрофон", "mic"),
     ("mute", "звук", "speaker"),
     ("theme", "светлая тема", "sun"),
-    ("curtain", "шторка", "eye"),
     ("settings", "настройки", "gear"),
     ("lock", "заблокировать", "lock"),
     ("power", "питание", "power"),
@@ -59,7 +58,6 @@ fn lit(st: &State, k: &str) -> bool {
         "mic" => !st.audio.mic_muted,
         "mute" => !st.audio.muted,
         "theme" => st.set.light,
-        "curtain" => st.curtain.is_some(),
         _ => false,
     }
 }
@@ -74,7 +72,6 @@ fn act_of(st: &State, k: &str) -> Act {
         "mic" => Act::MicMute,
         "mute" => Act::VolMute,
         "theme" => Act::SCycle(if st.set.light { "theme_dark" } else { "theme_light" }),
-        "curtain" => Act::Curtain,
         "settings" => Act::Settings,
         "lock" => Act::LockNow,
         "power" => Act::Power,
@@ -114,6 +111,10 @@ fn uptime() -> String {
 
 /// Control vertical segmentado con celdas de abajo arriba, icono y porcentaje debajo (al pulsarlos abre una página).
 /// `off` lo muestra apagado.
+fn slider_pct(v: f32) -> i32 {
+    (v.clamp(0.0, 1.0) * 100.0).round() as i32
+}
+
 fn vslider(ui: &mut Ui, r: R, icon: &str, v: f32, off: bool, act: Act, page: &'static str) {
     let t = ui.t;
     let hov = act != Act::Block && ui.hover(r);
@@ -121,13 +122,14 @@ fn vslider(ui: &mut Ui, r: R, icon: &str, v: f32, off: bool, act: Act, page: &'s
     let track = R::new(r.x + 12, r.y + 10, r.w - 24, r.h - 62);
     let cells = 12;
     let ch = (track.h - (cells - 1) * 2) / cells;
-    let on = if off { 0 } else { (v.clamp(0.0, 1.0) * cells as f32).round() as i32 };
+    let value = v.clamp(0.0, 1.0);
+    let on = if off { 0 } else { (value * cells as f32).round() as i32 };
     for i in 0..cells {
         let y = track.y + track.h - (i + 1) * ch - i * 2;
         ui.cv.fill(R::new(track.x, y, track.w, ch), if i < on { t.red } else { t.surface_hi.lerp(t.border, 0.45) });
     }
     ui.cv.icon(icon, r.x + r.w / 2 - 7, r.bottom() - 46, 2, if off { t.text_faint } else { t.red });
-    let pct = if off { "—".to_string() } else { format!("{}%", (v * 100.0).round()) };
+    let pct = if off { "—".to_string() } else { format!("{}%", slider_pct(value)) };
     ui.text_center(PX, R::new(r.x, r.bottom() - 26, r.w, 20), &pct, if off { t.text_faint } else { t.text });
     // El control de volumen sigue siendo arrastrable si está silenciado; si no hay retroiluminación (Act::Block), no hay nada que controlar.
     if act != Act::Block {
@@ -152,10 +154,13 @@ pub fn draw(ui: &mut Ui, st: &State, b: R) {
     ui.cv.pxbox(card, &BoxStyle::new(t.code_bg, t.border));
     let inner = card.inset(2);
     ui.cv.push_clip(inner);
-    if let Some(img) = &st.wall {
-        let k = (inner.w as f32 / img.w.max(1) as f32).max(inner.h as f32 / img.h.max(1) as f32);
-        let (dw, dh) = ((img.w as f32 * k).ceil() as i32, (img.h as f32 * k).ceil() as i32);
-        ui.cv.image_scaled(img, R::new(inner.x + (inner.w - dw) / 2, inner.y + (inner.h - dh) / 2, dw, dh), 1.0);
+    if !st.wall_parked {
+        let wall = st.popup.as_ref().and_then(|p| st.wall_by_output.get(&p.at.0)).or(st.wall.as_ref());
+        if let Some(img) = wall {
+            let k = (inner.w as f32 / img.w.max(1) as f32).max(inner.h as f32 / img.h.max(1) as f32);
+            let (dw, dh) = ((img.w as f32 * k).ceil() as i32, (img.h as f32 * k).ceil() as i32);
+            ui.cv.image_scaled(img, R::new(inner.x + (inner.w - dw) / 2, inner.y + (inner.h - dh) / 2, dw, dh), 1.0);
+        }
     }
     ui.cv.fill(inner, aspire_px::face::veil(&t, Some(0.45)));
     ui.cv.pop_clip();
@@ -224,16 +229,16 @@ fn media_row(ui: &mut Ui, st: &State, r: R) {
     ui.cv.pxbox(r, &BoxStyle::new(t.surface, t.border));
     let a = R::new(r.x + 4, r.y + 4, r.h - 8, r.h - 8);
     match st.art.get(&m.art).cloned().flatten() {
-        Some(img) => {
-            ui.cv.image_scaled(&img, a, 1.0);
+        Some(photo) => {
+            crate::widgets::cover_image(ui, st, &photo, a);
             ui.cv.outline(a, t.border, 1);
         }
         None => {
             ui.cv.fill(a, t.code_bg);
-            for i in 0..5 {
-                let v = st.viz.get(i * 4 + 2).copied().unwrap_or(0.0);
-                let hh = if m.playing() { (3.0 + v * 22.0).round() as i32 } else { 3 };
-                ui.cv.fill(R::new(a.x + 6 + i as i32 * 5, a.bottom() - 6 - hh, 3, hh), t.red);
+            if st.set.media_viz != "off" {
+                crate::widgets::viz(ui, st, a, &st.set.media_viz, t.red);
+            } else {
+                ui.cv.icon_in("music", a, 2, t.text_faint);
             }
         }
     }
@@ -405,6 +410,14 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn control_slider_labels_stay_within_zero_to_one_hundred_percent() {
+        assert_eq!(super::slider_pct(0.0), 0);
+        assert_eq!(super::slider_pct(0.5), 50);
+        assert_eq!(super::slider_pct(1.0), 100);
+        assert_eq!(super::slider_pct(2.0), 100);
+    }
+
     #[test]
     fn wifi_indicator_uses_radio_power_even_without_an_internet_route() {
         assert!(super::wifi_on_state(true, true, false));

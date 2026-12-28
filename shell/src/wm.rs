@@ -8,6 +8,8 @@ use std::sync::mpsc;
 
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
+    /// Posición de la ventana relativa a su monitor.
+    pub pos: (f64, f64),
     pub size: (f64, f64),
     /// колонка и место в ней (лента)
     pub col: Option<(u32, u32)>,
@@ -20,10 +22,12 @@ pub struct Win {
     pub app_id: String,
     pub ws: Option<u64>,
     pub workspace_ids: Vec<u64>,
+    pub output: String,
     pub floating: bool,
     pub focused: bool,
     pub urgent: bool,
     pub fullscreen: bool,
+    pub maximized: bool,
     pub ts: f64,
     pub layout: Layout,
     pub pid: Option<u32>,
@@ -41,6 +45,7 @@ pub struct Ws {
     pub idx: u32,
     pub name: Option<String>,
     pub output: String,
+    pub layout: String,
     pub active: bool,
     pub focused: bool,
     pub urgent: bool,
@@ -110,13 +115,16 @@ fn parse_win(v: &Value) -> Win {
         app_id: v["app_id"].as_str().unwrap_or("").to_string(),
         ws,
         workspace_ids,
+        output: v["output"].as_str().unwrap_or("").to_string(),
         floating: v["is_floating"].as_bool().unwrap_or(false),
         focused: v["is_focused"].as_bool().unwrap_or(false),
         urgent: v["is_urgent"].as_bool().unwrap_or(false),
         fullscreen: v["is_fullscreen"].as_bool().unwrap_or(false),
+        maximized: v["is_maximized"].as_bool().unwrap_or(false),
         ts: ts_of(&v["focus_timestamp"]),
         pid: v["pid"].as_u64().map(|p| p as u32),
         layout: Layout {
+            pos: pair(&l["tile_position"]).unwrap_or((0.0, 0.0)),
             size: pair(&l["tile_size"]).unwrap_or((0.0, 0.0)),
             col: l["pos_in_scrolling_layout"].get(0).and_then(|c| Some((c.as_u64()? as u32, l["pos_in_scrolling_layout"][1].as_u64()? as u32))),
         },
@@ -133,6 +141,7 @@ fn parse_ws(v: &Value) -> Ws {
         idx: v["idx"].as_u64().unwrap_or(0) as u32,
         name: v["name"].as_str().map(|s| s.to_string()),
         output: v["output"].as_str().unwrap_or("").to_string(),
+        layout: v["layout"].as_str().unwrap_or("").to_string(),
         active: v["is_active"].as_bool().unwrap_or(false),
         focused: v["is_focused"].as_bool().unwrap_or(false),
         urgent: v["is_urgent"].as_bool().unwrap_or(false),
@@ -167,6 +176,9 @@ impl Wm {
     }
     pub fn active_ws(&self, output: &str) -> Option<&Ws> {
         self.ws.iter().find(|w| w.output == output && w.active)
+    }
+    pub fn active_layout(&self, output: &str) -> Option<&str> {
+        self.active_ws(output).map(|ws| ws.layout.as_str()).filter(|layout| !layout.is_empty())
     }
     pub fn focused_win(&self) -> Option<&Win> {
         self.wins.iter().find(|w| w.focused)

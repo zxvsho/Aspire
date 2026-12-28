@@ -123,6 +123,7 @@ aspire-files --pick open|save|dir        a file dialog for scripts: the picked p
            [--multiple] [--title T] [--accept T] [--name N] [--folder DIR]
            [--filter 'Name|*.ext;mime/type']… [--null]
 aspire-files --unlock /dev/…             unlock an encrypted drive and open it
+aspire-files --extract ARCHIVE            extract an archive into a new folder beside it
 aspire-files --portal | --portal-reload  the file dialog of every app (D-Bus); move it to a new binary
 aspire-files install | uninstall | deps
 aspire-files shot [TARGET…] [--lang en] [-o DIR]
@@ -146,6 +147,21 @@ fn main() {
             return;
         }
         Some("shot") => std::process::exit(shot::run(&args[2..])),
+        Some("--extract") => {
+            let Some(path) = args.get(2).map(PathBuf::from) else {
+                eprintln!("aspire-files --extract: missing archive path");
+                std::process::exit(2);
+            };
+            if !path.is_file() || mime::kind(fsx::Entry::from_path(&path).map_or("application/octet-stream", |entry| entry.mime)) != mime::Kind::Archive {
+                eprintln!("aspire-files --extract: not an archive: {}", path.display());
+                std::process::exit(2);
+            }
+            if let Err(error) = ops::extract_archive(&path) {
+                eprintln!("aspire-files --extract: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some("--portal") => std::process::exit(portal::serve()),
         Some("--portal-reload") => std::process::exit(portal::reload()),
         _ => {}
